@@ -44,7 +44,7 @@ SRV2=$!
 SECONDARY_PORT=""
 for _ in $(seq 1 30); do
   if [ -f "$TMPD/data2/gui_port" ]; then
-    SECONDARY_PORT=$(tr -d '\\r\\n' < "$TMPD/data2/gui_port")
+    SECONDARY_PORT=$(cat "$TMPD/data2/gui_port")
     break
   fi
   sleep 0.2
