@@ -53,7 +53,7 @@ void onix_obf_decode(const uint8_t *src, uint8_t *dst, size_t n, uint32_t key);
 const unsigned char *onix_gui_page(size_t *len);  /* رمزگشایی+کش بلاب GUI */
 
 /* ---------- notify.c ---------- */
-void onix_notify(const char *fmt, ...);
+int  onix_notify(const char *fmt, ...);
 
 /* ---------- settings.c ---------- */
 typedef struct {

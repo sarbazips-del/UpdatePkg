@@ -252,6 +252,37 @@ if [ ${#TOKEN} -eq 48 ]; then echo "PASS  pair با کد درست توکن می�
 curl -s -m 5 -X POST "$BASE/api/pair/show" -H "Authorization: Bearer $TOKEN" > /dev/null
 check "pair/show پس از مصرف کد، کد جدید نمی‌سازد" 'no_active_code' -X POST "$BASE/api/pair/show" -H "Authorization: Bearer $TOKEN"
 
+
+# اعلان ناموفق باید به‌عنوان خطا به کلاینت برگردد، نه ok:true.
+FAIL_PORT=$((PORT + 40))
+mkdir -p "$TMPD/data_notify_fail"
+ONIX_PORT="$FAIL_PORT" ONIX_DATA_DIR="$TMPD/data_notify_fail" ONIX_TEST_NOTIFY_FAIL=1 \
+  ./onix-hub-host > "$TMPD/server_notify_fail.log" 2>&1 &
+SRV_FAIL=$!
+FAIL_BASE="http://127.0.0.1:$FAIL_PORT"
+for _ in $(seq 1 30); do
+  if [ -f "$TMPD/data_notify_fail/gui_port" ]; then break; fi
+  sleep 0.2
+done
+if [ -f "$TMPD/data_notify_fail/gui_port" ]; then
+  START_FAIL=$(curl -s -m 5 -X POST "$FAIL_BASE/api/pair/start")
+  if echo "$START_FAIL" | grep -q '"err":"notification_failed"' && ! echo "$START_FAIL" | grep -q '"ok":true'; then
+    echo "PASS  pair/start شکست اعلان را به‌صورت خطا گزارش می‌کند"; PASS=$((PASS+1))
+  else
+    echo "FAIL  pair/start خطای اعلان را پنهان کرد: ${START_FAIL:0:160}"; FAIL=$((FAIL+1))
+  fi
+  SHOW_FAIL=$(curl -s -m 5 -X POST "$FAIL_BASE/api/pair/show")
+  if echo "$SHOW_FAIL" | grep -q '"err":"notification_failed"' && ! echo "$SHOW_FAIL" | grep -q '"ok":true'; then
+    echo "PASS  pair/show شکست اعلان را به‌صورت خطا گزارش می‌کند"; PASS=$((PASS+1))
+  else
+    echo "FAIL  pair/show خطای اعلان را پنهان کرد: ${SHOW_FAIL:0:160}"; FAIL=$((FAIL+1))
+  fi
+else
+  echo "FAIL  notification-failure test server did not start"; FAIL=$((FAIL+1))
+fi
+kill "$SRV_FAIL" 2>/dev/null || true
+wait "$SRV_FAIL" 2>/dev/null || true
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }
