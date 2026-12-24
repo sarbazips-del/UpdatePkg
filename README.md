@@ -56,7 +56,7 @@ nc -q0 <IP-کنسول> 9021 < onix-hub.elf
 | بخش | وضعیت |
 |---|---|
 | 🌐 سرو **GUI واقعی Onix Hub** | ✅ بایت‌به‌بایت همان صفحه‌ی اصلی (2,164,992 بایت) که از دل باینری رمزگشایی شده — با **همان رمزنگاری دولایه‌ی اصلی** (AES-128-CBC + XOR با کلیدهای اصلی) در باینری جاسازی و در اجرا رمزگشایی می‌شود |
-| 🔌 REST API سازگار با GUI | ✅ `pair/status|start|show`، `status`، `system`، `settings`، `lang`، `roots`، `fs/ls`، `fs/op` (mkdir/rename/delete/chmod/copy/move)، `mkdir`، `fmget` (دانلود)، `fs/upload`، `fs/mounts`، `devices` + `kick`، `install`، `shutdown`، `update`، `hold/cancel`، `imgcache`، `resumecache` |
+| 🔌 REST API سازگار با GUI | ✅ `pair/status|start|show`، `status`، `system`، `settings`، `lang`، `roots`، `fs/ls`، `fs/op` (mkdir/rename/delete/chmod/copy/move)، `mkdir`، `fmget` (دانلود)، `fs/upload`، `fs/mounts`، `fs/diagnostics`، `devices` + `kick`، `install`، `shutdown`، `update`، `hold/cancel`، `imgcache`، `resumecache` |
 | 🔓 اتصال مستقیم شبکه | ✅ صفحه‌ی Pairing غیرفعال؛ ورود با `http://IP:PORT/` بدون کد تأیید یا توکن. Endpointهای قدیمی Pairing فقط برای سازگاری باقی مانده‌اند و برای دسترسی لازم نیستند. |
 | 📁 فایل‌منیجر | ✅ مرور حافظه‌ی داخلی `/data`، مسیرهای `/mnt/usb*` و `/mnt/ntfs*` و حافظه‌ی توسعه‌یافته‌ی `/mnt/ext*`؛ نمایش ظرفیت/فضای آزاد؛ نوشتن فقط در مسیرهای کاربری و Mountشده. `/user` در صورت دسترس‌پذیری فقط‌خواندنی است. |
 | 🩺 عیب‌یابی فایل‌سیستم | ✅ `GET /api/fs/diagnostics` — نمایش UID/EUID و وضعیت وجود، فهرست‌پذیری، خواندن/نوشتن و خطای واقعی هر مسیر برای تشخیص Permission denied از Mount نبودن درایو. |
