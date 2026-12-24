@@ -56,15 +56,15 @@ static void api_pair(onix_req_t *req)
     long now = onix_now_ms();
 
     if (!strcmp(req->path, "/api/pair/status")) {
-        int code_active = (g_pair.code[0] && now < g_pair.code_expires_ms);
+        char code_json[16];
+        onix_pair_code_status(code_json, sizeof(code_json), req->is_local);
         snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"local\":%s,\"paired\":%s,\"need_pair\":%s,"
-            "\"code\":%s%s%s,\"lang\":\"%s\"}",
+            "\"code\":%s,\"lang\":\"%s\"}",
             req->is_local ? "true" : "false",
             (req->paired || req->is_local) ? "true" : "false",
             (!req->is_local && !req->paired) ? "true" : "false",
-            code_active ? "\"" : "", code_active ? g_pair.code : "null", code_active ? "\"" : "",
-            g_settings.lang);
+            code_json, g_settings.lang);
         onix_send_json(req, 200, buf);
         return;
     }
@@ -77,22 +77,18 @@ static void api_pair(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/pair/show")) {
-        /* نمایش دوباره‌ی کد روی کنسول — فقط از خود کنسول یا دستگاه paired */
-        if (!req->is_local && !req->paired) {
-            onix_send_error(req, 403, "pair required");
-            return;
-        }
-        if (now - g_pair.last_show_ms < 30 * 1000 && g_pair.last_show_ms) {
-            long ra = (30 * 1000 - (now - g_pair.last_show_ms)) / 1000 + 1;
-            snprintf(buf, sizeof(buf), "{\"ok\":false,\"err\":\"show_cd\",\"retryAfter\":%ld}", ra);
+        /* Public trigger only: the pairing secret is delivered by local PS5 notification,
+         * never in an HTTP response. Do not generate a new code from this endpoint. */
+        long retry_after = 0;
+        int shown = onix_pair_code_show(&retry_after);
+        if (shown > 0) {
+            onix_send_json(req, 200, "{\"ok\":true}");
+        } else if (shown < 0) {
+            snprintf(buf, sizeof(buf), "{\"ok\":false,\"err\":\"show_cd\",\"retryAfter\":%ld}", retry_after);
             onix_send_json(req, 200, buf);
-            return;
+        } else {
+            onix_send_json(req, 200, "{\"ok\":false,\"err\":\"no_active_code\"}");
         }
-        char code[8];
-        onix_pair_code_start(code); /* اگر کد فعال نباشد، می‌سازد */
-        g_pair.last_show_ms = now;
-        snprintf(buf, sizeof(buf), "{\"ok\":true,\"code\":\"%s\"}", code);
-        onix_send_json(req, 200, buf);
         return;
     }
     if (!strcmp(req->path, "/api/pair")) {
