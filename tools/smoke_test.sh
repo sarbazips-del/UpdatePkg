@@ -29,8 +29,14 @@ check() { # name expected_substring url [curl args...]
 echo "== ONIX HUB reconstructed build — smoke test =="
 check "GUI صفحه‌ی اصلی سرو می‌شود" "<!doctype" "$BASE/"
 check "GUI کامل رمزگشایی می‌شود (اندازه)" "" -o /dev/null -w "" "$BASE/"
-GUISZ=$(curl -s -m 5 "$BASE/" | wc -c)
-if [ "$GUISZ" -eq 2164992 ]; then echo "PASS  GUI اندازه دقیق 2164992 بایت"; PASS=$((PASS+1)); else echo "FAIL  GUI size=$GUISZ"; FAIL=$((FAIL+1)); fi
+GUIFILE="$TMPD/gui-served.html"
+if curl -fsS -m 5 -o "$GUIFILE" "$BASE/" && cmp -s webui/index.html "$GUIFILE"; then
+  GUISZ=$(wc -c < "$GUIFILE")
+  echo "PASS  GUI بایت‌به‌بایت با webui/index.html برابر است ($GUISZ bytes)"; PASS=$((PASS+1))
+else
+  GUISZ=$(wc -c < "$GUIFILE" 2>/dev/null || echo 0)
+  echo "FAIL  GUI با فایل منبع یکسان نیست (served=$GUISZ bytes)"; FAIL=$((FAIL+1))
+fi
 check "pair/status محلی" '"local":true' "$BASE/api/pair/status"
 check "status idle" '"state":"idle"' "$BASE/api/status"
 check "system" '"app":"Onix Hub"' "$BASE/api/system"
