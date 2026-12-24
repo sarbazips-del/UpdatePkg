@@ -146,7 +146,7 @@ void onix_api_dispatch(onix_req_t *req)
         snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"app\":\"%s\",\"version\":\"%s\",\"build\":\"%s\","
             "\"edition\":\"reconstructed\",\"port\":%d,\"paired_devices\":%d}",
-            ONIX_TITLE, ONIX_VERSION, ONIX_BUILD_TAG, ONIX_BASE_PORT, g_pair.count);
+            ONIX_TITLE, ONIX_VERSION, ONIX_BUILD_TAG, onix_httpd_port(), g_pair.count);
         onix_send_json(req, 200, buf);
         return;
     }
