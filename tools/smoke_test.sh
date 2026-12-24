@@ -4,17 +4,20 @@ set -u
 PORT=${ONIX_SMOKE_PORT:-19021}
 BASE="http://127.0.0.1:$PORT"
 TMPD=$(mktemp -d)
+OUTD=$(mktemp -d)
 export ONIX_DATA_DIR="$TMPD/data"
-export ONIX_FS_ROOT="$TMPD/fsroot"
+# Engine tests also create images and temporary files directly under TMPD.
+# Keep the entire fixture tree in the sandbox, with OUTD as the escape target.
+export ONIX_FS_ROOT="$TMPD"
 export ONIX_PORT=$PORT
-mkdir -p "$TMPD/fsroot/sub" "$TMPD/outside"
+mkdir -p "$TMPD/fsroot/sub" "$OUTD"
 echo "hello onix" > "$TMPD/fsroot/file1.txt"
-echo "outside secret" > "$TMPD/outside/secret.txt"
-ln -s "$TMPD/outside" "$TMPD/fsroot/outside-link"
+echo "outside secret" > "$OUTD/secret.txt"
+ln -s "$OUTD" "$TMPD/fsroot/outside-link"
 
 ./onix-hub-host > "$TMPD/server.log" 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null; rm -rf "$TMPD"' EXIT
+trap 'kill $SRV 2>/dev/null; rm -rf "$TMPD" "$OUTD"' EXIT
 sleep 1
 
 PASS=0; FAIL=0
@@ -88,7 +91,7 @@ check "file download blocks out-of-root symlink" '400' -o /dev/null -w '%{http_c
 check "mkdir" '"ok":true' -X POST "$BASE/api/mkdir" -d "path=$TMPD/fsroot&name=newdir"
 check "rename" '"ok":true' -X POST "$BASE/api/fs/op" -d "op=rename&path=$TMPD/fsroot/newdir&to=$TMPD/fsroot/renamed"
 check "upload" '"ok":true' -X POST "$BASE/api/fs/upload?path=$TMPD/fsroot/up.txt" --data-binary "abc123"
-check "upload rejects writes outside the configured file-manager root" '403' -o /dev/null -w '%{http_code}' -X POST "$BASE/api/fs/upload?path=$TMPD/escape.txt" --data-binary "blocked"
+check "upload rejects writes outside the configured file-manager root" '403' -o /dev/null -w '%{http_code}' -X POST "$BASE/api/fs/upload?path=$OUTD/escape.txt" --data-binary "blocked"
 check "upload rejects symlink escapes" '403' -o /dev/null -w '%{http_code}' -X POST "$BASE/api/fs/upload?path=$TMPD/fsroot/outside-link/evil.txt" --data-binary "blocked"
 check "download" 'abc123' "$BASE/api/fmget?path=$TMPD/fsroot/up.txt"
 # مطابق باینری اصلی: passcode باید دقیقاً ۳۲ کاراکتر باشد (رشته‌ی اصلی «passcode must be exactly 32 characters»)
