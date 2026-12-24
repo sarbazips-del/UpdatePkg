@@ -6,12 +6,12 @@
  *   POST /api/fs/op  op=mkdir|rename|delete|chmod|copy|move
  *   GET  /api/fmget?path=          → دانلود مستقیم فایل (stream + Range)
  *   POST /api/fs/upload?path=      → آپلود بدنه‌ی خام در مسیر
- *   GET  /api/fs/mounts             → {ok, items:[{k,p,label}]}
+ *   GET  /api/fs/mounts             → {ok, items:[{k,p,label,t,f}]}
  *   GET  /api/roots                 → {roots:[{kind,label,path}]}
- * مسیرهای ریشه در PS5: /data و /mnt/usb* و /mnt/ext* — در حالت host
- * با متغیر ONIX_FS_ROOT می‌توان ریشه را محدود کرد (پیش‌فرض: / برای ps5
- * و ریشه‌ی موقت برای تست). برای امنیت، دسترسی به مسیرهای حساس سیستم
- * فقط-خواندنی است.
+ *   GET  /api/fs/diagnostics        → live uid / path / mount permission probe
+ * PS5 roots: /data, /user (read-only), /mnt/usb*, /mnt/ntfs*, /mnt/ext*.
+ * Writes are restricted to /data and mounted user storage; system paths remain
+ * read-only even when browser pairing is disabled. Host tests use ONIX_FS_ROOT.
  */
 #include "onix.h"
 #include "engine/engine.h"
@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <errno.h>
 
