@@ -72,7 +72,7 @@ python3 -m pip install -r requirements-build.txt
 make sdk          # بازکردن SDK در sdk/ps5-payload-sdk
 make ps5          # ساخت onix-hub.elf با SDK داخلی (بدون نیاز به دانلود)
 make host         # نسخه‌ی لینوکس برای تست
-bash tools/smoke_test.sh   # ۳۸ تست دود واقعی
+bash tools/smoke_test.sh   # ۹۲ تست دود واقعی
 ```
 
 زنجیره‌ی ابزار موردنیاز فقط clang/lld نسخه‌ی ۱۸ است (در اوبونتو: `apt install clang-18 lld-18`).
