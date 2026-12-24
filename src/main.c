@@ -15,6 +15,7 @@
 #include "onix.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -53,10 +54,21 @@ int main(int argc, char **argv)
 
     int port = ONIX_BASE_PORT;
     const char *envp = getenv("ONIX_PORT");
-    if (envp && *envp) port = atoi(envp);
+    if (envp && *envp) {
+        char *end = NULL;
+        errno = 0;
+        long requested = strtol(envp, &end, 10);
+        if (errno == 0 && end != envp && *end == '\0' &&
+            requested >= 1 &&
+            requested <= 65535 - (ONIX_MAX_PORT_TRIES - 1)) {
+            port = (int)requested;
+        } else {
+            onix_log("warning: invalid ONIX_PORT '%s'; using default %d",
+                     envp, ONIX_BASE_PORT);
+        }
+    }
 
-    onix_ui_start(port);   /* UI دسته‌ی PS5 — در host بی‌اثر است */
-
+    /* UI بعد از bind و با پورت واقعی توسط وب‌سرور راه‌اندازی می‌شود. */
     if (onix_httpd_serve(port) != 0) {
         onix_log("FATAL: cannot bind any port in range %d..%d",
                  port, port + ONIX_MAX_PORT_TRIES - 1);

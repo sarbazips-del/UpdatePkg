@@ -251,6 +251,13 @@ static void *conn_thread(void *arg)
     return NULL;
 }
 
+static volatile int g_httpd_port = 0;
+
+int onix_httpd_port(void)
+{
+    return g_httpd_port;
+}
+
 int onix_httpd_serve(int port)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -275,7 +282,14 @@ int onix_httpd_serve(int port)
     if (bound < 0) { close(fd); return -1; }
     if (listen(fd, 32) != 0) { close(fd); return -1; }
 
+    /* Publish the actual bound port before accepting requests or starting UI. */
+    g_httpd_port = bound;
     onix_log("GUI listening on http://0.0.0.0:%d/", bound);
+#ifdef PS5_PAYLOAD
+    if (onix_platform_install_home_tile(bound) != 0)
+        onix_log("Home Screen shortcut unavailable; HTTP service remains active");
+#endif
+    onix_ui_start(bound);   /* native UI now displays and opens the actual port */
     char portfile[1024];
     onix_data_path(portfile, sizeof(portfile), "gui_port");
     FILE *pf = fopen(portfile, "wb");

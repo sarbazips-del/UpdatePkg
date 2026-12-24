@@ -34,6 +34,29 @@ if [ "$GUISZ" -eq 2164992 ]; then echo "PASS  GUI اندازه دقیق 2164992 
 check "pair/status محلی" '"local":true' "$BASE/api/pair/status"
 check "status idle" '"state":"idle"' "$BASE/api/status"
 check "system" '"app":"Onix Hub"' "$BASE/api/system"
+check "system reports the actual bound port" "\"port\":$PORT" "$BASE/api/system"
+
+# Start a second instance on the occupied base port. It must fall forward and
+# /api/system must report the port that was actually bound.
+mkdir -p "$TMPD/data2"
+ONIX_PORT="$PORT" ONIX_DATA_DIR="$TMPD/data2" ./onix-hub-host > "$TMPD/server2.log" 2>&1 &
+SRV2=$!
+SECONDARY_PORT=""
+for _ in $(seq 1 30); do
+  if [ -f "$TMPD/data2/gui_port" ]; then
+    SECONDARY_PORT=$(cat "$TMPD/data2/gui_port")
+    break
+  fi
+  sleep 0.2
+done
+if [ -n "$SECONDARY_PORT" ] && [ "$SECONDARY_PORT" -gt "$PORT" ]; then
+  echo "PASS  occupied base port falls forward to $SECONDARY_PORT"; PASS=$((PASS+1))
+  check "fallback system reports the selected port" "\"port\":$SECONDARY_PORT" "http://127.0.0.1:$SECONDARY_PORT/api/system"
+else
+  echo "FAIL  occupied base port did not produce a valid fallback"; FAIL=$((FAIL+1))
+fi
+kill "$SRV2" 2>/dev/null || true
+wait "$SRV2" 2>/dev/null || true
 check "lang" '"ok":true' "$BASE/api/lang"
 check "roots" '"roots"' "$BASE/api/roots"
 check "mounts" '"items"' "$BASE/api/fs/mounts"

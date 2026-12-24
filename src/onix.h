@@ -125,6 +125,7 @@ typedef struct {
 } onix_req_t;
 
 int  onix_httpd_serve(int port);                  /* حلقه‌ی اصلی — برنمی‌گردد مگر خطا */
+int  onix_httpd_port(void);                       /* پورت واقعی پس از bind موفق */
 void onix_api_dispatch(onix_req_t *req);          /* api.c */
 int  onix_send_json(onix_req_t *req, int code, const char *json);
 int  onix_send_bytes(onix_req_t *req, int code, const char *ctype,
@@ -138,6 +139,7 @@ void onix_send_file(onix_req_t *req, const char *path);   /* سرو فایل ب�
 /* ---------- platform (ps5 / host) ---------- */
 void onix_platform_init(void);
 int  onix_platform_install_pkg(const char *path, char *err, size_t errcap);
+int  onix_platform_install_home_tile(int port);
 int  onix_platform_uninstall_title(const char *content_id, char *err, size_t errcap);
 int  onix_platform_open_browser(const char *url, char *err, size_t errcap);
 int  onix_platform_user_id(void);
