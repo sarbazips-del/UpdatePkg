@@ -349,7 +349,7 @@ void onix_api_dispatch(onix_req_t *req)
     }
     if (!strcmp(req->path, "/api/update/dismiss")) {
         /* Dismissal is a UI preference only; no updater action is implied. */
-        onix_send_json(req, 200, "{\\"ok\\":true}");
+        onix_send_json(req, 200, "{\"ok\":true}");
         return;
     }
     if (!strcmp(req->path, "/api/update/apply") ||
@@ -379,7 +379,7 @@ void onix_api_dispatch(onix_req_t *req)
     }
     /* File-transfer cancellation endpoints are intentionally outside this change. */
     if (!strcmp(req->path, "/api/fmgetcancel") || !strcmp(req->path, "/api/fs/cancel")) {
-        onix_send_json(req, 200, "{\\"ok\\":true}");
+        onix_send_json(req, 200, "{\"ok\":true}");
         return;
     }
 
