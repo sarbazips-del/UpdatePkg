@@ -23,10 +23,12 @@
 
 ## روش ۲: ساخت محلی (لینوکس/ویندوز WSL)
 
-پیش‌نیازها: `clang-18` یا جدیدتر + `lld` + `make` + `python3` (با `pycryptodome`
-فقط اگر می‌خواهید بلاب GUI را از نو تولید کنید).
+پیش‌نیازها: `clang-18` یا جدیدتر + `lld` + `make` + `python3` و وابستگی‌های پایتون ثبت‌شده در `requirements-build.txt`.
+اسکریپت ساخت GUI از `pycryptodome` استفاده می‌کند؛ بنابراین پیش از ساخت محلی، آن را نصب کنید:
 
 ```bash
+python3 -m pip install -r requirements-build.txt
+
 # ۱) بازکردن SDK باندل‌شده داخل خود ریپو (ps5-payload-sdk-v0.50.zip)
 make sdk
 # یا روش جایگزین: SDK را جداگانه بگیرید و مسیر را بدهید:
@@ -57,7 +59,8 @@ NEEDED: libkernel_web.sprx, libSceLibcInternal.sprx, libSceNet.sprx
 | `prospero-clang: not found` | `PS5_SDK` را درست بدهید: `make ps5 PS5_SDK=/path/ps5-payload-sdk` |
 | clang قدیمی است | clang 18 لازم است: `sudo apt install clang-18 lld-18` |
 | پورت 9021 اشغال است | خودکار تا ۳۳ پورت بعدی را امتحان می‌کند (مثل اصلی) |
-| GitHub Actions شکست خورد | لاگ قدم «Install toolchain» را ببینید؛ نسخه‌ی SDK در workflow پین شده است |
+| `ModuleNotFoundError: No module named 'Crypto'` | `python3 -m pip install -r requirements-build.txt` را اجرا کنید؛ CI نیز این وابستگی را خودکار نصب می‌کند |
+| GitHub Actions شکست خورد | لاگ قدم ناموفق را بررسی کنید؛ نسخه‌ی SDK و وابستگی پایتون در پروژه پین شده‌اند |
 
 
 ## ساخت با SDK داخل خود پروژه (پیشنهادی)
@@ -65,6 +68,7 @@ NEEDED: libkernel_web.sprx, libSceLibcInternal.sprx, libSceNet.sprx
 SDK رسمی PS5 v0.50 به‌صورت zip در `sdk/ps5-payload-sdk-v0.50.zip` داخل همین پروژه است:
 
 ```bash
+python3 -m pip install -r requirements-build.txt
 make sdk          # بازکردن SDK در sdk/ps5-payload-sdk
 make ps5          # ساخت onix-hub.elf با SDK داخلی (بدون نیاز به دانلود)
 make host         # نسخه‌ی لینوکس برای تست
