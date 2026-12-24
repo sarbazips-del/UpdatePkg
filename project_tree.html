@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ONIX HUB v18 — ساختار کامل پروژه‌ی بازسازی‌شده</title>
+<style>
+:root{--bg:#0d1420;--panel:#131d2e;--line:#22314b;--fg:#e8eef8;--dim:#8fa3c0;--acc:#f97316;--acc2:#38bdf8;--dir:#fbbf24;--ok:#34d399}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:Vazirmatn,Segoe UI,Tahoma,sans-serif;line-height:1.7}
+.wrap{max-width:1100px;margin:0 auto;padding:24px}
+header{background:linear-gradient(135deg,#101a2c,#0d1420);border:1px solid var(--line);border-radius:16px;padding:28px;margin-bottom:20px}
+h1{margin:0 0 6px;font-size:26px;color:var(--acc)}
+.sub{color:var(--dim);font-size:14px}
+.stats{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 18px;font-size:13px;color:var(--dim)}
+.stat b{color:var(--ok);font-size:17px;display:block}
+.toolbar{display:flex;gap:10px;margin:18px 0;flex-wrap:wrap}
+button{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px 16px;cursor:pointer;font-family:inherit;font-size:13px}
+button:hover{border-color:var(--acc);color:var(--acc)}
+#filter{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;color:var(--fg);font-family:inherit;flex:1;min-width:200px}
+.tree{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;overflow-x:auto}
+ul{list-style:none;margin:0;padding-right:22px}
+ul.root{padding-right:0}
+li{margin:2px 0}
+.row{display:flex;align-items:baseline;gap:8px;padding:3px 8px;border-radius:8px;cursor:default;flex-wrap:wrap}
+.row:hover{background:#1a2740}
+.row.dir{cursor:pointer}
+.tw{width:16px;display:inline-block;color:var(--dim);transition:transform .15s;flex:none}
+.open>.row>.tw{transform:rotate(90deg)}
+.ico{flex:none}
+.nm{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;direction:ltr;unicode-bidi:embed}
+.dir>.row .nm{color:var(--dir);font-weight:700}
+.sz{color:var(--dim);font-size:11px;direction:ltr;unicode-bidi:embed;flex:none;margin-right:auto}
+.ds{color:var(--acc2);font-size:12px}
+.kids{display:none}
+.open>.kids{display:block}
+a{color:var(--acc2);text-decoration:none}
+a:hover{text-decoration:underline}
+.hidden{display:none}
+footer{color:var(--dim);font-size:12px;text-align:center;margin-top:24px;direction:ltr}
+.legend{font-size:12px;color:var(--dim);margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>⚙️ ONIX HUB v18 — پروژه‌ی قابل ساخت در GitHub</h1>
+<div class="sub">این صفحه، نمای تعاملی «تمام ساختار پوشه‌بندی» پروژه است — روی پوشه‌ها کلیک کنید تا باز/بسته شوند و نام هر فایل را برای توضیحاتش ببینید.</div>
+<div class="stats">
+<div class="stat"><b id="nfiles">55</b>فایل</div>
+<div class="stat"><b id="nsize">28.3 MB</b>حجم کل</div>
+<div class="stat"><b>ELF</b>خروجی واقعی PS5 (onix-hub.elf)</div>
+<div class="stat"><b>38/38</b>تست دود سبز</div>
+<div class="stat"><b>7</b>موتور واقعی آزموده</div>
+<div class="stat"><b>CI</b>GitHub Actions آماده</div>
+</div>
+</header>
+<div class="toolbar">
+<button onclick="expandAll()">➕ بازکردن همه</button>
+<button onclick="collapseAll()">➖ بستن همه</button>
+<input id="filter" placeholder="🔍 جستجو در نام فایل‌ها و توضیحات…" oninput="doFilter(this.value)">
+</div>
+<div class="tree"><ul class="root" id="tree"></ul></div>
+<div class="legend">🟡 پوشه • نام‌های آبی = توضیح هر فایل • فایل‌های متنی با کلیک در تب جدید باز می‌شوند (کنار فایل zip اکسترکت‌شده)</div>
+<footer>Reconstructed build project · produces real onix-hub.elf (PS5 payload)</footer>
+</div>
+<script>
+const TREE={"name": "onix-hub (github build)", "path": ".", "children": [{"name": ".github", "path": ".github", "children": [{"name": "workflows", "path": ".github/workflows", "children": [{"name": "build.yml", "path": ".github/workflows/build.yml", "size": 2930, "desc": "ساخت خودکار ELF در هر push + Release با تگ v* (با SDK داخل پروژه)"}], "size": 2930, "desc": ""}], "size": 2930, "desc": ""}, {"name": ".gitignore", "path": ".gitignore", "size": 45, "desc": "فهرست مستثنیات گیت"}, {"name": "BUILDING.md", "path": "BUILDING.md", "size": 3078, "desc": "راهنمای ساخت قدم‌به‌قدم — make sdk && make ps5"}, {"name": "Makefile", "path": "Makefile", "size": 2595, "desc": "make sdk | make ps5 → onix-hub.elf | make host | make smoke"}, {"name": "README.md", "path": "README.md", "size": 9808, "desc": "معرفی فارسی پروژه + قابلیت‌ها + مرزهای صادقانه"}, {"name": "VERIFICATION.md", "path": "VERIFICATION.md", "size": 7974, "desc": "گزارش بررسی دقیق با خروجی‌های واقعی (شامل اعتبارسنجی مستقل)"}, {"name": "app", "path": "app", "children": [{"name": "param.json", "path": "app/param.json", "size": 289, "desc": "متادیتای PPSA01959 — استخراج‌شده از باینری"}], "size": 289, "desc": ""}, {"name": "assets", "path": "assets", "children": [{"name": "app_icon_512.png", "path": "assets/app_icon_512.png", "size": 36757, "desc": "آیکون اصلی اپ — استخراج‌شده از باینری"}], "size": 36757, "desc": ""}, {"name": "onix-hub.elf", "path": "onix-hub.elf", "size": 3402712, "desc": "⭐ خروجی نهایی — ELF واقعی PS5 با همه‌ی موتورها و UI نیتیو"}, {"name": "project_tree.html", "path": "project_tree.html", "size": 11776, "desc": "همین صفحه — نمای تعاملی ساختار پروژه"}, {"name": "sdk", "path": "sdk", "children": [{"name": "ps5-payload-sdk-v0.50.zip", "path": "sdk/ps5-payload-sdk-v0.50.zip", "size": 8839112, "desc": "⭐ SDK کامل PS5 v0.50 داخل پروژه — make sdk آن را باز می‌کند"}], "size": 8839112, "desc": ""}, {"name": "src", "path": "src", "children": [{"name": "api.c", "path": "src/api.c", "size": 14833, "desc": "روتر کامل REST API سازگار با GUI اصلی"}, {"name": "api_eng.c", "path": "src/api_eng.c", "size": 13708, "desc": "⭐ endpointهای موتورهای واقعی: build/unpack/fmls/pkginfo/batch"}, {"name": "crypto.c", "path": "src/crypto.c", "size": 9933, "desc": "الگوریتم‌های اصلی: XOR رشته‌ها + AES-128-CBC رمزگشای GUI + بلوک‌های AES عمومی"}, {"name": "embed_gui_blob.c", "path": "src/embed_gui_blob.c", "size": 11231390, "desc": "بلاب GUI اصلی — رمز‌شده با کلیدهای اصلی (تولیدشده)"}, {"name": "engine", "path": "src/engine", "children": [{"name": "aes_xts.c", "path": "src/engine/aes_xts.c", "size": 2153, "desc": "AES-128-XTS — منطق pycryptodome EXACT"}, {"name": "engine.h", "path": "src/engine/engine.h", "size": 3859, "desc": "رابط همه‌ی موتورها + progress callback"}, {"name": "exfat.c", "path": "src/engine/exfat.c", "size": 30605, "desc": "⭐ موتور exFAT کامل: ساخت ایمیج از پوشه + فهرست/استخراج — رفت‌وبرگشت byte-exact"}, {"name": "exfat_upcase.h", "path": "src/engine/exfat_upcase.h", "size": 20081, "desc": "جدول upcase فشرده‌ی exFAT (تولیدشده، checksum معتبر)"}, {"name": "pack.c", "path": "src/engine/pack.c", "size": 10873, "desc": "⭐ فشرده‌سازی واقعی LZ4 (1.10.0) + ZSTD (1.5.7) — رفت‌وبرگشت byte-exact"}, {"name": "pkg.c", "path": "src/engine/pkg.c", "size": 71938, "desc": "⭐⭐ موتور PKG/PS5: inspect/list/extract/build — FIH+CNT+PFS+SHA3+AES-XTS+SI"}, {"name": "rar.c", "path": "src/engine/rar.c", "size": 3114, "desc": "موتور RAR واقعی (dmc_unrar — RAR 2.9/3.x/5.x) — آزموده با RAR4 واقعی"}, {"name": "sha3.c", "path": "src/engine/sha3.c", "size": 2831, "desc": "SHA3-256 — وکتورهای FIPS202 EXACT"}, {"name": "zip.c", "path": "src/engine/zip.c", "size": 4422, "desc": "موتور ZIP واقعی (miniz — MIT): ساخت/فهرست/استخراج byte-exact"}], "size": 149876, "desc": ""}, {"name": "fm.c", "path": "src/fm.c", "size": 11475, "desc": "فایل‌منیجر (ls/mkdir/rename/copy/delete/upload/download)"}, {"name": "httpd.c", "path": "src/httpd.c", "size": 10458, "desc": "وب‌سرور + دروازه‌ی pairing — معماری 0x1cc490"}, {"name": "main.c", "path": "src/main.c", "size": 2311, "desc": "راه‌اندازی — مطابق بازسازی 0x1c9cd0 اصلی + شروع UI نیتیو"}, {"name": "notify.c", "path": "src/notify.c", "size": 907, "desc": "اعلان کنسول (sceKernelSendNotificationRequest)"}, {"name": "onix.h", "path": "src/onix.h", "size": 5271, "desc": "هدر مشترک + پیکربندی"}, {"name": "pair.c", "path": "src/pair.c", "size": 7158, "desc": "پروتکل pairing شش‌رقمی + توکن + نشست‌ها"}, {"name": "platform_ps5.c", "path": "src/platform_ps5.c", "size": 2952, "desc": "نصب PKG با AppInstUtil + بارگذاری SPRX دینامیک"}, {"name": "settings.c", "path": "src/settings.c", "size": 2844, "desc": "تنظیمات و زبان — ماندگار در /data/onixhub"}, {"name": "ui", "path": "src/ui", "children": [{"name": "font8x8.h", "path": "src/ui/font8x8.h", "size": 5756, "desc": "فونت bitmap 8x8 تعبیه‌شده (۹۵ نویسه‌ی ASCII)"}, {"name": "native_ui.c", "path": "src/ui/native_ui.c", "size": 11151, "desc": "⭐ UI دسته‌ی نیتیو PS5: VideoOut 1080p + ScePad + stb_truetype"}], "size": 16907, "desc": ""}, {"name": "util.c", "path": "src/util.c", "size": 4812, "desc": "لاگ/URL/JSON/MIME/توکن تصادفی"}], "size": 11484835, "desc": ""}, {"name": "third_party", "path": "third_party", "children": [{"name": "PS5-PKG-FORMAT-SPEC.md", "path": "third_party/PS5-PKG-FORMAT-SPEC.md", "size": 27144, "desc": "سند فرمت PS5 PKG — مبنای clean-room موتور PKG"}, {"name": "dmc_unrar", "path": "third_party/dmc_unrar", "children": [{"name": "COPYING", "path": "third_party/dmc_unrar/COPYING", "size": 18092, "desc": ""}, {"name": "dmc_unrar.c", "path": "third_party/dmc_unrar/dmc_unrar.c", "size": 427003, "desc": "کتابخانه‌ی dmc_unrar (GPLv2) — خواندن RAR"}], "size": 445095, "desc": ""}, {"name": "lz4", "path": "third_party/lz4", "children": [{"name": "LICENSE-lz4.txt", "path": "third_party/lz4/LICENSE-lz4.txt", "size": 1311, "desc": ""}, {"name": "lz4.c", "path": "third_party/lz4/lz4.c", "size": 118145, "desc": "کتابخانه‌ی رسمی LZ4 1.10.0 (BSD-2)"}, {"name": "lz4.h", "path": "third_party/lz4/lz4.h", "size": 46014, "desc": ""}, {"name": "lz4hc.c", "path": "third_party/lz4/lz4hc.c", "size": 93376, "desc": "حالت HC (فشرده‌سازی قوی) LZ4"}, {"name": "lz4hc.h", "path": "third_party/lz4/lz4hc.h", "size": 20308, "desc": ""}], "size": 279154, "desc": ""}, {"name": "miniz", "path": "third_party/miniz", "children": [{"name": "LICENSE", "path": "third_party/miniz/LICENSE", "size": 1184, "desc": ""}, {"name": "miniz.c", "path": "third_party/miniz/miniz.c", "size": 322549, "desc": "کتابخانه‌ی miniz (MIT) — موتور ZIP"}, {"name": "miniz.h", "path": "third_party/miniz/miniz.h", "size": 71120, "desc": ""}], "size": 394853, "desc": ""}, {"name": "stb", "path": "third_party/stb", "children": [{"name": "stb_truetype.h", "path": "third_party/stb/stb_truetype.h", "size": 209182, "desc": "stb_truetype (Public Domain/MIT) — رندر فونت TTF در UI"}], "size": 209182, "desc": ""}, {"name": "zstd", "path": "third_party/zstd", "children": [{"name": "LICENSE-zstd.txt", "path": "third_party/zstd/LICENSE-zstd.txt", "size": 1549, "desc": ""}, {"name": "zstd.c", "path": "third_party/zstd/zstd.c", "size": 2174920, "desc": "کتابخانه‌ی رسمی ZSTD 1.5.7 (BSD/GPLv2)"}, {"name": "zstd.h", "path": "third_party/zstd/zstd.h", "size": 181748, "desc": ""}, {"name": "zstd_errors.h", "path": "third_party/zstd/zstd_errors.h", "size": 4278, "desc": ""}], "size": 2362495, "desc": ""}], "size": 3717923, "desc": ""}, {"name": "tools", "path": "tools", "children": [{"name": "embed_gui.py", "path": "tools/embed_gui.py", "size": 3224, "desc": "رمزگذاری دولایه‌ی GUI با کلیدهای اصلی و تولید آرایه‌ی C"}, {"name": "obf_str.py", "path": "tools/obf_str.py", "size": 1297, "desc": "رمزگذار رشته با الگوریتم XOR اصلی"}, {"name": "smoke_test.sh", "path": "tools/smoke_test.sh", "size": 6291, "desc": "⭐ تست دود ۳۸گانه — شامل رفت‌وبرگشت byte-exact همه‌ی موتورها"}], "size": 10812, "desc": ""}, {"name": "webui", "path": "webui", "children": [{"name": "index.html", "path": "webui/index.html", "size": 2164992, "desc": "GUI واقعی Onix Hub — رمزگشایی‌شده از باینری اصلی (2.1MB)"}], "size": 2164992, "desc": ""}], "size": 29695638, "desc": ""};
+const TOTAL_FILES=55;
+const TOTAL_SIZE=15400000;
+const ICONS={dir:'📁',c:'🔧',h:'📋',md:'📝',py:'🐍',html:'🌐',js:'📜',css:'🎨',json:'🧾',png:'🖼️',otf:'🔤',elf:'⚙️',gz:'🗜️',txt:'📄',default:'📄'};
+function icon(name,isDir){if(isDir)return ICONS.dir;const e=name.split('.').pop().toLowerCase();return ICONS[e]||ICONS.default;}
+function fmt(b){if(b==null)return'';if(b<1024)return b+' B';if(b<1048576)return(b/1024).toFixed(1)+' KB';if(b<1073741824)return(b/1048576).toFixed(2)+' MB';return(b/1073741824).toFixed(2)+' GB';}
+const VIEWABLE=new Set(['md','c','h','py','json','txt','css','js','html']);
+function render(node,ul,depth){
+  const isDir=!!node.children;
+  const li=document.createElement('li');
+  if(isDir)li.className='dir-node';
+  const row=document.createElement('div');
+  row.className='row'+(isDir?' dir':'');
+  const tw=document.createElement('span');tw.className='tw';tw.textContent=isDir?'▸':'•';row.appendChild(tw);
+  const ic=document.createElement('span');ic.className='ico';ic.textContent=icon(node.name,isDir);row.appendChild(ic);
+  const nm=document.createElement('span');nm.className='nm';
+  if(!isDir&&VIEWABLE.has(node.name.split('.').pop().toLowerCase())){
+    const a=document.createElement('a');a.href=encodeURI(node.path);a.target='_blank';a.textContent=node.name;nm.appendChild(a);
+  }else nm.textContent=node.name;
+  row.appendChild(nm);
+  if(node.size!=null){const sz=document.createElement('span');sz.className='sz';sz.textContent=fmt(node.size);row.appendChild(sz);}
+  if(node.desc){const ds=document.createElement('span');ds.className='ds';ds.textContent='— '+node.desc;row.appendChild(ds);}
+  li.appendChild(row);
+  if(isDir){
+    const kul=document.createElement('ul');kul.className='kids';
+    node.children.sort((a,b)=>(((b.children)?1:0)-((a.children)?1:0))||a.name.localeCompare(b.name));
+    for(const c of node.children)render(c,kul,depth+1);
+    li.appendChild(kul);
+    row.addEventListener('click',e=>{if(e.target.tagName==='A')return;li.classList.toggle('open');});
+    if(depth<2)li.classList.add('open');
+  }
+  ul.appendChild(li);
+}
+const treeUl=document.getElementById('tree');
+render(TREE,treeUl,0);
+document.getElementById('nfiles').textContent=TOTAL_FILES.toLocaleString('fa-IR');
+document.getElementById('nsize').textContent=fmt(TOTAL_SIZE);
+function walk(fn){document.querySelectorAll('#tree li').forEach(fn);}
+function expandAll(){walk(li=>li.classList.contains('dir-node')&&li.classList.add('open'));}
+function collapseAll(){walk(li=>li.classList.remove('open'));treeUl.querySelectorAll(':scope > li').forEach(li=>li.classList.add('open'));}
+function doFilter(q){
+  q=q.trim().toLowerCase();
+  walk(li=>{
+    if(!q){li.classList.remove('hidden');return;}
+    const t=li.querySelector(':scope > .row').textContent.toLowerCase();
+    const kids=li.querySelectorAll('.kids li');
+    let kidMatch=false;kids.forEach(k=>{if(!k.classList.contains('hidden'))kidMatch=true;});
+    const self=t.includes(q);
+    li.classList.toggle('hidden',!self&&!kidMatch);
+    if(self||kidMatch)li.classList.add('open');
+  });
+}
+</script>
+</body>
+</html>
