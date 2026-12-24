@@ -70,7 +70,10 @@ static void api_pair(onix_req_t *req)
     if (!strcmp(req->path, "/api/pair/start")) {
         if (!req->is_local) { onix_send_json(req, 200, "{\"ok\":false,\"err\":\"local_only\"}"); return; }
         char code[8];
-        onix_pair_code_start(code);
+        if (onix_pair_code_start(code) < 0) {
+            onix_send_json(req, 503, "{\"ok\":false,\"err\":\"notification_failed\"}");
+            return;
+        }
         snprintf(buf, sizeof(buf), "{\"ok\":true,\"code\":\"%s\"}", code);
         onix_send_json(req, 200, buf);
         return;
@@ -82,9 +85,11 @@ static void api_pair(onix_req_t *req)
         int shown = onix_pair_code_show(&retry_after);
         if (shown > 0) {
             onix_send_json(req, 200, "{\"ok\":true}");
-        } else if (shown < 0) {
+        } else if (shown == -1) {
             snprintf(buf, sizeof(buf), "{\"ok\":false,\"err\":\"show_cd\",\"retryAfter\":%ld}", retry_after);
             onix_send_json(req, 200, buf);
+        } else if (shown == -2) {
+            onix_send_json(req, 503, "{\"ok\":false,\"err\":\"notification_failed\"}");
         } else {
             onix_send_json(req, 200, "{\"ok\":false,\"err\":\"no_active_code\"}");
         }

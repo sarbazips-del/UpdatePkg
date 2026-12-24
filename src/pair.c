@@ -89,11 +89,11 @@ static void sessions_save(void)
     fclose(f);
 }
 
-static void pair_notify_code_locked(void)
+static int pair_notify_code_locked(void)
 {
     char msg[64];
     snprintf(msg, sizeof(msg), "Onix Hub pairing code: %s", g_pair.code);
-    onix_notify("%s", msg);
+    return onix_notify("%s", msg);
 }
 
 int onix_pair_code_start(char *code_out)
@@ -113,14 +113,14 @@ int onix_pair_code_start(char *code_out)
     g_pair.fails = 0;
     g_pair.last_show_ms = 0;
     snprintf(code_out, 8, "%s", g_pair.code);
-    pair_notify_code_locked();
+    int notify_rc = pair_notify_code_locked();
     onix_log("pair code generated");
     pthread_mutex_unlock(&g_pair_mutex);
-    return 0;
+    return notify_rc < 0 ? -1 : 0;
 }
 
-/* Return 1 when the active code was re-notified, 0 when none is active,
- * and -1 when the 30-second notification cooldown is still in effect. */
+/* Return 1 on successful re-notification, 0 when no code is active,
+ * -1 during the 30-second cooldown, and -2 when the PS5 notification fails. */
 int onix_pair_code_show(long *retry_after)
 {
     long now = onix_now_ms();
@@ -137,7 +137,11 @@ int onix_pair_code_show(long *retry_after)
         pthread_mutex_unlock(&g_pair_mutex);
         return -1;
     }
-    pair_notify_code_locked();
+    int notify_rc = pair_notify_code_locked();
+    if (notify_rc < 0) {
+        pthread_mutex_unlock(&g_pair_mutex);
+        return -2;
+    }
     g_pair.last_show_ms = now;
     pthread_mutex_unlock(&g_pair_mutex);
     return 1;
