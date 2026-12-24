@@ -16,6 +16,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <pthread.h>
+
+static pthread_mutex_t g_pair_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 onix_pair_state_t g_pair;
 
@@ -86,37 +89,84 @@ static void sessions_save(void)
     fclose(f);
 }
 
+static void pair_notify_code_locked(void)
+{
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Onix Hub pairing code: %s", g_pair.code);
+    onix_notify("%s", msg);
+}
+
 int onix_pair_code_start(char *code_out)
 {
     long now = onix_now_ms();
+    pthread_mutex_lock(&g_pair_mutex);
     if (g_pair.code[0] && now < g_pair.code_expires_ms) {
         snprintf(code_out, 8, "%s", g_pair.code);
+        pthread_mutex_unlock(&g_pair_mutex);
         return 0;
     }
     char hx[8];
     onix_rand_hex(hx, 3);
     unsigned v = (unsigned)strtoul(hx, NULL, 16) % 1000000u;
     snprintf(g_pair.code, sizeof(g_pair.code), "%06u", v);
-    g_pair.code_expires_ms = now + 5 * 60 * 1000; /* ۵ دقیقه اعتبار */
+    g_pair.code_expires_ms = now + 5 * 60 * 1000;
     g_pair.fails = 0;
     snprintf(code_out, 8, "%s", g_pair.code);
-    char msg[64];
-    snprintf(msg, sizeof(msg), "Onix Hub pairing code: %s", g_pair.code);
-    onix_notify("%s", msg);
-    onix_log("pair code generated: %s", g_pair.code);
+    pair_notify_code_locked();
+    onix_log("pair code generated");
+    pthread_mutex_unlock(&g_pair_mutex);
     return 0;
+}
+
+/* Return 1 when the active code was re-notified, 0 when none is active,
+ * and -1 when the 30-second notification cooldown is still in effect. */
+int onix_pair_code_show(long *retry_after)
+{
+    long now = onix_now_ms();
+    if (retry_after) *retry_after = 0;
+    pthread_mutex_lock(&g_pair_mutex);
+    if (!g_pair.code[0] || now >= g_pair.code_expires_ms) {
+        pthread_mutex_unlock(&g_pair_mutex);
+        return 0;
+    }
+    if (g_pair.last_show_ms && now >= g_pair.last_show_ms &&
+        now - g_pair.last_show_ms < 30 * 1000) {
+        if (retry_after)
+            *retry_after = (30 * 1000 - (now - g_pair.last_show_ms)) / 1000 + 1;
+        pthread_mutex_unlock(&g_pair_mutex);
+        return -1;
+    }
+    pair_notify_code_locked();
+    g_pair.last_show_ms = now;
+    pthread_mutex_unlock(&g_pair_mutex);
+    return 1;
+}
+
+/* The status endpoint may reveal the code only to the loopback/local UI. */
+void onix_pair_code_status(char *out, size_t cap, int allow_code)
+{
+    long now = onix_now_ms();
+    pthread_mutex_lock(&g_pair_mutex);
+    if (allow_code && g_pair.code[0] && now < g_pair.code_expires_ms)
+        snprintf(out, cap, "\"%s\"", g_pair.code);
+    else
+        snprintf(out, cap, "null");
+    pthread_mutex_unlock(&g_pair_mutex);
 }
 
 int onix_pair_check_code(const char *code, const char *ip,
                          char *token_out, size_t cap, char *err, size_t errcap)
 {
     long now = onix_now_ms();
+    pthread_mutex_lock(&g_pair_mutex);
     if (now < g_pair.lock_until_ms) {
         snprintf(err, errcap, "locked");
+        pthread_mutex_unlock(&g_pair_mutex);
         return 0;
     }
     if (!g_pair.code[0] || now >= g_pair.code_expires_ms) {
         snprintf(err, errcap, "bad_code");
+        pthread_mutex_unlock(&g_pair_mutex);
         return 0;
     }
     if (strcmp(code, g_pair.code) != 0) {
@@ -129,6 +179,7 @@ int onix_pair_check_code(const char *code, const char *ip,
     }
     if (g_pair.count >= ONIX_MAX_DEVICES) {
         snprintf(err, errcap, "slots_full");
+        pthread_mutex_unlock(&g_pair_mutex);
         return 0;
     }
     onix_device_t *d = &g_pair.dev[g_pair.count];
@@ -143,6 +194,7 @@ int onix_pair_check_code(const char *code, const char *ip,
     g_pair.code_expires_ms = 0;
     sessions_save();
     onix_log("device paired: ip=%s (slots %d/%d)", ip ? ip : "?", g_pair.count, ONIX_MAX_DEVICES);
+    pthread_mutex_unlock(&g_pair_mutex);
     return 1;
 }
 
