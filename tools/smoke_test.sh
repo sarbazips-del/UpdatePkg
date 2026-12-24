@@ -211,6 +211,12 @@ else
   else
     echo "FAIL  pair/show پاسخ ناامن/نامعتبر داد: ${REMOTE_SHOW:0:160}"; FAIL=$((FAIL+1))
   fi
+  REMOTE_COOLDOWN=$(curl -s -m 5 -X POST "http://$NONLOCAL_IP:$PORT/api/pair/show")
+  if echo "$REMOTE_COOLDOWN" | grep -q '"err":"show_cd"'; then
+    echo "PASS  pair/show محدودیت ۳۰ ثانیه‌ای را رعایت می‌کند"; PASS=$((PASS+1))
+  else
+    echo "FAIL  pair/show cooldown اعمال نشد: ${REMOTE_COOLDOWN:0:160}"; FAIL=$((FAIL+1))
+  fi
   if grep -q "Onix Hub pairing code: $CODE" "$TMPD/server.log"; then
     echo "PASS  اعلان کد فعال روی host صادر شد"; PASS=$((PASS+1))
   else
@@ -221,7 +227,7 @@ check "کد غلط رد می‌شود" 'bad_code' -X POST "$BASE/api/pair" -d "c
 TOKEN=$(curl -s -m 5 -X POST "$BASE/api/pair" -d "code=$CODE" | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')
 if [ ${#TOKEN} -eq 48 ]; then echo "PASS  pair با کد درست توکن می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  pair token"; FAIL=$((FAIL+1)); fi
 curl -s -m 5 -X POST "$BASE/api/pair/show" -H "Authorization: Bearer $TOKEN" > /dev/null
-check "pair/show cooldown در فراخوانی دوم" 'show_cd' -X POST "$BASE/api/pair/show" -H "Authorization: Bearer $TOKEN"
+check "pair/show پس از مصرف کد، کد جدید نمی‌سازد" 'no_active_code' -X POST "$BASE/api/pair/show" -H "Authorization: Bearer $TOKEN"
 
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
