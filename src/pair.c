@@ -217,6 +217,14 @@ static void pair_json_append(char *buf, size_t cap, size_t *used, const char *fm
     else *used += (size_t)n;
 }
 
+int onix_pair_device_count(void)
+{
+    pthread_mutex_lock(&g_pair_mutex);
+    int count = g_pair.count;
+    pthread_mutex_unlock(&g_pair_mutex);
+    return count;
+}
+
 int onix_pair_token_valid(const char *token, const char *ip)
 {
     (void)ip;
