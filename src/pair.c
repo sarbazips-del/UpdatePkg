@@ -17,6 +17,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <stdarg.h>
 
 static pthread_mutex_t g_pair_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -204,53 +205,77 @@ int onix_pair_check_code(const char *code, const char *ip,
     return 1;
 }
 
+static void pair_json_append(char *buf, size_t cap, size_t *used, const char *fmt, ...)
+{
+    if (!buf || !used || *used >= cap) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *used, cap - *used, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if ((size_t)n >= cap - *used) *used = cap - 1;
+    else *used += (size_t)n;
+}
+
 int onix_pair_token_valid(const char *token, const char *ip)
 {
     (void)ip;
     if (!token || !*token) return 0;
-    for (int i = 0; i < g_pair.count; i++)
-        if (strcmp(g_pair.dev[i].token, token) == 0) return 1;
-    return 0;
+    int valid = 0;
+    pthread_mutex_lock(&g_pair_mutex);
+    for (int i = 0; i < g_pair.count; i++) {
+        if (strcmp(g_pair.dev[i].token, token) == 0) {
+            valid = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_pair_mutex);
+    return valid;
 }
 
 void onix_pair_devices_json(char *buf, size_t cap, const char *me_token)
 {
+    if (!buf || cap == 0) return;
     size_t o = 0;
-    o += (size_t)snprintf(buf + o, cap - o, "\"me\":\"");
-    /* شناسه‌ی «من» = هش کوتاه توکن فعلی */
     char meid[17] = "";
     if (me_token && *me_token) snprintf(meid, sizeof(meid), "%.16s", me_token);
-    o += (size_t)snprintf(buf + o, cap - o, "%s\",\"list\":[", meid);
-    /* میزبان (خود کنسول) همیشه در فهرست است */
-    o += (size_t)snprintf(buf + o, cap - o,
-        "{\"id\":\"console\",\"host\":true,\"name\":\"%s\"}", ONIX_TITLE);
+
+    pthread_mutex_lock(&g_pair_mutex);
+    pair_json_append(buf, cap, &o, "\\"me\\":\\"%s\\",\\"list\\":[", meid);
+    pair_json_append(buf, cap, &o,
+        "{\\"id\\":\\"console\\",\\"host\\":true,\\"name\\":\\"%s\\"}", ONIX_TITLE);
     long now = (long)time(NULL);
-    for (int i = 0; i < g_pair.count && o + 200 < cap; i++) {
-        const char *id = g_pair.dev[i].token;
-        char ide[17];
-        snprintf(ide, sizeof(ide), "%.16s", id);
-        char ipe[80];
+    for (int i = 0; i < g_pair.count && o < cap - 1; i++) {
+        char ide[17], ipe[80];
+        snprintf(ide, sizeof(ide), "%.16s", g_pair.dev[i].token);
         onix_json_escape(g_pair.dev[i].ip, ipe, sizeof(ipe));
         long since = now - g_pair.dev[i].since;
         if (since < 0) since = 0;
-        o += (size_t)snprintf(buf + o, cap - o,
-            ",{\"id\":\"%s\",\"ip\":\"%s\",\"since\":%ld,\"host\":false}",
+        pair_json_append(buf, cap, &o,
+            ",{\\"id\\":\\"%s\\",\\"ip\\":\\"%s\\",\\"since\\":%ld,\\"host\\":false}",
             ide, ipe, since);
     }
-    snprintf(buf + o, cap - o, "]");
+    pair_json_append(buf, cap, &o, "]");
+    pthread_mutex_unlock(&g_pair_mutex);
 }
 
 int onix_pair_kick(const char *id)
 {
+    if (!id || !*id) return 0;
+    int removed = 0;
+    pthread_mutex_lock(&g_pair_mutex);
     for (int i = 0; i < g_pair.count; i++) {
         if (strncmp(g_pair.dev[i].token, id, 16) == 0) {
-            for (int j = i; j + 1 < g_pair.count; j++) g_pair.dev[j] = g_pair.dev[j + 1];
+            for (int j = i; j + 1 < g_pair.count; j++)
+                g_pair.dev[j] = g_pair.dev[j + 1];
             g_pair.count--;
             sessions_save();
-            return 1;
+            removed = 1;
+            break;
         }
     }
-    return 0;
+    pthread_mutex_unlock(&g_pair_mutex);
+    return removed;
 }
 
 const char *onix_pair_required_str(char *buf)
