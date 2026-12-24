@@ -241,7 +241,7 @@ void onix_pair_devices_json(char *buf, size_t cap, const char *me_token)
     if (me_token && *me_token) snprintf(meid, sizeof(meid), "%.16s", me_token);
 
     pthread_mutex_lock(&g_pair_mutex);
-    pair_json_append(buf, cap, &o, "\\"me\\":\\"%s\\",\\"list\\":[", meid);
+    pair_json_append(buf, cap, &o, "\"me\":\"%s\",\"list\":[", meid);
     pair_json_append(buf, cap, &o,
         "{\\"id\\":\\"console\\",\\"host\\":true,\\"name\\":\\"%s\\"}", ONIX_TITLE);
     long now = (long)time(NULL);
