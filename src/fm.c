@@ -70,6 +70,33 @@ int onix_fs_path_allowed(const char *p)
     return 1;
 }
 
+static int indexed_mount_path(const char *path, const char *prefix, int limit)
+{
+    size_t n = strlen(prefix);
+    const char *s;
+    char *end = NULL;
+    long idx;
+    if (strncmp(path, prefix, n) != 0) return 0;
+    s = path + n;
+    if (!*s) return 0;
+    idx = strtol(s, &end, 10);
+    if (end == s || idx < 0 || idx >= limit) return 0;
+    return *end == '\0' || *end == '/';
+}
+
+static int is_ps5_storage_root(const char *path)
+{
+#ifdef HOST_BUILD
+    (void)path;
+    return 0;
+#else
+    return !strcmp(path, "/data") ||
+           (indexed_mount_path(path, "/mnt/usb", 8) && !strchr(path + 8, '/')) ||
+           (indexed_mount_path(path, "/mnt/ntfs", 16) && !strchr(path + 9, '/')) ||
+           (indexed_mount_path(path, "/mnt/ext", 2) && !strchr(path + 8, '/'));
+#endif
+}
+
 /* On PS5 the remote file manager is deliberately limited to user data and
  * mounted storage for writes. Reads may inspect other paths, but a LAN client
  * cannot modify system partitions through the unauthenticated API. realpath()
@@ -97,18 +124,20 @@ static int canonical_path_within_root(const char *path, const char *root)
     return 0;
 }
 
-static int indexed_mount_path(const char *path, const char *prefix, int limit)
+static int canonical_path_within_indexed_mount(const char *path,
+                                               const char *prefix, int limit)
 {
-    size_t n = strlen(prefix);
-    const char *s;
+    char root[64];
     char *end = NULL;
     long idx;
-    if (strncmp(path, prefix, n) != 0) return 0;
-    s = path + n;
-    if (!*s) return 0;
-    idx = strtol(s, &end, 10);
-    if (end == s || idx < 0 || idx >= limit) return 0;
-    return *end == '\0' || *end == '/';
+    const char *digits;
+    if (!indexed_mount_path(path, prefix, limit)) return 0;
+    digits = path + strlen(prefix);
+    idx = strtol(digits, &end, 10);
+    if (end == digits) return 0;
+    if (snprintf(root, sizeof(root), "%s%ld", prefix, idx) >= (int)sizeof(root))
+        return 0;
+    return canonical_path_within_root(path, root);
 }
 #endif
 
@@ -121,11 +150,11 @@ int onix_fs_path_writable(const char *p)
     if (path_is_within(p, "/data"))
         return canonical_path_within_root(p, "/data");
     if (indexed_mount_path(p, "/mnt/usb", 8))
-        return canonical_path_within_root(p, p[9] ? ({ static char r[32]; snprintf(r, sizeof(r), "/mnt/usb%c", p[9]); r; }) : p);
+        return canonical_path_within_indexed_mount(p, "/mnt/usb", 8);
     if (indexed_mount_path(p, "/mnt/ntfs", 16))
-        return canonical_path_within_root(p, p[10] ? ({ static char r[32]; snprintf(r, sizeof(r), "/mnt/ntfs%c", p[10]); r; }) : p);
+        return canonical_path_within_indexed_mount(p, "/mnt/ntfs", 16);
     if (indexed_mount_path(p, "/mnt/ext", 2))
-        return canonical_path_within_root(p, p[9] ? ({ static char r[32]; snprintf(r, sizeof(r), "/mnt/ext%c", p[9]); r; }) : p);
+        return canonical_path_within_indexed_mount(p, "/mnt/ext", 2);
     return 0;
 #endif
 }
@@ -280,7 +309,7 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
     }
     if (!strcmp(op, "rename")) {
         if (!onix_fs_path_writable(path) || !onix_fs_path_writable(to) ||
-            !strcmp(path, "/data") || !strcmp(to, "/data")) {
+            is_ps5_storage_root(path) || is_ps5_storage_root(to)) {
             snprintf(err, errcap, "rename is limited to writable user-storage paths"); return 0;
         }
         struct stat st;
@@ -302,24 +331,21 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
             }
             return 1;
         }
-        if (!onix_fs_path_writable(path) || !strcmp(path, "/") || !strcmp(path, "/data") ||
-            !indexed_mount_path(path, "/mnt/usb", 8) &&
-            !indexed_mount_path(path, "/mnt/ntfs", 16) &&
-            !indexed_mount_path(path, "/mnt/ext", 2)) {
-            snprintf(err, errcap, "delete target is outside writable user storage"); return 0;
+        if (!onix_fs_path_writable(path) || !strcmp(path, "/") || is_ps5_storage_root(path)) {
+            snprintf(err, errcap, "delete target is outside writable user storage or is a storage root"); return 0;
         }
         if (rm_rf(path) != 0) { int e = errno; snprintf(err, errcap, "delete failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "chmod")) {
-        if (!onix_fs_path_writable(path) || !strcmp(path, "/data")) { snprintf(err, errcap, "chmod is limited to writable user-storage files"); return 0; }
+        if (!onix_fs_path_writable(path) || is_ps5_storage_root(path)) { snprintf(err, errcap, "chmod is limited to writable user-storage files"); return 0; }
         long m = strtol(mode, NULL, 8);
         if (chmod(path, (mode_t)m) != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "copy") || !strcmp(op, "move")) {
         if (!path_allowed(path) || !onix_fs_path_writable(to) ||
-            (!strcmp(op, "move") && (!onix_fs_path_writable(path) || !strcmp(path, "/data")))) {
+            (!strcmp(op, "move") && (!onix_fs_path_writable(path) || is_ps5_storage_root(path)))) {
             snprintf(err, errcap, "copy/move target is outside writable user storage"); return 0;
         }
         char dst[4096];
