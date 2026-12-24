@@ -41,6 +41,8 @@ check "pair/status محلی" '"local":true' "$BASE/api/pair/status"
 check "status idle" '"state":"idle"' "$BASE/api/status"
 check "system" '"app":"Onix Hub"' "$BASE/api/system"
 check "system reports the actual bound port" "\"port\":$PORT" "$BASE/api/system"
+check "unsupported update apply reports 501" '501' -o /dev/null -w '%{http_code}' "$BASE/api/update/apply"
+check "unsupported hold reports 501" '501' -o /dev/null -w '%{http_code}' "$BASE/api/hold"
 
 # Start a second instance on the occupied base port. It must fall forward and
 # /api/system must report the port that was actually bound.
