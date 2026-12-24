@@ -2,6 +2,8 @@
 #include "onix.h"
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
 
 #ifdef PS5_PAYLOAD
 /* ساختار شناخته‌شده‌ی اعلان کرنل PS5/PS4 */
