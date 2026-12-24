@@ -53,7 +53,7 @@ static void repair_app_data_permissions(const char *data_dir)
     }
     memcpy(app_mode, data_dir, n);
     app_mode[n] = '\0';
-    strlcat(app_mode, "/app_mode", sizeof(app_mode));
+    memcpy(app_mode + n, "/app_mode", sizeof("/app_mode"));
     if (lstat(app_mode, &st) == 0) {
         if (S_ISREG(st.st_mode) && (st.st_mode & 0777) != 0777 &&
             chmod(app_mode, 0777) != 0)
