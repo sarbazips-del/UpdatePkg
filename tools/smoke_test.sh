@@ -191,19 +191,32 @@ else
   echo "FAIL  CLI settings ذخیره نشد"; FAIL=$((FAIL+1))
 fi
 
-# تست‌های امنیتی pairing: status شبکه‌ای نباید کد بدهد؛ show فقط اعلان را trigger کند.
+# چرخه‌ی pairing
+CODE=$(curl -s -m 5 -X POST "$BASE/api/pair/start" | sed 's/.*"code":"\([0-9]*\)".*/\1/')
+if [ ${#CODE} -eq 6 ]; then echo "PASS  pair/start کد شش‌رقمی ($CODE)"; PASS=$((PASS+1)); else echo "FAIL  pair/start"; FAIL=$((FAIL+1)); fi
+# از آدرس غیر loopback برای شبیه‌سازی دستگاه شبکه‌ای جفت‌نشده استفاده کن.
 NONLOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
-if [ -n "$NONLOCAL_IP" ]; then
+if [ -z "$NONLOCAL_IP" ]; then
+  echo "FAIL  cannot determine non-loopback test address"; FAIL=$((FAIL+1))
+else
   REMOTE_STATUS=$(curl -s -m 5 "http://$NONLOCAL_IP:$PORT/api/pair/status")
   if echo "$REMOTE_STATUS" | grep -q '"code":null'; then
     echo "PASS  pair/status غیرمحلی کد را افشا نمی‌کند"; PASS=$((PASS+1))
   else
     echo "FAIL  pair/status غیرمحلی کد را افشا می‌کند: ${REMOTE_STATUS:0:160}"; FAIL=$((FAIL+1))
   fi
+  REMOTE_SHOW=$(curl -s -m 5 -X POST "http://$NONLOCAL_IP:$PORT/api/pair/show")
+  if echo "$REMOTE_SHOW" | grep -q '"ok":true' && ! echo "$REMOTE_SHOW" | grep -q "$CODE"; then
+    echo "PASS  pair/show غیرمحلی فقط اعلان را trigger می‌کند"; PASS=$((PASS+1))
+  else
+    echo "FAIL  pair/show پاسخ ناامن/نامعتبر داد: ${REMOTE_SHOW:0:160}"; FAIL=$((FAIL+1))
+  fi
+  if grep -q "Onix Hub pairing code: $CODE" "$TMPD/server.log"; then
+    echo "PASS  اعلان کد فعال روی host صادر شد"; PASS=$((PASS+1))
+  else
+    echo "FAIL  اعلان کد فعال صادر نشد"; FAIL=$((FAIL+1))
+  fi
 fi
-# چرخه‌ی pairing
-CODE=$(curl -s -m 5 -X POST "$BASE/api/pair/start" | sed 's/.*"code":"\([0-9]*\)".*/\1/')
-if [ ${#CODE} -eq 6 ]; then echo "PASS  pair/start کد شش‌رقمی ($CODE)"; PASS=$((PASS+1)); else echo "FAIL  pair/start"; FAIL=$((FAIL+1)); fi
 check "کد غلط رد می‌شود" 'bad_code' -X POST "$BASE/api/pair" -d "code=000000"
 TOKEN=$(curl -s -m 5 -X POST "$BASE/api/pair" -d "code=$CODE" | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')
 if [ ${#TOKEN} -eq 48 ]; then echo "PASS  pair با کد درست توکن می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  pair token"; FAIL=$((FAIL+1)); fi
