@@ -19,7 +19,7 @@ PASS=0; FAIL=0
 check() { # name expected_substring url [curl args...]
   local name="$1" want="$2"; shift 2
   local got; got=$(curl -s -m 5 "$@")
-  if echo "$got" | grep -q -- "$want"; then
+  if grep -q -- "$want" <<<"$got"; then
     echo "PASS  $name"; PASS=$((PASS+1))
   else
     echo "FAIL  $name — wanted «$want» got: ${got:0:120}"; FAIL=$((FAIL+1))
