@@ -191,6 +191,16 @@ else
   echo "FAIL  CLI settings ذخیره نشد"; FAIL=$((FAIL+1))
 fi
 
+# تست‌های امنیتی pairing: status شبکه‌ای نباید کد بدهد؛ show فقط اعلان را trigger کند.
+NONLOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+if [ -n "$NONLOCAL_IP" ]; then
+  REMOTE_STATUS=$(curl -s -m 5 "http://$NONLOCAL_IP:$PORT/api/pair/status")
+  if echo "$REMOTE_STATUS" | grep -q '"code":null'; then
+    echo "PASS  pair/status غیرمحلی کد را افشا نمی‌کند"; PASS=$((PASS+1))
+  else
+    echo "FAIL  pair/status غیرمحلی کد را افشا می‌کند: ${REMOTE_STATUS:0:160}"; FAIL=$((FAIL+1))
+  fi
+fi
 # چرخه‌ی pairing
 CODE=$(curl -s -m 5 -X POST "$BASE/api/pair/start" | sed 's/.*"code":"\([0-9]*\)".*/\1/')
 if [ ${#CODE} -eq 6 ]; then echo "PASS  pair/start کد شش‌رقمی ($CODE)"; PASS=$((PASS+1)); else echo "FAIL  pair/start"; FAIL=$((FAIL+1)); fi
