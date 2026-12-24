@@ -7,8 +7,10 @@ TMPD=$(mktemp -d)
 export ONIX_DATA_DIR="$TMPD/data"
 export ONIX_FS_ROOT="$TMPD/fsroot"
 export ONIX_PORT=$PORT
-mkdir -p "$TMPD/fsroot/sub"
+mkdir -p "$TMPD/fsroot/sub" "$TMPD/outside"
 echo "hello onix" > "$TMPD/fsroot/file1.txt"
+echo "outside secret" > "$TMPD/outside/secret.txt"
+ln -s "$TMPD/outside" "$TMPD/fsroot/outside-link"
 
 ./onix-hub-host > "$TMPD/server.log" 2>&1 &
 SRV=$!
@@ -81,10 +83,13 @@ check "mounts use UI-compatible internal key" '"k":"data"' "$BASE/api/fs/mounts"
 check "mounts include total/free byte counts" '"t":' "$BASE/api/fs/mounts"
 check "filesystem diagnostics expose effective uid" '"euid":' "$BASE/api/fs/diagnostics"
 check "fs/ls" 'file1.txt' "$BASE/api/fs/ls?path=$TMPD/fsroot"
+check "file manager blocks symlink directory escape" '"error":"invalid path"' "$BASE/api/fs/ls?path=$TMPD/fsroot/outside-link"
+check "file download blocks out-of-root symlink" '400' -o /dev/null -w '%{http_code}' "$BASE/api/fmget?path=$TMPD/fsroot/outside-link/secret.txt"
 check "mkdir" '"ok":true' -X POST "$BASE/api/mkdir" -d "path=$TMPD/fsroot&name=newdir"
 check "rename" '"ok":true' -X POST "$BASE/api/fs/op" -d "op=rename&path=$TMPD/fsroot/newdir&to=$TMPD/fsroot/renamed"
 check "upload" '"ok":true' -X POST "$BASE/api/fs/upload?path=$TMPD/fsroot/up.txt" --data-binary "abc123"
 check "upload rejects writes outside the configured file-manager root" '403' -o /dev/null -w '%{http_code}' -X POST "$BASE/api/fs/upload?path=$TMPD/escape.txt" --data-binary "blocked"
+check "upload rejects symlink escapes" '403' -o /dev/null -w '%{http_code}' -X POST "$BASE/api/fs/upload?path=$TMPD/fsroot/outside-link/evil.txt" --data-binary "blocked"
 check "download" 'abc123' "$BASE/api/fmget?path=$TMPD/fsroot/up.txt"
 # مطابق باینری اصلی: passcode باید دقیقاً ۳۲ کاراکتر باشد (رشته‌ی اصلی «passcode must be exactly 32 characters»)
 check "settings ذخیره/بازخوانی" '"chunks":7' -X POST "$BASE/api/settings" -d "chunks=7&sdk=auto&drm=standard&passcode=0123456789abcdef0123456789abcdef&playgo_langs=source"
