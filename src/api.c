@@ -322,8 +322,10 @@ void onix_api_dispatch(onix_req_t *req)
             onix_send_error(req, 400, "image parameter could not be handled");
             return;
         }
-        if (!path[0] || path[0] != '/') { onix_send_error(req, 400, "invalid path"); return; }
-        if (strstr(path, "/../")) { onix_send_error(req, 400, "invalid path"); return; }
+        if (!path[0] || !onix_fs_path_allowed(path)) {
+            onix_send_error(req, 400, "invalid or out-of-scope file path");
+            return;
+        }
         onix_send_file(req, path);
         return;
     }
