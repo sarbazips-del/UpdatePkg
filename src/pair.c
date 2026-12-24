@@ -243,7 +243,7 @@ void onix_pair_devices_json(char *buf, size_t cap, const char *me_token)
     pthread_mutex_lock(&g_pair_mutex);
     pair_json_append(buf, cap, &o, "\"me\":\"%s\",\"list\":[", meid);
     pair_json_append(buf, cap, &o,
-        "{\\"id\\":\\"console\\",\\"host\\":true,\\"name\\":\\"%s\\"}", ONIX_TITLE);
+        "{\"id\":\"console\",\"host\":true,\"name\":\"%s\"}", ONIX_TITLE);
     long now = (long)time(NULL);
     for (int i = 0; i < g_pair.count && o < cap - 1; i++) {
         char ide[17], ipe[80];
@@ -252,7 +252,7 @@ void onix_pair_devices_json(char *buf, size_t cap, const char *me_token)
         long since = now - g_pair.dev[i].since;
         if (since < 0) since = 0;
         pair_json_append(buf, cap, &o,
-            ",{\\"id\\":\\"%s\\",\\"ip\\":\\"%s\\",\\"since\\":%ld,\\"host\\":false}",
+            ",{\"id\":\"%s\",\"ip\":\"%s\",\"since\":%ld,\"host\":false}",
             ide, ipe, since);
     }
     pair_json_append(buf, cap, &o, "]");
