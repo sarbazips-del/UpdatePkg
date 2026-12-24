@@ -175,6 +175,7 @@ int onix_pair_check_code(const char *code, const char *ip,
             g_pair.fails = 0;
         }
         snprintf(err, errcap, "bad_code");
+        pthread_mutex_unlock(&g_pair_mutex);
         return 0;
     }
     if (g_pair.count >= ONIX_MAX_DEVICES) {
