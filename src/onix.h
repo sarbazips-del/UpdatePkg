@@ -125,6 +125,7 @@ typedef struct {
 } onix_req_t;
 
 int  onix_httpd_serve(int port);                  /* حلقه‌ی اصلی — برنمی‌گردد مگر خطا */
+int  onix_httpd_port(void);                       /* پورت واقعی پس از bind موفق */
 void onix_api_dispatch(onix_req_t *req);          /* api.c */
 int  onix_send_json(onix_req_t *req, int code, const char *json);
 int  onix_send_bytes(onix_req_t *req, int code, const char *ctype,
