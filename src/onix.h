@@ -112,6 +112,7 @@ int  onix_fs_mkdir(const char *path, const char *name, char *newpath, size_t cap
 int  onix_fs_op(const char *body, char *err, size_t errcap);  /* mkdir/rename/delete/chmod/copy/move */
 int  onix_fs_mounts_json(char *buf, size_t cap);
 int  onix_fs_roots_json(char *buf, size_t cap);
+int  onix_fs_diagnostics_json(char *buf, size_t cap);
 
 /* ---------- httpd.c ---------- */
 typedef struct {
