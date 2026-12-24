@@ -50,9 +50,9 @@ host: gui
 	$(HOST_CC) $(HOST_CFLAGS) $(SRCS) -o $(APP)-host -lpthread
 	@echo "[+] built $(APP)-host"
 
-# ---------- بازتولید بلاب رمز‌شده‌ی GUI (اگر لازم شد) ----------
-gui: src/embed_gui_blob.c
-src/embed_gui_blob.c: webui/index.html tools/embed_gui.py
+# ---------- بازتولید بلاب رمز‌شده‌ی GUI ----------
+# Always regenerate so the embedded page cannot lag behind webui/index.html.
+gui:
 	python3 tools/embed_gui.py webui/index.html src/embed_gui_blob.c
 
 # ---------- تست دود روی host ----------
