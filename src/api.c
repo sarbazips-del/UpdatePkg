@@ -53,7 +53,6 @@ static void handle_upload(onix_req_t *req)
 static void api_pair(onix_req_t *req)
 {
     char buf[1024];
-    long now = onix_now_ms();
 
     if (!strcmp(req->path, "/api/pair/status")) {
         char code_json[16];
