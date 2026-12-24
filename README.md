@@ -36,6 +36,11 @@ nc -q0 <IP-کنسول> 9021 < onix-hub.elf
 (مثلاً `http://127.0.0.1:9021/`) — **همان GUI اصلی Onix Hub** بالا می‌آید.
 دستگاه‌های دیگر با کد شش‌رقمی Pair می‌شوند (همان پروتکل اصلی).
 
+در ساخت PS5، برنامه همچنین تلاش می‌کند میان‌بُر **Onix Hub** را در Home Screen
+ثبت یا به‌روزرسانی کند. این میان‌بُر آدرس پورت واقعی همان اجرا را باز می‌کند؛
+اما خود Payload را پس از راه‌اندازی مجدد کنسول بارگذاری نمی‌کند.
+جزئیات و محدودیت‌ها: [HOME_SCREEN.md](HOME_SCREEN.md).
+
 ## ✅ چه چیزهایی واقعاً کار می‌کند؟
 
 | بخش | وضعیت |
@@ -49,7 +54,8 @@ nc -q0 <IP-کنسول> 9021 < onix-hub.elf
 | 🌐 باز کردن مرورگر کنسول | ✅ کلید CROSS در UI دسته → `sceSystemServiceLaunchWebBrowser` روی آدرس GUI — مطابق رشته‌های اصلی «Open in browser» / «The browser did not open» (انتخاب کلید CROSS: INFERRED) |
 | 🖥 سرویس‌های سیستمی اصلی | ✅ `sceSystemServiceHideSplashScreen`، `sceUserServiceGetInitialUser` (userId واقعی به‌جای 0xFF)، `PowerTick`+`SignalUserInput`+`ResetAutoPowerDownTimer`+`TurnOffScreenSaver` هنگام نمایش UI — همه از importهای اثبات‌شده‌ی باینری اصلی |
 | ⚙️ تنظیمات/زبان | ✅ ماندگار در `/data/onixhub/settings.json` |
-| 🔁 انتخاب پورت | ✅ پورت پایه 9021 با تا ۳۳ تلاش پیاپی — همان منطق تابع 0x1c9cd0 اصلی |
+| 🔁 انتخاب پورت | ✅ پورت پایه 9021 با تا ۳۳ تلاش پیاپی؛ API و UI پورت واقعی انتخاب‌شده را نشان می‌دهند |
+| 🏠 میان‌بُر Home Screen | 🟡 ثبت/به‌روزرسانی میان‌بُر وب با AppInstUtil؛ تأیید نمایش و اجرا نیازمند تست روی PS5 واقعی است |
 
 ## ⚖️ تفاوت‌های صادقانه با باینری اصلی
 
