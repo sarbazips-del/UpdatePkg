@@ -1,0 +1,91 @@
+# GitHub Actions — ساخت onix-hub.elf در هر push و ساخت release با تگ
+#
+# گردش کار:
+#  1) نصب clang-18 / lld-18
+#  2) استفاده از ps5-payload-sdk v0.50 داخل خود پروژه (sdk/ps5-payload-sdk-v0.50.zip) — با make sdk باز می‌شود
+#  3) ساخت onix-hub.elf برای PS5
+#  4) ساخت نسخه‌ی host + تست دود (۹۲ تست روی سرور واقعی، شامل موتورهای PKG/Image/Archives)
+#  5) آپلود onix-hub.elf و SHA256SUMS به‌عنوان artifact
+#  6) با push تگ v* → ساخت GitHub Release همان فایل‌ها
+
+name: Build onix-hub.elf
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  SDK_VERSION: "v0.50"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain (clang-18, lld-18)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18
+
+      - name: Extract bundled PS5 Payload SDK (inside the repo)
+        run: |
+          make sdk
+          echo "$GITHUB_WORKSPACE/sdk/ps5-payload-sdk/bin" >> "$GITHUB_PATH"
+          echo "LLVM_CONFIG=/usr/bin/llvm-config-18" >> "$GITHUB_ENV"
+
+      - name: Build onix-hub.elf (PS5)
+        run: |
+          make ps5
+          file onix-hub.elf
+          readelf -d onix-hub.elf | grep NEEDED
+          sha256sum onix-hub.elf > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Build host + smoke test (92 tests)
+        run: |
+          make host
+          bash tools/smoke_test.sh
+
+      - name: Verify GUI blob decrypts to the real Onix Hub page
+        run: |
+          SZ=$( (./onix-hub-host >/dev/null 2>&1 &) ; sleep 2; curl -s http://127.0.0.1:19021/ | wc -c; pkill -f onix-hub-host || true)
+          echo "GUI served size: $SZ"
+          test "$SZ" -eq 2164992
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: onix-hub-ps5
+          path: |
+            onix-hub.elf
+            SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: onix-hub-ps5
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            onix-hub.elf
+            SHA256SUMS
+          generate_release_notes: true
+          body: |
+            onix-hub.elf — ساخته‌شده به‌صورت خودکار با ps5-payload-sdk
+            این باینری، نسخه‌ی بازسازی‌شده‌ی قابل ساخت ONIX HUB v18 است
+            (مهندسی معکوس). آن را به ELF loader کنسول (پورت 9021) بفرستید.

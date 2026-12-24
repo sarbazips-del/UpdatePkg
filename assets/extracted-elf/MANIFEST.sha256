@@ -1,0 +1,11 @@
+# آیکون‌های UI نیتیو استخراج‌شده از onix-hub.elf اصلی (ممیزی نهایی)
+# منبع: بخش .rodata باینری اصلی — این فایل‌ها در پروژه‌ی اولیه ثبت نشده بودند
+
+4afac4a7c12d7a59153c6c072cf2aff5b66a156ae547853d15a3c284fde43642  icon_0_32x32.png  # ELF offset 0xb1f0ba
+77142b6176281ee1058b8caa11138bb261085c8bc14e8cffdbb56a7de87552b6  icon_1_24x24.png  # ELF offset 0xb1f50a
+54846c709171a360643078e43b119fde51999b4231303aa1fd1d511e867419b4  icon_2_16x16.png  # ELF offset 0xb2001b
+aeae525025fb1b20a6df803c9974e9edb113a40a7500a192b50bdfcf22d57213  icon_3_16x16.png  # ELF offset 0xb20300
+5c59c7b3ffe7cce8004e547dc1c9f41462d222824e11d5661c8c21a51c28239b  icon_4_16x16.png  # ELF offset 0xb20584
+c30112af8098d4ae5cbde081bba107b3debbfcfb57313deb5d6628693418b254  icon_5_16x16.png  # ELF offset 0xb2094b
+acd551ddcc115327069be51a0b35e570f0c826553e582812d8e309ff91f54309  icon_6_16x16.png  # ELF offset 0xb20c9e
+f52425421d631ee2e17b71e42ac042f4151c5895bac25d3ad64aec6ef9a8eb43  icon_7_16x16.png  # ELF offset 0xb20fd1

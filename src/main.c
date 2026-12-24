@@ -1,0 +1,66 @@
+/*
+ * main.c — نقطه‌ی ورود ONIX HUB (نسخه‌ی بازسازی‌شده‌ی قابل ساخت)
+ *
+ * زنجیره‌ی راه‌اندازی (مطابق بازسازی باینری اصلی):
+ *   1) ساخت پوشه‌ی داده (/data/onixhub — مثل اصلی)
+ *   2) بارگذاری تنظیمات و زبان
+ *   3) بارگذاری نشست‌های pairing (pair_sessions.txt)
+ *   4) مقداردهی سرویس‌های PS5 (AppInstUtil) — فقط در ساخت PS5
+ *   5) انتخاب پورت پایه 9021 با تا ۳۳ تلاش پیاپی (منطق 0x1c9cd0 اصلی)
+ *   6) اعلان «Onix Hub: http://127.0.0.1:PORT/» + اجرای وب‌سرور
+ *
+ * جاسازی وب‌GUI: بلاب رمز‌شده با AES-128-CBC + XOR (همان طرح و کلیدهای
+ * باینری اصلی) توسط tools/embed_gui.py تولید و در اجرا رمزگشایی می‌شود.
+ */
+#include "onix.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+int main(int argc, char **argv)
+{
+    srand((unsigned)time(NULL) ^ (unsigned)getpid());
+
+    onix_log("%s v%s (%s) — reconstructed build", ONIX_TITLE, ONIX_VERSION, ONIX_BUILD_TAG);
+
+    char ddir[1024];
+    onix_data_path(ddir, sizeof(ddir), "");
+    if (onix_mkdirs(ddir) != 0)
+        onix_log("warning: cannot create data dir %s", ddir);
+
+    onix_settings_load();
+
+    /* CLI مرجع: آرگومان هست → parse (اعتبارسنجی عین اصلی). با src → build+خروج؛
+     * فقط settings → اعمال شد و ادامه‌ی راه‌اندازی سرور. */
+    {
+        int rc = onix_cli_try(argc, argv);
+        if (rc >= 0) return rc;
+    }
+
+    onix_pair_init();
+    onix_platform_init();
+
+    /* پیش‌رمزگشایی GUI برای اینکه خطای احتمالی همان اول گزارش شود */
+    size_t glen = 0;
+    const unsigned char *gui = onix_gui_page(&glen);
+    if (!gui || glen < 1000 || strncmp((const char *)gui, "<!doctype", 8) != 0) {
+        onix_log("FATAL: embedded GUI blob failed to decrypt");
+        return 1;
+    }
+    onix_log("web GUI decrypted: %zu bytes", glen);
+
+    int port = ONIX_BASE_PORT;
+    const char *envp = getenv("ONIX_PORT");
+    if (envp && *envp) port = atoi(envp);
+
+    onix_ui_start(port);   /* UI دسته‌ی PS5 — در host بی‌اثر است */
+
+    if (onix_httpd_serve(port) != 0) {
+        onix_log("FATAL: cannot bind any port in range %d..%d",
+                 port, port + ONIX_MAX_PORT_TRIES - 1);
+        return 1;
+    }
+    return 0;
+}

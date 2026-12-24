@@ -1,0 +1,152 @@
+/*
+ * onix.h — هدر مشترک ONIX HUB (نسخه‌ی بازسازی‌شده‌ی قابل ساخت)
+ *
+ * این پروژه، بازسازیِ قابل‌کامپایلِ ONIX HUB v18 است که با مهندسی معکوس
+ * باینری اصلی (onix-hub.elf) به دست آمده است — گزارش کامل در مخزن
+ * «onix-hub-v18-reconstructed».
+ *
+ * دو حالت ساخت:
+ *   -DPS5_PAYLOAD  → با ps5-payload-sdk (prospero-clang) خروجی onix-hub.elf
+ *   -DHOST_BUILD   → روی لینوکس برای تست دود (smoke test)
+ */
+#ifndef ONIX_H
+#define ONIX_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <time.h>
+
+#define ONIX_VERSION      "18"
+#define ONIX_BUILD_TAG    "rebuilt-1"
+#define ONIX_TITLE        "Onix Hub"
+
+#ifdef HOST_BUILD
+#define ONIX_DATA_DIR_ENV "ONIX_DATA_DIR"
+#define ONIX_DATA_DIR_DEF "./onixhub_data"
+#define ONIX_BASE_PORT    19021
+#else
+#define ONIX_DATA_DIR_ENV "ONIX_DATA_DIR"
+#define ONIX_DATA_DIR_DEF "/data/onixhub"
+#define ONIX_BASE_PORT    9021
+#endif
+
+#define ONIX_MAX_PORT_TRIES 33          /* همان منطق باینری اصلی: ۳۳ تلاش پیاپی */
+#define ONIX_PAIR_COOKIE    "onix_pair" /* نام کوکی اصلی */
+#define ONIX_MAX_DEVICES    4
+
+/* ---------- util.c ---------- */
+void  onix_log(const char *fmt, ...);
+char *onix_data_path(char *buf, size_t cap, const char *rel);
+int   onix_mkdirs(const char *path);
+int   onix_sync_tree(const char *path);   /* fsync بازگشتی — unpack sync */
+void  onix_url_decode(char *s);
+int   onix_qparam(const char *query, const char *key, char *out, size_t cap);
+int   onix_form_param(const char *body, const char *key, char *out, size_t cap);
+void  onix_json_escape(const char *in, char *out, size_t cap);
+void  onix_rand_hex(char *out, size_t nbytes);   /* 2*nbytes کاراکتر + NUL */
+const char *onix_mime(const char *path);
+long  onix_now_ms(void);
+const char *onix_data_dir(void);
+
+/* ---------- crypto.c (الگوریتم‌های اصلی بازسازی‌شده) ---------- */
+void onix_obf_decode(const uint8_t *src, uint8_t *dst, size_t n, uint32_t key);
+const unsigned char *onix_gui_page(size_t *len);  /* رمزگشایی+کش بلاب GUI */
+
+/* ---------- notify.c ---------- */
+void onix_notify(const char *fmt, ...);
+
+/* ---------- settings.c ---------- */
+typedef struct {
+    char lang[8];        /* زبان UI — پیش‌فرض en */
+    int  lang_chosen;    /* آیا کاربر زبان را انتخاب کرده */
+    char sdk[8];         /* auto یا 1..11 */
+    char drm[16];        /* standard / free */
+    int  chunks;         /* chunks بازی */
+    char passcode[32];
+    char playgo_langs[128];
+} onix_settings_t;
+extern onix_settings_t g_settings;
+void onix_settings_load(void);
+int  onix_settings_save(void);
+/* cli.c — parse کننده‌ی argv مرجع: -1=ادامه‌ی راه‌اندازی، >=0=کد خروج */
+int  onix_cli_try(int argc, char **argv);
+/* وضعیت زنده‌ی batch آرشیو (api_eng.c) — برای /api/fs/job */
+int  onix_batch_job_json(char *out, size_t cap);
+
+/* ---------- pair.c ---------- */
+typedef struct {
+    char token[65];
+    char ip[64];
+    char name[64];
+    long since;
+} onix_device_t;
+
+typedef struct {
+    onix_device_t dev[ONIX_MAX_DEVICES];
+    int  count;
+    char code[8];            /* کد شش‌رقمی فعال */
+    long code_expires_ms;
+    int  fails;              /* تلاش‌های غلط */
+    long lock_until_ms;
+    long last_show_ms;
+} onix_pair_state_t;
+extern onix_pair_state_t g_pair;
+
+void onix_pair_init(void);
+int  onix_pair_code_start(char *code_out);          /* ساخت کد جدید */
+int  onix_pair_check_code(const char *code, const char *ip,
+                          char *token_out, size_t cap, char *err, size_t errcap);
+int  onix_pair_token_valid(const char *token, const char *ip);
+void onix_pair_devices_json(char *buf, size_t cap, const char *me_token);
+int  onix_pair_kick(const char *id);
+
+/* ---------- fm.c ---------- */
+int  onix_fs_ls_json(const char *path, char *buf, size_t cap);
+int  onix_fs_mkdir(const char *path, const char *name, char *newpath, size_t cap,
+                   char *err, size_t errcap);
+int  onix_fs_op(const char *body, char *err, size_t errcap);  /* mkdir/rename/delete/chmod/copy/move */
+int  onix_fs_mounts_json(char *buf, size_t cap);
+int  onix_fs_roots_json(char *buf, size_t cap);
+
+/* ---------- httpd.c ---------- */
+typedef struct {
+    int    fd;
+    char   method[8];
+    char   path[2048];
+    char   query[2048];
+    char  *body;
+    size_t body_len;
+    char   client_ip[64];
+    int    is_local;          /* از 127.0.0.1 — همیشه مجاز */
+    int    paired;            /* توکن/کوکی معتبر دارد */
+    char   token[80];
+} onix_req_t;
+
+int  onix_httpd_serve(int port);                  /* حلقه‌ی اصلی — برنمی‌گردد مگر خطا */
+void onix_api_dispatch(onix_req_t *req);          /* api.c */
+int  onix_send_json(onix_req_t *req, int code, const char *json);
+int  onix_send_bytes(onix_req_t *req, int code, const char *ctype,
+                     const void *body, size_t len);
+int  onix_send_error(onix_req_t *req, int code, const char *error);
+/* خطا با قرارداد اصلی: error_code (کلاس ERR NN) + error_arg (جایگزین $1) —
+ * GUI اصلی beText(error_code, error_arg) || error را می‌خواند */
+int  onix_send_errc(onix_req_t *req, int http, int ecode, const char *earg, const char *error);
+void onix_send_file(onix_req_t *req, const char *path);   /* سرو فایل با attachment */
+
+/* ---------- platform (ps5 / host) ---------- */
+void onix_platform_init(void);
+int  onix_platform_install_pkg(const char *path, char *err, size_t errcap);
+int  onix_platform_uninstall_title(const char *content_id, char *err, size_t errcap);
+int  onix_platform_open_browser(const char *url, char *err, size_t errcap);
+int  onix_platform_user_id(void);
+void onix_platform_ui_keepalive(void);
+void onix_platform_shutdown(void);
+
+/* ---------- native UI (src/ui/native_ui.c) ---------- */
+void onix_ui_start(int port);
+void onix_ui_stop(void);
+
+/* ---------- api_eng.c ---------- */
+int  onix_api_engine(onix_req_t *req);
+
+#endif /* ONIX_H */

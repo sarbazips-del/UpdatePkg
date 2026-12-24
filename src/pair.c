@@ -1,0 +1,202 @@
+/*
+ * pair.c — جفت‌سازی دستگاه‌ها با کد شش‌رقمی
+ * بازسازی پروتکل کشف‌شده از GUI اصلی (app.js بخش pair):
+ *   GET  /api/pair/status → {local, paired, need_pair, code?, lang}
+ *   POST /api/pair/start  → {code}
+ *   POST /api/pair/show   → {ok, code}   (نمایش دوباره‌ی کد روی کنسول)
+ *   POST /api/pair        code=XXXXXX → {ok, token} | {ok:false, err}
+ *   خطاها: bad_code / locked / slots_full / local_only
+ *   توکن Bearer در هدر Authorization یا کوکی onix_pair؛ نشست‌ها در
+ *   /data/onixhub/pair_sessions.txt — مثل باینری اصلی.
+ *
+ * نکته‌ی وفاداری: رشته‌های حساس با همان الگوریتم XOR اصلی مبهم‌سازی
+ * و در اجرا رمزگشایی می‌شوند (نگاه کنید به obf_decode_str).
+ */
+#include "onix.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+onix_pair_state_t g_pair;
+
+/* --- رشته‌های مبهم‌سازی‌شده (تولیدشده با tools/obf_str.py) ---
+ * تصحیح ممیزی: در باینری اصلی این دو رشته plaintext هستند («pair required» در
+ * VA 0x5557ce و «onix_pair» در VA 0x551a0d — اثبات‌شده با جستجوی بایتی در ELF).
+ * الگوریتم XOR زنجیره‌ای (0xA3577267) در خودِ باینری اصلی فقط برای لایه‌ی درونی
+ * بلاب GUI به کار رفته است. مبهم‌سازی این دو رشته در این بازسازی، یک لایه‌ی
+ * اضافی و هم‌خانواده با همان الگوریتم است — نه بازتولید رفتار اصلی. */
+/* "pair required" با کلید 0x6F69786E */
+static const uint8_t OBF_PAIR_REQUIRED[] = {
+    0x44,0x3d,0x13,0x76,0x8a,0x88,0x9a,0x04,0x95,0x84,0x61,0xa3,0x7b};
+/* "onix_pair" با کلید 0x6F69786E */
+static const uint8_t OBF_COOKIE_NAME[] = {0x5b,0x2d,0x03,0x6c,0xef,0xef,0xf9,0x7f,0xe9};
+
+static void obf_decode_str(const uint8_t *src, size_t n, uint32_t key, char *out)
+{
+    onix_obf_decode(src, (uint8_t *)out, n, key);
+    out[n] = 0;
+}
+
+const char *onix_pair_cookie_name(char *buf)
+{
+    obf_decode_str(OBF_COOKIE_NAME, sizeof(OBF_COOKIE_NAME), 0x6F69786Eu, buf);
+    return buf;
+}
+
+void onix_pair_init(void)
+{
+    memset(&g_pair, 0, sizeof(g_pair));
+    /* بارگذاری نشست‌ها از pair_sessions.txt (مثل باینری اصلی) */
+    char path[1024];
+    onix_data_path(path, sizeof(path), "pair_sessions.txt");
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f) && g_pair.count < ONIX_MAX_DEVICES) {
+        char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+        /* قالب: token|ip|name|since */
+        char *bar1 = strchr(line, '|');
+        if (!bar1) continue;
+        *bar1 = 0;
+        char *bar2 = strchr(bar1 + 1, '|');
+        if (!bar2) continue;
+        *bar2 = 0;
+        char *bar3 = strchr(bar2 + 1, '|');
+        if (!bar3) continue;
+        *bar3 = 0;
+        onix_device_t *d = &g_pair.dev[g_pair.count];
+        snprintf(d->token, sizeof(d->token), "%.64s", line);
+        snprintf(d->ip, sizeof(d->ip), "%s", bar1 + 1);
+        snprintf(d->name, sizeof(d->name), "%s", bar2 + 1);
+        d->since = atol(bar3 + 1);
+        if (d->token[0]) g_pair.count++;
+    }
+    fclose(f);
+}
+
+static void sessions_save(void)
+{
+    char path[1024];
+    onix_data_path(path, sizeof(path), "pair_sessions.txt");
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    for (int i = 0; i < g_pair.count; i++)
+        fprintf(f, "%s|%s|%s|%ld\n", g_pair.dev[i].token, g_pair.dev[i].ip,
+                g_pair.dev[i].name, g_pair.dev[i].since);
+    fclose(f);
+}
+
+int onix_pair_code_start(char *code_out)
+{
+    long now = onix_now_ms();
+    if (g_pair.code[0] && now < g_pair.code_expires_ms) {
+        snprintf(code_out, 8, "%s", g_pair.code);
+        return 0;
+    }
+    char hx[8];
+    onix_rand_hex(hx, 3);
+    unsigned v = (unsigned)strtoul(hx, NULL, 16) % 1000000u;
+    snprintf(g_pair.code, sizeof(g_pair.code), "%06u", v);
+    g_pair.code_expires_ms = now + 5 * 60 * 1000; /* ۵ دقیقه اعتبار */
+    g_pair.fails = 0;
+    snprintf(code_out, 8, "%s", g_pair.code);
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Onix Hub pairing code: %s", g_pair.code);
+    onix_notify("%s", msg);
+    onix_log("pair code generated: %s", g_pair.code);
+    return 0;
+}
+
+int onix_pair_check_code(const char *code, const char *ip,
+                         char *token_out, size_t cap, char *err, size_t errcap)
+{
+    long now = onix_now_ms();
+    if (now < g_pair.lock_until_ms) {
+        snprintf(err, errcap, "locked");
+        return 0;
+    }
+    if (!g_pair.code[0] || now >= g_pair.code_expires_ms) {
+        snprintf(err, errcap, "bad_code");
+        return 0;
+    }
+    if (strcmp(code, g_pair.code) != 0) {
+        if (++g_pair.fails >= 5) {
+            g_pair.lock_until_ms = now + 60 * 1000; /* یک دقیقه قفل */
+            g_pair.fails = 0;
+        }
+        snprintf(err, errcap, "bad_code");
+        return 0;
+    }
+    if (g_pair.count >= ONIX_MAX_DEVICES) {
+        snprintf(err, errcap, "slots_full");
+        return 0;
+    }
+    onix_device_t *d = &g_pair.dev[g_pair.count];
+    memset(d, 0, sizeof(*d));
+    onix_rand_hex(d->token, 24);
+    snprintf(d->ip, sizeof(d->ip), "%s", ip ? ip : "");
+    snprintf(d->name, sizeof(d->name), "%.60s", ip ? ip : "device");
+    d->since = (long)time(NULL);
+    snprintf(token_out, cap, "%s", d->token);
+    g_pair.count++;
+    g_pair.code[0] = 0;          /* کد یک‌بارمصرف */
+    g_pair.code_expires_ms = 0;
+    sessions_save();
+    onix_log("device paired: ip=%s (slots %d/%d)", ip ? ip : "?", g_pair.count, ONIX_MAX_DEVICES);
+    return 1;
+}
+
+int onix_pair_token_valid(const char *token, const char *ip)
+{
+    (void)ip;
+    if (!token || !*token) return 0;
+    for (int i = 0; i < g_pair.count; i++)
+        if (strcmp(g_pair.dev[i].token, token) == 0) return 1;
+    return 0;
+}
+
+void onix_pair_devices_json(char *buf, size_t cap, const char *me_token)
+{
+    size_t o = 0;
+    o += (size_t)snprintf(buf + o, cap - o, "\"me\":\"");
+    /* شناسه‌ی «من» = هش کوتاه توکن فعلی */
+    char meid[17] = "";
+    if (me_token && *me_token) snprintf(meid, sizeof(meid), "%.16s", me_token);
+    o += (size_t)snprintf(buf + o, cap - o, "%s\",\"list\":[", meid);
+    /* میزبان (خود کنسول) همیشه در فهرست است */
+    o += (size_t)snprintf(buf + o, cap - o,
+        "{\"id\":\"console\",\"host\":true,\"name\":\"%s\"}", ONIX_TITLE);
+    long now = (long)time(NULL);
+    for (int i = 0; i < g_pair.count && o + 200 < cap; i++) {
+        const char *id = g_pair.dev[i].token;
+        char ide[17];
+        snprintf(ide, sizeof(ide), "%.16s", id);
+        char ipe[80];
+        onix_json_escape(g_pair.dev[i].ip, ipe, sizeof(ipe));
+        long since = now - g_pair.dev[i].since;
+        if (since < 0) since = 0;
+        o += (size_t)snprintf(buf + o, cap - o,
+            ",{\"id\":\"%s\",\"ip\":\"%s\",\"since\":%ld,\"host\":false}",
+            ide, ipe, since);
+    }
+    snprintf(buf + o, cap - o, "]");
+}
+
+int onix_pair_kick(const char *id)
+{
+    for (int i = 0; i < g_pair.count; i++) {
+        if (strncmp(g_pair.dev[i].token, id, 16) == 0) {
+            for (int j = i; j + 1 < g_pair.count; j++) g_pair.dev[j] = g_pair.dev[j + 1];
+            g_pair.count--;
+            sessions_save();
+            return 1;
+        }
+    }
+    return 0;
+}
+
+const char *onix_pair_required_str(char *buf)
+{
+    obf_decode_str(OBF_PAIR_REQUIRED, sizeof(OBF_PAIR_REQUIRED), 0x6F69786Eu, buf);
+    return buf;
+}

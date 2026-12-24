@@ -1,0 +1,11 @@
+{
+  "applicationCategoryType": 65536,
+  "titleId": "PPSA01959",
+  "deeplinkUri": "http://127.0.0.1:%d/",
+  "localizedParameters": {
+    "defaultLanguage": "en-US",
+    "en-US": {"titleName": "Onix Hub"},
+    "tr-TR": {"titleName": "Onix Hub"},
+    "ru-RU": {"titleName": "Onix Hub"}
+  }
+}

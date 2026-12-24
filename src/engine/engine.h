@@ -1,0 +1,89 @@
+/*
+ * engine.h — موتورهای واقعی ONIX HUB (نسخه‌ی بازسازی‌شده)
+ *
+ * همه‌ی این ماژول‌ها واقعاً پیاده‌سازی و آزموده شده‌اند:
+ *   zip.c   — فهرست/استخراج/ساخت ZIP (miniz — MIT)
+ *   rar.c   — فهرست/استخراج RAR با dmc_unrar (GPLv2) — RAR 2.9/3.x/5.x
+ *   exfat.c — ساخت ایمیج exFAT از پوشه + خواندن/استخراج از ایمیج exFAT
+ *   pack.c  — بسته‌بندی LZ4 (ONIXLZP1) و ZSTD (ONIXZSP1) — فشرده‌سازی واقعی
+ *   pkg.c   — بازرسی/استخراج/ساخت PKG دیباگ PS5 (فرمت FIH/CNT/PFS — clean-room
+ *              بر اساس سند PS5-PKG-FORMAT-SPEC.md، با SHA3-256 و AES-XTS و Merkle)
+ *   sha3.c  — SHA3-256 (Keccak) برای EKPFS و digestهای PKG
+ */
+#ifndef ONIX_ENGINE_H
+#define ONIX_ENGINE_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+typedef void (*eng_progress_cb)(uint64_t done, uint64_t total, const char *stage, void *u);
+
+/* ---------- sha3.c ---------- */
+void sha3_256(const void *data, size_t len, uint8_t out[32]);
+typedef struct { uint64_t st[25]; uint32_t pos; } sha3_ctx;
+void sha3_init(sha3_ctx *c);
+void sha3_update(sha3_ctx *c, const void *data, size_t len);
+void sha3_final(sha3_ctx *c, uint8_t out[32]);
+
+/* ---------- zip.c ---------- */
+int eng_zip_list_json(const char *path, char *buf, size_t cap);
+int eng_zip_extract(const char *zip_path, const char *dst_dir, char *err, size_t errcap);
+int eng_zip_create(const char *src_dir, const char *zip_path, char *err, size_t errcap);
+int eng_zip_create_lvl(const char *src_dir, const char *zip_path, int level,
+                       char *err, size_t errcap);   /* level: MZ_DEFAULT یا 0..9 */
+int eng_zip_verify(const char *zip_path, char *err, size_t errcap);  /* CRC بازخوانی */
+int eng_zip_create_list(const char *base_dir, const char *names_nl,
+                        const char *zip_path, char *err, size_t errcap);
+
+/* ---------- rar.c ---------- */
+int eng_rar_list_json(const char *path, char *buf, size_t cap);
+int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t errcap);
+
+/* ---------- exfat.c ---------- */
+int eng_exfat_build(const char *src_dir, const char *img_path, const char *label,
+                    eng_progress_cb cb, void *u, char *err, size_t errcap);
+int eng_exfat_list_json(const char *img_path, const char *inner_dir, char *buf, size_t cap);
+int eng_exfat_extract(const char *img_path, const char *inner, const char *dst_path,
+                      char *err, size_t errcap);
+int eng_exfat_probe(const char *img_path);
+
+/* ---------- pack.c (LZ4/ZSTD) ---------- */
+typedef enum { ENG_PACK_LZ4, ENG_PACK_ZSTD } eng_pack_kind;
+int eng_pack_dir(const char *src_dir, const char *dst_dir, eng_pack_kind kind, int level,
+                 eng_progress_cb cb, void *u, char *err, size_t errcap);
+int eng_unpack_dir(const char *src_dir, const char *dst_dir,
+                   eng_progress_cb cb, void *u, char *err, size_t errcap);
+int eng_pack_detect(const char *dir);   /* 0=none 1=LZ4 2=ZSTD */
+int eng_pack_verify(const char *dir, char *err, size_t errcap);  /* رمزگشایی همه‌ی frameها */
+
+/* ---------- pkg.c ---------- */
+typedef struct {
+    int  valid;
+    int  encrypted;
+    uint64_t pfs_off, pfs_size, cnt_off, cnt_size;
+    char content_id[48];
+    char title_id[16];
+    char title_name[128];
+    char content_version[16];
+    char default_lang[16];   /* localizedParameters.defaultLanguage از param.json */
+    int  entry_count;
+} eng_pkg_info;
+int eng_pkg_inspect(const char *pkg_path, eng_pkg_info *out, char *err, size_t errcap);
+int eng_pkg_list_json(const char *pkg_path, char *buf, size_t cap);
+int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passcode,
+                    eng_progress_cb cb, void *u, char *err, size_t errcap);
+int eng_pkg_build(const char *src_dir, const char *out_path, const char *content_id,
+                  const char *passcode, eng_progress_cb cb, void *u,
+                  char *err, size_t errcap);
+/* آمار آخرین build (برای پیام‌های مرحله‌ای CLI: file mappings / excluded) */
+uint64_t eng_pkg_last_maps(void);   /* تعداد فایل‌های نگاشت‌شده */
+uint64_t eng_pkg_last_dirs(void);   /* تعداد پوشه‌ها */
+int      eng_pkg_last_excl(void);   /* استثناها — scan_dir استثنایی ندارد → 0 */
+
+/* ---------- aes_xts.c ---------- */
+void aes_xts_encrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t sector,
+                     uint8_t *data, size_t len);
+void aes_xts_decrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t sector,
+                     uint8_t *data, size_t len);
+
+#endif

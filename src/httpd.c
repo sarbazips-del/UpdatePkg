@@ -1,0 +1,310 @@
+/*
+ * httpd.c — وب‌سرور HTTP (بازسازی سبک معماری تابع 0x1c9cd0 + 0x1cc490 اصلی)
+ *
+ * - socket → SO_REUSEADDR → bind با ۳۳ تلاش پیاپی → listen(32)
+ *   (همان الگوی استخراج‌شده از باینری اصلی)
+ * - هر اتصال در یک نخ جدا (pthread)؛ پاسخ‌ها Connection: close
+ * - احراز هویت: درخواست‌های local (127.0.0.1) همیشه مجاز؛
+ *   بقیه نیازمند توکن Bearer یا کوکی onix_pair معتبر — وگرنه
+ *   403 با {"ok":false,"error":"pair required"} (مثل باینری اصلی)
+ */
+#include "onix.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include <signal.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+
+/* اعلام تابع رمزگشای رشته‌ی "pair required" از pair.c */
+const char *onix_pair_required_str(char *buf);
+const char *onix_pair_cookie_name(char *buf);
+
+int onix_send_bytes(onix_req_t *req, int code, const char *ctype,
+                    const void *body, size_t len)
+{
+    const char *reason = code == 200 ? "OK" : code == 400 ? "Bad Request" :
+                         code == 403 ? "Forbidden" : code == 404 ? "Not Found" :
+                         code == 401 ? "Unauthorized" : "Error";
+    char hdr[512];
+    int hl = snprintf(hdr, sizeof(hdr),
+        "HTTP/1.1 %d %s\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Length: %zu\r\n"
+        "Accept-Ranges: bytes\r\n"
+        "Cache-Control: no-store\r\n"
+        "Connection: close\r\n\r\n",
+        code, reason, ctype, len);
+    if (send(req->fd, hdr, (size_t)hl, 0) < 0) return -1;
+    if (len && body) {
+        const char *p = (const char *)body;
+        size_t left = len;
+        while (left) {
+            ssize_t w = send(req->fd, p, left > 65536 ? 65536 : left, 0);
+            if (w <= 0) return -1;
+            p += w; left -= (size_t)w;
+        }
+    }
+    return 0;
+}
+
+int onix_send_json(onix_req_t *req, int code, const char *json)
+{
+    return onix_send_bytes(req, code, "application/json; charset=utf-8",
+                           json, strlen(json));
+}
+
+int onix_send_error(onix_req_t *req, int code, const char *error)
+{
+    char esc[512], buf[600];
+    onix_json_escape(error, esc, sizeof(esc));
+    snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\"}", esc);
+    return onix_send_json(req, code, buf);
+}
+
+/* خطا با قرارداد کدگذاری اصلی: error_code = کلاس ERR NN (جدول GUI: 22 ARGS,
+ * 23 PASSCODE, 24 CHUNKS, 30 SRC_NOT_DIR, 31 OUT_EXISTS, 32 NO_PARAM, 33 KEYSTONE,
+ * 40 GP5, 50 PKG_NOT_IMPLEMENTED, 51 PKG_BUILD, 52 PKG_WRITE, 60 CANCELLED,
+ * 90 INTERNAL)، error_arg = مقدار $1 قالب. GUI: beText(code,arg) || error */
+int onix_send_errc(onix_req_t *req, int http, int ecode, const char *earg, const char *error)
+{
+    char esc[512], ear[512], buf[1200];
+    onix_json_escape(error, esc, sizeof(esc));
+    onix_json_escape(earg ? earg : "", ear, sizeof(ear));
+    snprintf(buf, sizeof(buf),
+             "{\"ok\":false,\"error\":\"%s\",\"error_code\":%d,\"error_arg\":\"%s\"}",
+             esc, ecode, ear);
+    return onix_send_json(req, http, buf);
+}
+
+/* دانلود فایل با پشتیبانی Range ساده (برای /api/fmget) */
+void onix_send_file(onix_req_t *req, const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0 || S_ISDIR(st.st_mode)) {
+        onix_send_error(req, 404, "not found");
+        return;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) { onix_send_error(req, 403, "cannot open"); return; }
+    char hdr[512];
+    int hl = snprintf(hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Length: %lld\r\n"
+        "Accept-Ranges: bytes\r\n"
+        "Content-Disposition: attachment; filename=\"%s\"\r\n"
+        "Connection: close\r\n\r\n",
+        onix_mime(path), (long long)st.st_size,
+        strrchr(path, '/') ? strrchr(path, '/') + 1 : path);
+    if (send(req->fd, hdr, (size_t)hl, 0) < 0) { fclose(f); return; }
+    char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (send(req->fd, buf, n, 0) <= 0) break;
+    }
+    fclose(f);
+}
+
+/* استخراج توکن از Authorization: Bearer یا کوکی onix_pair */
+static void extract_token(onix_req_t *req, const char *hdrval)
+{
+    if (!hdrval || !*hdrval) return;
+    while (*hdrval == ' ' || *hdrval == '\t') hdrval++;   /* فاصله‌ی ابتدای مقدار هدر */
+    if (!strncasecmp(hdrval, "Bearer ", 7)) {
+        snprintf(req->token, sizeof(req->token), "%s", hdrval + 7);
+        char *sp = strchr(req->token, ' '); if (sp) *sp = 0;
+        char *cr = strchr(req->token, '\r'); if (cr) *cr = 0;
+        return;
+    }
+    /* کوکی‌ها: دنبال onix_pair= بگرد */
+    char cname[32];
+    onix_pair_cookie_name(cname);
+    const char *p = hdrval;
+    size_t cl = strlen(cname);
+    while ((p = strstr(p, cname)) != NULL) {
+        const char *q = p + cl;
+        if (*q == '=') {
+            q++;
+            size_t o = 0;
+            while (*q && *q != ';' && *q != ' ' && *q != '\r' && o + 1 < sizeof(req->token))
+                req->token[o++] = *q++;
+            req->token[o] = 0;
+            return;
+        }
+        p += cl;
+    }
+}
+
+static int handle_request(onix_req_t *req)
+{
+    char buf[16384];
+    size_t got = 0;
+    /* خواندن هدرها */
+    while (got < sizeof(buf) - 1) {
+        ssize_t r = recv(req->fd, buf + got, sizeof(buf) - 1 - got, 0);
+        if (r <= 0) return -1;
+        got += (size_t)r;
+        buf[got] = 0;
+        if (strstr(buf, "\r\n\r\n")) break;
+    }
+    if (!strstr(buf, "\r\n\r\n")) return -1;
+
+    /* ابتدا جداکننده‌ی هدر/بدنه را پیدا کن (پیش از هر تغییری در بافر) */
+    char *hend = strstr(buf, "\r\n\r\n");
+    if (!hend) return -1;
+    char *body_in_buf = hend + 4;
+    size_t body_in_buf_len = got - (size_t)(body_in_buf - buf);
+
+    /* خط درخواست */
+    char method[8] = "", url[4096] = "";
+    if (sscanf(buf, "%7s %4095s", method, url) != 2) return -1;
+    snprintf(req->method, sizeof(req->method), "%s", method);
+
+    char *qm = strchr(url, '?');
+    if (qm) { *qm = 0; snprintf(req->query, sizeof(req->query), "%s", qm + 1); }
+    onix_url_decode(url);
+    snprintf(req->path, sizeof(req->path), "%s", url);
+
+    /* هدرها */
+    char cookie[1024] = "", auth[256] = "";
+    long clen = 0;
+    for (char *line = strstr(buf, "\r\n"); line && line < hend; ) {
+        line += 2;
+        char *next = strstr(line, "\r\n");
+        if (!next || next > hend) break;
+        *next = 0;
+        if (!strncasecmp(line, "Cookie:", 7)) snprintf(cookie, sizeof(cookie), "%s", line + 7);
+        else if (!strncasecmp(line, "Authorization:", 14)) snprintf(auth, sizeof(auth), "%s", line + 14);
+        else if (!strncasecmp(line, "Content-Length:", 15)) clen = atol(line + 15);
+        line = next;
+    }
+
+    /* بدنه */
+    req->body = NULL;
+    req->body_len = 0;
+    if (clen > 0 && clen <= 256L * 1024 * 1024) {
+        req->body = (char *)malloc((size_t)clen + 1);
+        if (req->body) {
+            size_t have = body_in_buf_len;
+            if (have > (size_t)clen) have = (size_t)clen;
+            memcpy(req->body, body_in_buf, have);
+            while (have < (size_t)clen) {
+                ssize_t r = recv(req->fd, req->body + have, (size_t)clen - have, 0);
+                if (r <= 0) break;
+                have += (size_t)r;
+            }
+            req->body[have] = 0;
+            req->body_len = have;
+        }
+    }
+
+    /* استخراج توکن و بررسی pairing */
+    if (auth[0]) extract_token(req, auth);
+    if (!req->token[0] && cookie[0]) extract_token(req, cookie);
+    req->paired = onix_pair_token_valid(req->token, req->client_ip);
+
+    /* مسیریابی */
+    if (!strcmp(req->path, "/") || !strcmp(req->path, "/index.html")) {
+        size_t len = 0;
+        const unsigned char *page = onix_gui_page(&len);
+        if (page && len) onix_send_bytes(req, 200, "text/html; charset=utf-8", page, len);
+        else onix_send_error(req, 500, "GUI blob corrupt");
+        return 0;
+    }
+
+    if (!strncmp(req->path, "/api/", 5)) {
+        /* مسیرهای pair همیشه بازند؛ بقیه برای غیرِlocal نیازمند pair */
+        int is_pair_ep = !strncmp(req->path, "/api/pair", 9);
+        if (!is_pair_ep && !req->is_local && !req->paired) {
+            char pr[32];
+            onix_pair_required_str(pr);
+            onix_send_error(req, 403, pr);
+            return 0;
+        }
+        onix_api_dispatch(req);
+        return 0;
+    }
+
+    /* آیکون بسته‌ها — آیکون پیش‌فرض */
+    if (!strncmp(req->path, "/pkg-icon/", 10)) {
+        onix_send_error(req, 404, "no icon");
+        return 0;
+    }
+
+    onix_send_error(req, 404, "Not Found");
+    return 0;
+}
+
+static void *conn_thread(void *arg)
+{
+    onix_req_t *req = (onix_req_t *)arg;
+    handle_request(req);
+    if (req->body) free(req->body);
+    close(req->fd);
+    free(req);
+    return NULL;
+}
+
+int onix_httpd_serve(int port)
+{
+    signal(SIGPIPE, SIG_IGN);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    /* همان منطق باینری اصلی: تا ۳۳ بار پورت بعدی را امتحان کن */
+    int bound = -1, use_port = port;
+    for (int attempt = 0; attempt < ONIX_MAX_PORT_TRIES; attempt++) {
+        sa.sin_port = htons((uint16_t)use_port);
+        if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0) { bound = use_port; break; }
+        onix_log("GUI: port %d is held by another process, trying next", use_port);
+        use_port++;
+    }
+    if (bound < 0) { close(fd); return -1; }
+    if (listen(fd, 32) != 0) { close(fd); return -1; }
+
+    onix_log("GUI listening on http://0.0.0.0:%d/", bound);
+    char portfile[1024];
+    onix_data_path(portfile, sizeof(portfile), "gui_port");
+    FILE *pf = fopen(portfile, "wb");
+    if (pf) { fprintf(pf, "%d\n", bound); fclose(pf); }
+
+    char url[128];
+    snprintf(url, sizeof(url), "Onix Hub: http://127.0.0.1:%d/", bound);
+    onix_notify("%s\nOpen this address from a phone or PC, or press CROSS on the console screen (Open in browser)", url);
+
+    for (;;) {
+        struct sockaddr_in ca;
+        socklen_t cl = sizeof(ca);
+        int cfd = accept(fd, (struct sockaddr *)&ca, &cl);
+        if (cfd < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        onix_req_t *req = (onix_req_t *)calloc(1, sizeof(onix_req_t));
+        if (!req) { close(cfd); continue; }
+        req->fd = cfd;
+        inet_ntop(AF_INET, &ca.sin_addr, req->client_ip, sizeof(req->client_ip));
+        req->is_local = (ca.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+        pthread_t th;
+        if (pthread_create(&th, NULL, conn_thread, req) == 0)
+            pthread_detach(th);
+        else {
+            conn_thread(req);
+        }
+    }
+    close(fd);
+    return 0;
+}

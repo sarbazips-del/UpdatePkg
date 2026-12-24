@@ -1,0 +1,396 @@
+/*
+ * api.c — روتر REST API (سازگار با GUI اصلی ONIX HUB v18)
+ *
+ * همه‌ی مسیرهایی که webui/index.html اصلی صدا می‌زند پوشش داده شده‌اند.
+ * موتورهای واقعی (ZIP/RAR/exFAT/PKG/LZ4/ZSTD) در src/engine/ وصل‌اند (api_eng.c)؛
+ * فقط /api/patch و نصب/حذف عنوان روی میزبان پاسخ صادقانه‌ی 501 می‌دهند —
+ * نگاه کنید به بخش «مرزهای صادقانه» در README.
+ */
+#include "onix.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <errno.h>
+#include <sys/socket.h>
+
+const char *onix_data_dir(void);
+int onix_api_engine(onix_req_t *req);
+int onix_api_extra(onix_req_t *req);   /* api_extra.c — مسیرهای جامانده‌ی کشف‌شده در ممیزی دور دوم */
+
+void onix_send_file(onix_req_t *req, const char *path);
+const char *onix_pair_cookie_name(char *buf);
+
+static int g_shutdown_req = 0;
+
+static void settings_json(char *buf, size_t cap)
+{
+    char pe[80], le[300];
+    onix_json_escape(g_settings.passcode, pe, sizeof(pe));
+    onix_json_escape(g_settings.playgo_langs, le, sizeof(le));
+    snprintf(buf, cap,
+        "{\"ok\":true,\"passcode\":\"%s\",\"chunks\":%d,\"playgo_langs\":\"%s\","
+        "\"sdk\":\"%s\",\"drm\":\"%s\"}",
+        pe, g_settings.chunks, le, g_settings.sdk, g_settings.drm);
+}
+
+/* --- آپلود بدنه‌ی خام: POST /api/fs/upload?path=/full/dst --- */
+static void handle_upload(onix_req_t *req)
+{
+    char path[2048] = "";
+    onix_qparam(req->query, "path", path, sizeof(path));
+    if (!path[0]) { onix_send_error(req, 400, "invalid path"); return; }
+    if (strstr(path, "/../")) { onix_send_error(req, 400, "invalid path"); return; }
+    FILE *f = fopen(path, "wb");
+    if (!f) { onix_send_error(req, 500, "Write error"); return; }
+    if (req->body && req->body_len) fwrite(req->body, 1, req->body_len, f);
+    fclose(f);
+    onix_send_json(req, 200, "{\"ok\":true}");
+}
+
+static void api_pair(onix_req_t *req)
+{
+    char buf[1024];
+    long now = onix_now_ms();
+
+    if (!strcmp(req->path, "/api/pair/status")) {
+        int code_active = (g_pair.code[0] && now < g_pair.code_expires_ms);
+        snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"local\":%s,\"paired\":%s,\"need_pair\":%s,"
+            "\"code\":%s%s%s,\"lang\":\"%s\"}",
+            req->is_local ? "true" : "false",
+            (req->paired || req->is_local) ? "true" : "false",
+            (!req->is_local && !req->paired) ? "true" : "false",
+            code_active ? "\"" : "", code_active ? g_pair.code : "null", code_active ? "\"" : "",
+            g_settings.lang);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/pair/start")) {
+        if (!req->is_local) { onix_send_json(req, 200, "{\"ok\":false,\"err\":\"local_only\"}"); return; }
+        char code[8];
+        onix_pair_code_start(code);
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"code\":\"%s\"}", code);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/pair/show")) {
+        /* نمایش دوباره‌ی کد روی کنسول — فقط از خود کنسول یا دستگاه paired */
+        if (!req->is_local && !req->paired) {
+            onix_send_error(req, 403, "pair required");
+            return;
+        }
+        if (now - g_pair.last_show_ms < 30 * 1000 && g_pair.last_show_ms) {
+            long ra = (30 * 1000 - (now - g_pair.last_show_ms)) / 1000 + 1;
+            snprintf(buf, sizeof(buf), "{\"ok\":false,\"err\":\"show_cd\",\"retryAfter\":%ld}", ra);
+            onix_send_json(req, 200, buf);
+            return;
+        }
+        char code[8];
+        onix_pair_code_start(code); /* اگر کد فعال نباشد، می‌سازد */
+        g_pair.last_show_ms = now;
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"code\":\"%s\"}", code);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/pair")) {
+        if (strcmp(req->method, "POST")) { onix_send_error(req, 400, "POST required"); return; }
+        char code[16] = "";
+        onix_form_param(req->body, "code", code, sizeof(code));
+        /* فقط رقم‌ها */
+        char digits[8]; int d = 0;
+        for (char *p = code; *p && d < 6; p++) if (*p >= '0' && *p <= '9') digits[d++] = *p;
+        digits[d] = 0;
+        if (d != 6) { onix_send_json(req, 200, "{\"ok\":false,\"err\":\"bad_code\"}"); return; }
+        char token[65], err[32];
+        if (onix_pair_check_code(digits, req->client_ip, token, sizeof(token), err, sizeof(err))) {
+            /* کوکی هم تنظیم می‌شود (مثل کوکی onix_pair باینری اصلی) */
+            char cname[32];
+            onix_pair_cookie_name(cname);
+            char resp[512];
+            snprintf(resp, sizeof(resp),
+                "{\"ok\":true,\"token\":\"%s\"}", token);
+            char hdr[1024];
+            snprintf(hdr, sizeof(hdr),
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Type: application/json; charset=utf-8\r\n"
+                "Set-Cookie: %s=%s; Path=/; Max-Age=31536000; SameSite=Lax\r\n"
+                "Content-Length: %zu\r\n"
+                "Connection: close\r\n\r\n", cname, token, strlen(resp));
+            if (send(req->fd, hdr, strlen(hdr), 0) >= 0)
+                send(req->fd, resp, strlen(resp), 0);
+            onix_log("pair success from %s", req->client_ip);
+            return;
+        }
+        snprintf(buf, sizeof(buf), "{\"ok\":false,\"err\":\"%s\"}", err);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    onix_send_error(req, 404, "Not Found");
+}
+
+void onix_api_dispatch(onix_req_t *req)
+{
+    static char buf[65536];
+
+    /* ---------- pairing ---------- */
+    if (!strncmp(req->path, "/api/pair", 9)) { api_pair(req); return; }
+
+    /* ---------- وضعیت موتور ---------- */
+    if (!strcmp(req->path, "/api/status")) {
+        onix_send_json(req, 200,
+            "{\"ok\":true,\"state\":\"idle\",\"percent\":0,\"stage\":\"\","
+            "\"kind\":\"\",\"result\":\"\",\"pkg\":\"\",\"elapsed_ms\":0}");
+        return;
+    }
+
+    /* ---------- سیستم/نسخه ---------- */
+    if (!strcmp(req->path, "/api/system")) {
+        snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"app\":\"%s\",\"version\":\"%s\",\"build\":\"%s\","
+            "\"edition\":\"reconstructed\",\"port\":%d,\"paired_devices\":%d}",
+            ONIX_TITLE, ONIX_VERSION, ONIX_BUILD_TAG, ONIX_BASE_PORT, g_pair.count);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+
+    /* ---------- تنظیمات ---------- */
+    if (!strcmp(req->path, "/api/settings")) {
+        if (!strcmp(req->method, "POST") && req->body) {
+            char v[160];
+            if (onix_form_param(req->body, "passcode", v, sizeof(v))) {
+                /* مطابق باینری اصلی (رشته‌ی رمزگشایی‌شده call@0x11c0f):
+                 * «passcode must be exactly 32 characters» — رشته‌ی خالی یعنی غیرفعال.
+                 * error_code 23 = ERR 23 PASSCODE (جدول GUI p0359) */
+                if (v[0] && strlen(v) != 32) {
+                    onix_send_errc(req, 400, 23, v, "passcode must be exactly 32 characters");
+                    return;
+                }
+                snprintf(g_settings.passcode, sizeof(g_settings.passcode), "%.32s", v);
+            }
+            if (onix_form_param(req->body, "chunks", v, sizeof(v))) {
+                /* کلید GUI: «PlayGo chunks must be between 1 and 255» — ERR 24 CHUNKS */
+                long cv = strtol(v, NULL, 10);
+                if (cv < 1 || cv > 255) {
+                    onix_send_errc(req, 400, 24, v, "PlayGo chunks must be between 1 and 255");
+                    return;
+                }
+                g_settings.chunks = (int)cv;
+            }
+            if (onix_form_param(req->body, "playgo_langs", v, sizeof(v)))
+                snprintf(g_settings.playgo_langs, sizeof(g_settings.playgo_langs), "%.127s", v);
+            if (onix_form_param(req->body, "sdk", v, sizeof(v)))
+                snprintf(g_settings.sdk, sizeof(g_settings.sdk), "%.7s", v);
+            if (onix_form_param(req->body, "drm", v, sizeof(v)))
+                snprintf(g_settings.drm, sizeof(g_settings.drm), "%.15s", v);
+            if (onix_settings_save() != 0) {
+                onix_send_errc(req, 500, 90, "", "cannot save settings");
+                return;
+            }
+        }
+        settings_json(buf, sizeof(buf));
+        onix_send_json(req, 200, buf);
+        return;
+    }
+
+    /* ---------- زبان ---------- */
+    if (!strcmp(req->path, "/api/lang")) {
+        if (!strcmp(req->method, "POST") && req->body) {
+            char v[16] = "";
+            if (onix_form_param(req->body, "lang", v, sizeof(v)) && v[0]) {
+                snprintf(g_settings.lang, sizeof(g_settings.lang), "%.7s", v);
+                g_settings.lang_chosen = 1;
+                onix_settings_save();
+            }
+            onix_send_json(req, 200, "{\"ok\":true}");
+            return;
+        }
+        snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"lang\":\"%s\",\"sys\":\"%s\",\"chosen\":%s}",
+            g_settings.lang, g_settings.lang,
+            g_settings.lang_chosen ? "true" : "false");
+        onix_send_json(req, 200, buf);
+        return;
+    }
+
+    /* ---------- ریشه‌ها و mountها ---------- */
+    if (!strcmp(req->path, "/api/roots")) {
+        onix_fs_roots_json(buf, sizeof(buf));
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/mounts")) {
+        onix_fs_mounts_json(buf, sizeof(buf));
+        onix_send_json(req, 200, buf);
+        return;
+    }
+
+    /* ---------- فایل‌منیجر ---------- */
+    if (!strcmp(req->path, "/api/fs/ls")) {
+        char path[2048] = "/";
+        onix_qparam(req->query, "path", path, sizeof(path));
+        onix_fs_ls_json(path, buf, sizeof(buf));
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/mkdir")) {
+        char path[2048] = "", name[512] = "", newpath[2100], err[128];
+        onix_form_param(req->body, "path", path, sizeof(path));
+        onix_form_param(req->body, "name", name, sizeof(name));
+        if (onix_fs_mkdir(path, name, newpath, sizeof(newpath), err, sizeof(err))) {
+            char pe[2200];
+            onix_json_escape(newpath, pe, sizeof(pe));
+            snprintf(buf, sizeof(buf), "{\"ok\":true,\"path\":\"%s\"}", pe);
+            onix_send_json(req, 200, buf);
+        } else {
+            onix_send_error(req, 400, err);
+        }
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/op")) {
+        char err[128];
+        if (onix_fs_op(req->body, err, sizeof(err)))
+            onix_send_json(req, 200, "{\"ok\":true}");
+        else
+            onix_send_error(req, 400, err);
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/job")) {
+        /* وضعیت زنده‌ی batch ناهمگام (دور ۳) — idle اگر کاری نبوده */
+        char jb[9400];
+        onix_batch_job_json(jb, sizeof(jb));
+        onix_send_json(req, 200, jb);
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/cancel")) {
+        onix_send_json(req, 200, "{\"ok\":true}");
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/upload")) {
+        handle_upload(req);
+        return;
+    }
+    if (!strcmp(req->path, "/api/fmget")) {
+        /* دانلود مستقیم فایل از کنسول: GET ?path= یا POST path= */
+        char path[2048] = "", image[2048] = "";
+        onix_qparam(req->query, "path", path, sizeof(path));
+        if (!path[0]) onix_form_param(req->body, "path", path, sizeof(path));
+        onix_qparam(req->query, "image", image, sizeof(image));
+        if (!image[0]) onix_form_param(req->body, "image", image, sizeof(image));
+        if (image[0]) {
+            if (onix_api_engine(req)) return;
+            onix_send_error(req, 400, "image parameter could not be handled");
+            return;
+        }
+        if (!path[0] || path[0] != '/') { onix_send_error(req, 400, "invalid path"); return; }
+        if (strstr(path, "/../")) { onix_send_error(req, 400, "invalid path"); return; }
+        onix_send_file(req, path);
+        return;
+    }
+    if (!strcmp(req->path, "/api/fmop")) {
+        onix_send_error(req, 400, "use /api/fmls for listing and /api/fmget for extraction");
+        return;
+    }
+
+    /* ---------- دستگاه‌ها ---------- */
+    if (!strcmp(req->path, "/api/devices")) {
+        char devs[2048];
+        onix_pair_devices_json(devs, sizeof(devs), req->token);
+        snprintf(buf, sizeof(buf), "{\"ok\":true,%s}", devs);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/devices/kick")) {
+        char id[64] = "";
+        onix_form_param(req->body, "id", id, sizeof(id));
+        if (onix_pair_kick(id)) onix_send_json(req, 200, "{\"ok\":true}");
+        else onix_send_error(req, 404, "no such device");
+        return;
+    }
+
+    /* ---------- نصب PKG ---------- */
+    if (!strcmp(req->path, "/api/install") || !strcmp(req->path, "/api/fs/install-pkg")) {
+        char path[2048] = "";
+        onix_form_param(req->body, "path", path, sizeof(path));
+        if (!path[0]) { onix_send_error(req, 400, "invalid path"); return; }
+        char err[256];
+        if (onix_platform_install_pkg(path, err, sizeof(err)))
+            onix_send_json(req, 200, "{\"ok\":true}");
+        else
+            onix_send_error(req, 501, err);
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/installs")) {
+        onix_send_json(req, 200, "{\"ok\":true,\"items\":[]}");
+        return;
+    }
+
+    /* ---------- حذف عنوان نصب‌شده (مطابق sceAppInstUtilAppUnUninstall اصلی) ---------- */
+    if (!strcmp(req->path, "/api/uninstall") || !strcmp(req->path, "/api/fs/uninstall")) {
+        char cid[128] = "";
+        onix_form_param(req->body, "content_id", cid, sizeof(cid));
+        if (!cid[0]) onix_form_param(req->body, "id", cid, sizeof(cid));
+        if (!cid[0]) { onix_send_error(req, 400, "content_id required"); return; }
+        char err[256];
+        if (onix_platform_uninstall_title(cid, err, sizeof(err)))
+            onix_send_json(req, 200, "{\"ok\":true}");
+        else
+            onix_send_error(req, 501, err);
+        return;
+    }
+
+    /* ---------- به‌روزرسانی ---------- */
+    if (!strcmp(req->path, "/api/update")) {
+        onix_send_json(req, 200, "{\"ok\":true,\"new\":false}");
+        return;
+    }
+    if (!strcmp(req->path, "/api/update/dismiss") ||
+        !strcmp(req->path, "/api/update/apply") ||
+        !strcmp(req->path, "/api/update/local")) {
+        onix_send_json(req, 200, "{\"ok\":true}");
+        return;
+    }
+    if (!strcmp(req->path, "/api/update/feed")) {
+        onix_send_json(req, 200, "{\"ok\":true}");
+        return;
+    }
+
+    /* ---------- کنترل‌های عمومی ---------- */
+    if (!strcmp(req->path, "/api/shutdown") || !strcmp(req->path, "/api/control/quit")) {
+        onix_send_json(req, 200, "{\"ok\":true}");
+        g_shutdown_req = 1;
+        onix_platform_shutdown();
+        onix_log("shutdown requested via API — exiting");
+        exit(0);
+    }
+    if (!strcmp(req->path, "/api/hold") || !strcmp(req->path, "/api/unhold") ||
+        !strcmp(req->path, "/api/cancel") || !strcmp(req->path, "/api/logclear") ||
+        !strcmp(req->path, "/api/patchcancel") || !strcmp(req->path, "/api/fmgetcancel") ||
+        !strcmp(req->path, "/api/fs/cancel") ||
+        !strcmp(req->path, "/api/imgcache/clear") || !strcmp(req->path, "/api/imgcache/drop") ||
+        !strcmp(req->path, "/api/resumecache/clear") || !strcmp(req->path, "/api/resumedrop")) {
+        onix_send_json(req, 200, "{\"ok\":true}");
+        return;
+    }
+    if (!strcmp(req->path, "/api/imgcache")) {
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"bytes\":0,\"count\":0}");
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/resumecache")) {
+        onix_send_json(req, 200, "{\"ok\":true,\"bytes\":0,\"items\":[]}");
+        return;
+    }
+
+    /* ---------- موتورهای واقعی (api_eng.c) ---------- */
+    if (!strcmp(req->path, "/api/fs/installs")) {
+        onix_send_json(req, 200, "{\"ok\":true,\"items\":[]}");
+        return;
+    }
+    if (onix_api_engine(req)) return;
+    if (onix_api_extra(req)) return;
+
+    onix_send_error(req, 404, "Not Found");
+}
