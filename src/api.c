@@ -133,7 +133,8 @@ static void api_pair(onix_req_t *req)
 
 void onix_api_dispatch(onix_req_t *req)
 {
-    static char buf[65536];
+    /* Each HTTP worker owns its response buffer; a static buffer races across requests. */
+    char buf[65536];
 
     /* ---------- pairing ---------- */
     if (!strncmp(req->path, "/api/pair", 9)) { api_pair(req); return; }
