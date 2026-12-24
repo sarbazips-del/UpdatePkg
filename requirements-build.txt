@@ -1,0 +1,2 @@
+# Pinned Python dependencies required by the build scripts.
+pycryptodome==3.23.0
