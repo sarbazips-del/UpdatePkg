@@ -41,12 +41,40 @@ static void handle_upload(onix_req_t *req)
 {
     char path[2048] = "";
     onix_qparam(req->query, "path", path, sizeof(path));
-    if (!path[0]) { onix_send_error(req, 400, "invalid path"); return; }
-    if (strstr(path, "/../")) { onix_send_error(req, 400, "invalid path"); return; }
+    if (!path[0] || !onix_fs_path_writable(path)) {
+        onix_send_error(req, 403, "Upload path is outside writable user storage");
+        return;
+    }
     FILE *f = fopen(path, "wb");
-    if (!f) { onix_send_error(req, 500, "Write error"); return; }
-    if (req->body && req->body_len) fwrite(req->body, 1, req->body_len, f);
-    fclose(f);
+    if (!f) {
+        char err[256];
+        snprintf(err, sizeof(err), "Write error: %s (errno %d)", strerror(errno), errno);
+        onix_send_error(req, 500, err);
+        return;
+    }
+    if (req->body && req->body_len &&
+        fwrite(req->body, 1, req->body_len, f) != req->body_len) {
+        int e = errno;
+        fclose(f);
+        char err[256];
+        snprintf(err, sizeof(err), "Upload write failed: %s (errno %d)", strerror(e), e);
+        onix_send_error(req, 500, err);
+        return;
+    }
+    if (fflush(f) != 0) {
+        int e = errno;
+        fclose(f);
+        char err[256];
+        snprintf(err, sizeof(err), "Upload flush failed: %s (errno %d)", strerror(e), e);
+        onix_send_error(req, 500, err);
+        return;
+    }
+    if (fclose(f) != 0) {
+        char err[256];
+        snprintf(err, sizeof(err), "Upload close failed: %s (errno %d)", strerror(errno), errno);
+        onix_send_error(req, 500, err);
+        return;
+    }
     onix_send_json(req, 200, "{\"ok\":true}");
 }
 
@@ -224,6 +252,15 @@ void onix_api_dispatch(onix_req_t *req)
     }
     if (!strcmp(req->path, "/api/fs/mounts")) {
         onix_fs_mounts_json(buf, sizeof(buf));
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/diagnostics")) {
+        if (strcmp(req->method, "GET")) {
+            onix_send_error(req, 405, "GET required");
+            return;
+        }
+        onix_fs_diagnostics_json(buf, sizeof(buf));
         onix_send_json(req, 200, buf);
         return;
     }
