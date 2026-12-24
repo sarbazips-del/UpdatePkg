@@ -194,7 +194,7 @@ static void fs_error_json(char *buf, size_t cap, const char *operation,
 
 int onix_fs_ls_json(const char *path, char *buf, size_t cap)
 {
-    if (!path_allowed(path)) {
+    if (!onix_fs_path_allowed(path)) {
         snprintf(buf, cap, "{\"ok\":false,\"error\":\"invalid path\"}");
         return 0;
     }
@@ -366,7 +366,7 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
         return 1;
     }
     if (!strcmp(op, "copy") || !strcmp(op, "move")) {
-        if (!path_allowed(path) || !onix_fs_path_writable(to) ||
+        if (!onix_fs_path_allowed(path) || !onix_fs_path_writable(to) ||
             (!strcmp(op, "move") && (!onix_fs_path_writable(path) || is_ps5_storage_root(path)))) {
             snprintf(err, errcap, "copy/move target is outside writable user storage"); return 0;
         }
@@ -389,7 +389,7 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
         onix_form_param(body, "names", names, sizeof(names));
         onix_form_param(body, "over", over, sizeof(over));
         if (!to[0] || !dir[0] || !names[0]) { snprintf(err, errcap, "zip needs dir, names and to"); return 0; }
-        if (!path_allowed(dir) || !onix_fs_path_writable(to)) { snprintf(err, errcap, "zip output is outside writable user storage"); return 0; }
+        if (!onix_fs_path_allowed(dir) || !onix_fs_path_writable(to)) { snprintf(err, errcap, "zip output is outside writable user storage"); return 0; }
         struct stat st;
         if (strcmp(over, "1") && stat(to, &st) == 0) {
             snprintf(err, errcap, "a file with this name already exists");
@@ -398,7 +398,7 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
         return eng_zip_create_list(dir, names, to, err, errcap);
     }
     if (!strcmp(op, "unzip")) {
-        if (!path[0] || !path_allowed(path)) { snprintf(err, errcap, "invalid path"); return 0; }
+        if (!path[0] || !onix_fs_path_allowed(path)) { snprintf(err, errcap, "invalid path"); return 0; }
         char dst[2048];
         snprintf(dst, sizeof(dst), "%s", to);
         if (!dst[0]) {
