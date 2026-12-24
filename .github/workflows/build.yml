@@ -54,16 +54,23 @@ jobs:
           sha256sum onix-hub.elf > SHA256SUMS
           cat SHA256SUMS
 
-      - name: Build host + smoke test (92 tests)
+      - name: Build host + smoke test
         run: |
           make host
           bash tools/smoke_test.sh
 
-      - name: Verify GUI blob decrypts to the real Onix Hub page
+      - name: Verify GUI blob decrypts byte-for-byte to the source page
         run: |
-          SZ=$( (./onix-hub-host >/dev/null 2>&1 &) ; sleep 2; curl -s http://127.0.0.1:19021/ | wc -c; pkill -f onix-hub-host || true)
-          echo "GUI served size: $SZ"
-          test "$SZ" -eq 2164992
+          ./onix-hub-host > /tmp/onix-hub-gui.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19021/ -o /tmp/onix-hub-served.html; then break; fi
+            sleep 0.2
+          done
+          test -s /tmp/onix-hub-served.html
+          cmp webui/index.html /tmp/onix-hub-served.html
+          echo "GUI response matches webui/index.html byte-for-byte ($(wc -c < /tmp/onix-hub-served.html) bytes)"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
