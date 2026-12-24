@@ -9,8 +9,8 @@
 this repo to GitHub and GitHub Actions builds a real, runnable `onix-hub.elf`
 payload using the open-source ps5-payload-sdk. The full original web GUI is
 embedded (AES-128-CBC + XOR, same scheme & keys as the original binary) and is
-served byte-exact; pairing protocol, file manager, settings, notifications and
-the REST API surface are reimplemented in C.
+served byte-exact; legacy pairing endpoints, file manager, settings, notifications and
+the REST API surface are reimplemented in C. The default browser flow uses direct LAN access without a pairing code.
 
 ---
 
@@ -32,9 +32,15 @@ ONIX HUB استفاده می‌کند) بفرستید:
 nc -q0 <IP-کنسول> 9021 < onix-hub.elf
 ```
 
-سپس مرورگر PS5 را روی آدرسی که در اعلان کنسول نمایش داده می‌شود باز کنید
-(مثلاً `http://127.0.0.1:9021/`) — **همان GUI اصلی Onix Hub** بالا می‌آید.
-دستگاه‌های دیگر با کد شش‌رقمی Pair می‌شوند (همان پروتکل اصلی).
+سپس از هر دستگاهی که به همان شبکه‌ی محلی متصل است، مرورگر را روی آدرس کنسول و
+پورت HTTP واقعی باز کنید؛ برای نمونه `http://192.168.1.2:9021/`.
+**دیگر وارد کردن کد تأیید یا Pair کردن لازم نیست**؛ با دانستن IP و پورت مستقیماً
+وارد GUI می‌شوید. پورت واقعی در اعلان کنسول و API سیستم نمایش داده می‌شود.
+
+> **هشدار امنیتی:** در حالت Direct LAN احراز هویت API غیرفعال است. هر دستگاهی که
+> به این IP و پورت دسترسی شبکه‌ای داشته باشد می‌تواند API و عملیات مدیریتی برنامه
+> را اجرا کند. فقط روی شبکه‌ی خصوصی و مورد اعتماد استفاده کنید؛ پورت را روی
+> اینترنت یا Wi‑Fi عمومی در معرض دسترسی قرار ندهید.
 
 در ساخت PS5، برنامه همچنین تلاش می‌کند میان‌بُر **Onix Hub** را در Home Screen
 ثبت یا به‌روزرسانی کند. این میان‌بُر آدرس پورت واقعی همان اجرا را باز می‌کند؛
@@ -47,9 +53,9 @@ nc -q0 <IP-کنسول> 9021 < onix-hub.elf
 |---|---|
 | 🌐 سرو **GUI واقعی Onix Hub** | ✅ بایت‌به‌بایت همان صفحه‌ی اصلی (2,164,992 بایت) که از دل باینری رمزگشایی شده — با **همان رمزنگاری دولایه‌ی اصلی** (AES-128-CBC + XOR با کلیدهای اصلی) در باینری جاسازی و در اجرا رمزگشایی می‌شود |
 | 🔌 REST API سازگار با GUI | ✅ `pair/status|start|show`، `status`، `system`، `settings`، `lang`، `roots`، `fs/ls`، `fs/op` (mkdir/rename/delete/chmod/copy/move)، `mkdir`، `fmget` (دانلود)، `fs/upload`، `fs/mounts`، `devices` + `kick`، `install`، `shutdown`، `update`، `hold/cancel`، `imgcache`، `resumecache` |
-| 🔐 Pairing شش‌رقمی | ✅ دقیقاً مطابق پروتکل کشف‌شده: کد ۶ رقمی با اعتبار ۵ دقیقه، قفل بعد از ۵ تلاش غلط، حداکثر ۴ دستگاه، توکن Bearer + کوکی `onix_pair`، ماندگاری در `pair_sessions.txt`، اعلان روی کنسول، cooldown سی‌ثانیه‌ای نمایش مجدد |
+| 🔓 اتصال مستقیم شبکه | ✅ صفحه‌ی Pairing غیرفعال؛ ورود با `http://IP:PORT/` بدون کد تأیید یا توکن. Endpointهای قدیمی Pairing فقط برای سازگاری باقی مانده‌اند و برای دسترسی لازم نیستند. |
 | 📁 فایل‌منیجر | ✅ مرور `/data`، `/mnt/usb*`، `/mnt/ext*` با فهرست‌گیری/ساخت/تغییرنام/حذف/کپی/جابه‌جایی + دانلود و آپلود فایل |
-| 🔔 اعلان کنسول | ✅ `sceKernelSendNotificationRequest` — «Onix Hub: http://127.0.0.1:PORT/» و کد pairing |
+| 🔔 اعلان کنسول | ✅ `sceKernelSendNotificationRequest` — «Onix Hub: http://127.0.0.1:PORT/» |
 | 📦 نصب/حذف PKG | ✅ نصب با `sceAppInstUtilInstallByPackage` + **حذف عنوان با `sceAppInstUtilAppUnUninstall`** (`POST /api/uninstall`) — بارگذاری SPRX مثل نمونه‌ی SDK؛ باینری اصلی هر دو را مستقیم import کرده است |
 | 🌐 باز کردن مرورگر کنسول | ✅ کلید CROSS در UI دسته → `sceSystemServiceLaunchWebBrowser` روی آدرس GUI — مطابق رشته‌های اصلی «Open in browser» / «The browser did not open» (انتخاب کلید CROSS: INFERRED) |
 | 🖥 سرویس‌های سیستمی اصلی | ✅ `sceSystemServiceHideSplashScreen`، `sceUserServiceGetInitialUser` (userId واقعی به‌جای 0xFF)، `PowerTick`+`SignalUserInput`+`ResetAutoPowerDownTimer`+`TurnOffScreenSaver` هنگام نمایش UI — همه از importهای اثبات‌شده‌ی باینری اصلی |
@@ -129,9 +135,9 @@ onix-hub/
 ├── Makefile                      ← make ps5 | make host | make smoke
 ├── src/                          ← سورس C بازسازی‌شده (۱۱ فایل + بلاب GUI)
 │   ├── main.c                    ← راه‌اندازی (مطابق 0x1c9cd0 اصلی)
-│   ├── httpd.c                   ← وب‌سرور + pairing gate (0x1cc490)
+│   ├── httpd.c                   ← وب‌سرور با دسترسی مستقیم LAN
 │   ├── api.c                     ← روتر کامل API سازگار با GUI اصلی
-│   ├── pair.c                    ← پروتکل pairing شش‌رقمی
+│   ├── pair.c                    ← endpointهای legacy مربوط به pairing (اختیاری)
 │   ├── crypto.c                  ← XOR رشته‌ها + AES-128-CBC (عین اصلی)
 │   ├── fm.c                      ← فایل‌منیجر
 │   ├── settings.c / notify.c / util.c / platform_ps5.c
@@ -147,3 +153,18 @@ onix-hub/
 پژوهشی از روی باینری منتشرشده‌ی عمومی است؛ هیچ کد اصلی سونی در آن نیست و با
 ps5-payload-sdk متن‌باز ساخته می‌شود. برای جزئیات مهندسی معکوس، مخزن
 `onix-hub-v18-reconstructed` را ببینید.
+
+
+## اتصال مستقیم با IP و پورت (بدون کد تأیید)
+
+در این نسخه، صفحه‌ی درخواست کد Pairing حذف شده و محدودیت احراز هویت از API برداشته شده است.
+کافی است IP کنسول و پورت HTTP را در مرورگر وارد کنید:
+
+```text
+http://192.168.1.2:9021/
+```
+
+IP نمونه است؛ IP واقعی کنسول و پورت واقعی نمایش‌داده‌شده در اعلان را جایگزین کنید.
+این حالت فقط برای LAN خصوصی و مورد اعتماد طراحی شده است و **هیچ احراز هویت یا رمزگذاری
+شبکه‌ای برای API ندارد**. آن را روی اینترنت، شبکه‌ی عمومی یا شبکه‌ای که دستگاه‌های
+ناشناس به آن متصل‌اند منتشر نکنید.

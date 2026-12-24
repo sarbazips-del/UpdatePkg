@@ -6558,7 +6558,7 @@ function pairMsg(j) {
   if (m === "pair required") return pairT("pair_required");
   return m || pairT("failed");
 }
-const PAIR_UI_ON = true;   /* true = pair pəncərəsi aktivdir (C tərəfdə PKGB_PAIR_UI=1 ilə birlikdə) */
+const PAIR_UI_ON = false;  /* Direct LAN mode: IP + port access; no pairing-code screen. */
 async function pairBoot() {
   const gate = document.getElementById("pairGate");
   if (!gate || !PAIR_UI_ON) return;

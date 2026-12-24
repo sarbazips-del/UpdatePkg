@@ -224,14 +224,11 @@ static int handle_request(onix_req_t *req)
     }
 
     if (!strncmp(req->path, "/api/", 5)) {
-        /* مسیرهای pair همیشه بازند؛ بقیه برای غیرِlocal نیازمند pair */
-        int is_pair_ep = !strncmp(req->path, "/api/pair", 9);
-        if (!is_pair_ep && !req->is_local && !req->paired) {
-            char pr[32];
-            onix_pair_required_str(pr);
-            onix_send_error(req, 403, pr);
-            return 0;
-        }
+        /*
+         * Direct LAN mode: clients that know the console IP and HTTP port can
+         * use the GUI/API without a pairing code or stored bearer token.
+         * Keep this service on a trusted private network; it has no API auth.
+         */
         onix_api_dispatch(req);
         return 0;
     }

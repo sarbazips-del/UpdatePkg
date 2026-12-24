@@ -41,6 +41,15 @@ check "pair/status محلی" '"local":true' "$BASE/api/pair/status"
 check "status idle" '"state":"idle"' "$BASE/api/status"
 check "system" '"app":"Onix Hub"' "$BASE/api/system"
 check "system reports the actual bound port" "\"port\":$PORT" "$BASE/api/system"
+# A non-loopback client must access the API without a pairing token.
+NONLOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+if [ -n "$NONLOCAL_IP" ]; then
+  REMOTE_BASE="http://$NONLOCAL_IP:$PORT"
+  check "unauthenticated LAN client can access system API" '"app":"Onix Hub"' "$REMOTE_BASE/api/system"
+  check "unauthenticated LAN client can list roots" '"roots"' "$REMOTE_BASE/api/roots"
+else
+  echo "FAIL  cannot determine non-loopback test address"; FAIL=$((FAIL+1))
+fi
 check "unsupported update apply reports 501" '501' -o /dev/null -w '%{http_code}' "$BASE/api/update/apply"
 check "unsupported hold reports 501" '501' -o /dev/null -w '%{http_code}' "$BASE/api/hold"
 
