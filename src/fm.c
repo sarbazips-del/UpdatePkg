@@ -453,15 +453,20 @@ static void add_mount_item(char *buf, size_t cap, size_t *o, int *first,
     *first = 0;
 }
 
-static int fs_directory_visible(const char *path)
+static int fs_directory_exists(const char *path)
 {
     struct stat st;
-    DIR *d;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* Mount directories can be pre-created under /mnt. Compare device IDs with
+ * /mnt so empty placeholders are not reported as attached volumes. */
+static int fs_is_mounted_dir(const char *path)
+{
+    struct stat st, parent;
     if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
-    d = opendir(path);
-    if (!d) return 0;
-    closedir(d);
-    return 1;
+    if (stat("/mnt", &parent) != 0) return 0;
+    return st.st_dev != parent.st_dev;
 }
 
 static void add_root_item(char *buf, size_t cap, size_t *o, int *first,
@@ -494,25 +499,25 @@ int onix_fs_mounts_json(char *buf, size_t cap)
     /* Contract expected by webui/index.html: data / usb / ssd, with t=total
        and f=available bytes. Earlier code returned hdd/ext and omitted t/f. */
     add_mount_item(buf, cap, &o, &first, "data", "/data", "internal");
-    if (fs_directory_visible("/data/homebrew"))
+    if (fs_directory_exists("/data/homebrew"))
         add_mount_item(buf, cap, &o, &first, "home", "/data/homebrew", "Homebrew");
     for (int i = 0; i < 8; i++) {
         char p[32];
         snprintf(p, sizeof(p), "/mnt/usb%d", i);
-        if (fs_directory_visible(p))
+        if (fs_is_mounted_dir(p))
             add_mount_item(buf, cap, &o, &first, "usb", p, p);
     }
     /* NTFS volumes are exposed by current loaders under /mnt/ntfsN. */
     for (int i = 0; i < 16; i++) {
         char p[32];
         snprintf(p, sizeof(p), "/mnt/ntfs%d", i);
-        if (fs_directory_visible(p))
+        if (fs_is_mounted_dir(p))
             add_mount_item(buf, cap, &o, &first, "usb", p, p);
     }
     for (int i = 0; i < 2; i++) {
         char p[32];
         snprintf(p, sizeof(p), "/mnt/ext%d", i);
-        if (fs_directory_visible(p))
+        if (fs_is_mounted_dir(p))
             add_mount_item(buf, cap, &o, &first, "ssd", p, p);
     }
 #endif
@@ -534,31 +539,31 @@ int onix_fs_roots_json(char *buf, size_t cap)
 #else
     /* /data is the normal writable user-data area; /user is exposed only
        when the payload can actually enumerate it (read-only in the manager). */
-    if (fs_directory_visible("/data"))
+    if (fs_directory_exists("/data"))
         add_root_item(buf, cap, &o, &first, "data", "Internal storage", "/data");
-    if (fs_directory_visible("/data/homebrew"))
+    if (fs_directory_exists("/data/homebrew"))
         add_root_item(buf, cap, &o, &first, "home", "Homebrew", "/data/homebrew");
-    if (fs_directory_visible("/user"))
+    if (fs_directory_exists("/user"))
         add_root_item(buf, cap, &o, &first, "user", "User storage (read-only)", "/user");
     for (int i = 0; i < 8; i++) {
         char p[32], label[32];
         snprintf(p, sizeof(p), "/mnt/usb%d", i);
         snprintf(label, sizeof(label), "USB %d", i);
-        if (fs_directory_visible(p))
+        if (fs_is_mounted_dir(p))
             add_root_item(buf, cap, &o, &first, "usb", label, p);
     }
     for (int i = 0; i < 16; i++) {
         char p[32], label[32];
         snprintf(p, sizeof(p), "/mnt/ntfs%d", i);
         snprintf(label, sizeof(label), "NTFS USB %d", i);
-        if (fs_directory_visible(p))
+        if (fs_is_mounted_dir(p))
             add_root_item(buf, cap, &o, &first, "usb", label, p);
     }
     for (int i = 0; i < 2; i++) {
         char p[32], label[32];
         snprintf(p, sizeof(p), "/mnt/ext%d", i);
         snprintf(label, sizeof(label), "M.2 SSD %d", i);
-        if (fs_directory_visible(p))
+        if (fs_is_mounted_dir(p))
             add_root_item(buf, cap, &o, &first, "ext", label, p);
     }
 #endif
@@ -575,12 +580,16 @@ static void add_fs_probe(char *buf, size_t cap, size_t *o, int *first,
     struct statvfs sv;
     DIR *d = NULL;
     int exists = 0, is_dir = 0, listable = 0, readable = 0, writable = 0;
+    unsigned mode = 0, owner_uid = 0, owner_gid = 0;
     int errnum = 0, n;
     unsigned long long total = 0, free_bytes = 0;
     char pe[600], ee[256];
     if (stat(path, &st) == 0) {
         exists = 1;
         is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
+        mode = (unsigned)(st.st_mode & 07777);
+        owner_uid = (unsigned)st.st_uid;
+        owner_gid = (unsigned)st.st_gid;
         readable = access(path, R_OK) == 0;
         writable = access(path, W_OK) == 0;
         if (is_dir) {
@@ -598,28 +607,39 @@ static void add_fs_probe(char *buf, size_t cap, size_t *o, int *first,
     onix_json_escape(errnum ? strerror(errnum) : "", ee, sizeof(ee));
     n = snprintf(buf + *o, *o < cap ? cap - *o : 0,
         "%s{\"path\":\"%s\",\"exists\":%s,\"directory\":%s,\"readable\":%s,"
-        "\"writable\":%s,\"listable\":%s,\"total\":%llu,\"free\":%llu,"
+        "\"writable\":%s,\"listable\":%s,\"mode\":%u,\"owner_uid\":%u,\"owner_gid\":%u,\"total\":%llu,\"free\":%llu,"
         "\"errno\":%d,\"error\":\"%s\"}",
         *first ? "" : ",", pe,
         exists ? "true" : "false", is_dir ? "true" : "false",
         readable ? "true" : "false", writable ? "true" : "false",
-        listable ? "true" : "false", total, free_bytes, errnum, ee);
+        listable ? "true" : "false", mode, owner_uid, owner_gid, total, free_bytes, errnum, ee);
     if (n > 0) *o += (size_t)n < cap - *o ? (size_t)n : cap - *o;
     *first = 0;
 }
 
 int onix_fs_diagnostics_json(char *buf, size_t cap)
 {
-    static const char *paths[] = {
-        "/", "/data", "/data/homebrew", "/data/onixhub", "/user",
-        "/mnt", "/mnt/usb0", "/mnt/ntfs0", "/mnt/ext0"
-    };
-    size_t o = 0;
+    char paths[40][64];
+    size_t count = 0, o = 0;
     int first = 1;
+    snprintf(paths[count++], sizeof(paths[0]), "/");
+    snprintf(paths[count++], sizeof(paths[0]), "/data");
+    snprintf(paths[count++], sizeof(paths[0]), "/data/homebrew");
+    snprintf(paths[count++], sizeof(paths[0]), "/data/onixhub");
+    snprintf(paths[count++], sizeof(paths[0]), "/data/onixhub/app_mode");
+    snprintf(paths[count++], sizeof(paths[0]), "/user");
+    snprintf(paths[count++], sizeof(paths[0]), "/mnt");
+    for (int i = 0; i < 8; i++)
+        snprintf(paths[count++], sizeof(paths[0]), "/mnt/usb%d", i);
+    for (int i = 0; i < 16; i++)
+        snprintf(paths[count++], sizeof(paths[0]), "/mnt/ntfs%d", i);
+    for (int i = 0; i < 2; i++)
+        snprintf(paths[count++], sizeof(paths[0]), "/mnt/ext%d", i);
+
     o += (size_t)snprintf(buf + o, cap - o,
         "{\"ok\":true,\"uid\":%u,\"euid\":%u,\"gid\":%u,\"egid\":%u,\"paths\":[",
         (unsigned)getuid(), (unsigned)geteuid(), (unsigned)getgid(), (unsigned)getegid());
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
+    for (size_t i = 0; i < count; i++)
         add_fs_probe(buf, cap, &o, &first, paths[i]);
     if (o < cap) snprintf(buf + o, cap - o, "]}");
     return 1;
