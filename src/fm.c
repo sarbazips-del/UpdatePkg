@@ -107,19 +107,6 @@ int onix_fs_path_allowed(const char *p)
     return 0;
 #endif
 }
-{
-    size_t n = strlen(prefix);
-    const char *s;
-    char *end = NULL;
-    long idx;
-    if (strncmp(path, prefix, n) != 0) return 0;
-    s = path + n;
-    if (!*s) return 0;
-    idx = strtol(s, &end, 10);
-    if (end == s || idx < 0 || idx >= limit) return 0;
-    return *end == '\0' || *end == '/';
-}
-
 static int path_matches_root(const char *path, const char *root)
 {
     size_t n;
