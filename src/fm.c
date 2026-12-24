@@ -55,8 +55,23 @@ static int path_is_within(const char *path, const char *root)
     if (!path || !root || !*path || !*root) return 0;
     n = strlen(root);
     while (n > 1 && root[n - 1] == '/') n--;
+    if (n == 1 && root[0] == '/') return path[0] == '/';
     return strncmp(path, root, n) == 0 &&
            (path[n] == '\0' || path[n] == '/');
+}
+
+static int indexed_mount_path(const char *path, const char *prefix, int limit)
+{
+    size_t n = strlen(prefix);
+    const char *s;
+    char *end = NULL;
+    long idx;
+    if (strncmp(path, prefix, n) != 0) return 0;
+    s = path + n;
+    if (!*s) return 0;
+    idx = strtol(s, &end, 10);
+    if (end == s || idx < 0 || idx >= limit) return 0;
+    return *end == '\0' || *end == '/';
 }
 
 int onix_fs_path_allowed(const char *p)
@@ -67,11 +82,19 @@ int onix_fs_path_allowed(const char *p)
         const char *r = fs_root();
         if (r && *r && !path_is_within(p, r)) return 0;
     }
-#endif
     return 1;
+#else
+    /* The unauthenticated LAN API may browse user storage and mounted user
+     * media, but it must not expose arbitrary system paths such as /etc,/dev
+     * or /system_data. /user remains read-only via onix_fs_path_writable(). */
+    return path_is_within(p, "/data") ||
+           path_is_within(p, "/user") ||
+           !strcmp(p, "/mnt") ||
+           indexed_mount_path(p, "/mnt/usb", 8) ||
+           indexed_mount_path(p, "/mnt/ntfs", 16) ||
+           indexed_mount_path(p, "/mnt/ext", 2);
+#endif
 }
-
-static int indexed_mount_path(const char *path, const char *prefix, int limit)
 {
     size_t n = strlen(prefix);
     const char *s;
@@ -123,7 +146,6 @@ static int is_ps5_storage_root(const char *path)
  * mounted storage for writes. Reads may inspect other paths, but a LAN client
  * cannot modify system partitions through the unauthenticated API. realpath()
  * checks the nearest existing ancestor as well, preventing symlink escapes. */
-#ifndef HOST_BUILD
 static int canonical_path_within_root(const char *path, const char *root)
 {
     char real_root[4096], candidate[4096], real_candidate[4096];
@@ -146,6 +168,7 @@ static int canonical_path_within_root(const char *path, const char *root)
     return 0;
 }
 
+#ifndef HOST_BUILD
 static int canonical_path_within_indexed_mount(const char *path,
                                                const char *prefix, int limit)
 {
@@ -167,7 +190,10 @@ int onix_fs_path_writable(const char *p)
 {
     if (!onix_fs_path_allowed(p)) return 0;
 #ifdef HOST_BUILD
-    return 1;
+    {
+        const char *r = fs_root();
+        return !r || !*r || canonical_path_within_root(p, r);
+    }
 #else
     if (path_is_within(p, "/data"))
         return canonical_path_within_root(p, "/data");
