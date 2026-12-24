@@ -6551,6 +6551,8 @@ function pairLang() {
 }
 function pairT(k, n) { const s = (PAIR_TX[pairLang()] || PAIR_TX.en)[k] || PAIR_TX.en[k] || k; return s.replace("{n}", n == null ? "" : n); }
 function pairMsg(j) {
+  if (j && j.err === "notification_failed")
+    return pairT("failed") + " (PS5 notification failed; check the console and try again)";
   if (j && j.err) return pairT(j.err, j.retryAfter);
   const m = String((j && (j.error || j.message)) || "");
   if (m === "pair required") return pairT("pair_required");

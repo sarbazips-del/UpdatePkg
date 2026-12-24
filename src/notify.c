@@ -21,7 +21,7 @@ int sceKernelSendNotificationRequest(int, onix_notify_req_t *, size_t, int);
 
 int onix_notify(const char *fmt, ...)
 {
-    static onix_notify_req_t req;
+    onix_notify_req_t req;
     va_list ap;
     __builtin_memset(&req, 0, sizeof(req));
     va_start(ap, fmt);
