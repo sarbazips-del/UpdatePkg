@@ -17,7 +17,7 @@ TP_SRCS  := third_party/miniz/miniz.c third_party/lz4/lz4.c \
             third_party/lz4/lz4hc.c third_party/zstd/zstd.c
 SRCS := src/main.c src/cli.c src/util.c src/crypto.c src/notify.c src/settings.c \
         src/pair.c src/fm.c src/httpd.c src/api.c src/api_eng.c src/api_extra.c \
-        src/platform_ps5.c src/ui/native_ui.c src/embed_gui_blob.c \
+        src/platform_ps5.c src/home_tile.c src/ui/native_ui.c src/embed_gui_blob.c \
         $(ENG_SRCS) $(TP_SRCS)
 
 HOST_CC ?= cc
