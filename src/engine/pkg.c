@@ -1249,6 +1249,7 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
 
     /* جای‌گذاری payloadها در blob */
     buf_t cnt = {0};
+    uint8_t *fih = NULL; /* initialized before any goto fail/oom path */
     if (!buf_reserve(&cnt, CNT_BLOB_SIZE)) goto oom;
     memset(cnt.d, 0, CNT_BLOB_SIZE);
     cnt.len = CNT_BLOB_SIZE;
@@ -1406,7 +1407,8 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
     if (cb) cb(60, 100, "PKG: finalizing FIH image", u);
 
     /* ۳) سرآیند FIH (0x10000، little-endian) */
-    uint8_t *fih = (uint8_t*)calloc(1, FIH_REGION);
+    fih = (uint8_t*)calloc(1, FIH_REGION);
+    if (!fih) goto oom;
     {
         fih[0]=0x7F; fih[1]='F'; fih[2]='I'; fih[3]='H';
         fih[4]=0x01; fih[5]=0x00 /* debug */; fih[6]=0x03;
