@@ -347,14 +347,15 @@ void onix_api_dispatch(onix_req_t *req)
         onix_send_json(req, 200, "{\"ok\":true,\"new\":false}");
         return;
     }
-    if (!strcmp(req->path, "/api/update/dismiss") ||
-        !strcmp(req->path, "/api/update/apply") ||
-        !strcmp(req->path, "/api/update/local")) {
-        onix_send_json(req, 200, "{\"ok\":true}");
+    if (!strcmp(req->path, "/api/update/dismiss")) {
+        /* Dismissal is a UI preference only; no updater action is implied. */
+        onix_send_json(req, 200, "{\\"ok\\":true}");
         return;
     }
-    if (!strcmp(req->path, "/api/update/feed")) {
-        onix_send_json(req, 200, "{\"ok\":true}");
+    if (!strcmp(req->path, "/api/update/apply") ||
+        !strcmp(req->path, "/api/update/local") ||
+        !strcmp(req->path, "/api/update/feed")) {
+        onix_send_error(req, 501, "update service is not implemented in this build");
         return;
     }
 
@@ -368,20 +369,17 @@ void onix_api_dispatch(onix_req_t *req)
     }
     if (!strcmp(req->path, "/api/hold") || !strcmp(req->path, "/api/unhold") ||
         !strcmp(req->path, "/api/cancel") || !strcmp(req->path, "/api/logclear") ||
-        !strcmp(req->path, "/api/patchcancel") || !strcmp(req->path, "/api/fmgetcancel") ||
-        !strcmp(req->path, "/api/fs/cancel") ||
+        !strcmp(req->path, "/api/patchcancel") ||
         !strcmp(req->path, "/api/imgcache/clear") || !strcmp(req->path, "/api/imgcache/drop") ||
-        !strcmp(req->path, "/api/resumecache/clear") || !strcmp(req->path, "/api/resumedrop")) {
-        onix_send_json(req, 200, "{\"ok\":true}");
+        !strcmp(req->path, "/api/resumecache/clear") || !strcmp(req->path, "/api/resumedrop") ||
+        !strcmp(req->path, "/api/imgcache") || !strcmp(req->path, "/api/resumecache") ||
+        !strcmp(req->path, "/api/fs/installs")) {
+        onix_send_error(req, 501, "endpoint is not implemented in this build");
         return;
     }
-    if (!strcmp(req->path, "/api/imgcache")) {
-        snprintf(buf, sizeof(buf), "{\"ok\":true,\"bytes\":0,\"count\":0}");
-        onix_send_json(req, 200, buf);
-        return;
-    }
-    if (!strcmp(req->path, "/api/resumecache")) {
-        onix_send_json(req, 200, "{\"ok\":true,\"bytes\":0,\"items\":[]}");
+    /* File-transfer cancellation endpoints are intentionally outside this change. */
+    if (!strcmp(req->path, "/api/fmgetcancel") || !strcmp(req->path, "/api/fs/cancel")) {
+        onix_send_json(req, 200, "{\\"ok\\":true}");
         return;
     }
 
