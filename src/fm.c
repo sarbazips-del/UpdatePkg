@@ -35,21 +35,110 @@ static const char *fs_root(void)
 }
 #endif
 
-static int path_allowed(const char *p)
+static int path_has_parent_component(const char *p)
 {
-    if (!p || p[0] != '/') return 0;
+    const char *s = p;
+    while (s && *s) {
+        while (*s == '/') s++;
+        const char *start = s;
+        while (*s && *s != '/') s++;
+        if ((size_t)(s - start) == 2 && start[0] == '.' && start[1] == '.')
+            return 1;
+    }
+    return 0;
+}
+
+static int path_is_within(const char *path, const char *root)
+{
+    size_t n;
+    if (!path || !root || !*path || !*root) return 0;
+    n = strlen(root);
+    while (n > 1 && root[n - 1] == '/') n--;
+    return strncmp(path, root, n) == 0 &&
+           (path[n] == '\0' || path[n] == '/');
+}
+
+int onix_fs_path_allowed(const char *p)
+{
+    if (!p || p[0] != '/' || path_has_parent_component(p)) return 0;
 #ifdef HOST_BUILD
     {
         const char *r = fs_root();
-        if (r && *r) {
-            size_t rl = strlen(r);
-            if (strncmp(p, r, rl) != 0) return 0;
-        }
+        if (r && *r && !path_is_within(p, r)) return 0;
     }
 #endif
-    /* جلوگیری از پیمایش .. */
-    if (strstr(p, "/../") || strstr(p, "/..") == p + strlen(p) - 3) return 0;
     return 1;
+}
+
+/* On PS5 the remote file manager is deliberately limited to user data and
+ * mounted storage for writes. Reads may inspect other paths, but a LAN client
+ * cannot modify system partitions through the unauthenticated API. realpath()
+ * checks the nearest existing ancestor as well, preventing symlink escapes. */
+#ifndef HOST_BUILD
+static int canonical_path_within_root(const char *path, const char *root)
+{
+    char real_root[4096], candidate[4096], real_candidate[4096];
+    if (!realpath(root, real_root)) return 0;
+    if (realpath(path, real_candidate))
+        return path_is_within(real_candidate, real_root);
+
+    if (snprintf(candidate, sizeof(candidate), "%s", path) >= (int)sizeof(candidate))
+        return 0;
+    for (;;) {
+        char *slash;
+        if (realpath(candidate, real_candidate))
+            return path_is_within(real_candidate, real_root);
+        if (!strcmp(candidate, "/")) break;
+        slash = strrchr(candidate, '/');
+        if (!slash) break;
+        if (slash == candidate) candidate[1] = '\0';
+        else *slash = '\0';
+    }
+    return 0;
+}
+
+static int indexed_mount_path(const char *path, const char *prefix, int limit)
+{
+    size_t n = strlen(prefix);
+    const char *s;
+    char *end = NULL;
+    long idx;
+    if (strncmp(path, prefix, n) != 0) return 0;
+    s = path + n;
+    if (!*s) return 0;
+    idx = strtol(s, &end, 10);
+    if (end == s || idx < 0 || idx >= limit) return 0;
+    return *end == '\0' || *end == '/';
+}
+#endif
+
+int onix_fs_path_writable(const char *p)
+{
+    if (!onix_fs_path_allowed(p)) return 0;
+#ifdef HOST_BUILD
+    return 1;
+#else
+    if (path_is_within(p, "/data"))
+        return canonical_path_within_root(p, "/data");
+    if (indexed_mount_path(p, "/mnt/usb", 8))
+        return canonical_path_within_root(p, p[9] ? ({ static char r[32]; snprintf(r, sizeof(r), "/mnt/usb%c", p[9]); r; }) : p);
+    if (indexed_mount_path(p, "/mnt/ntfs", 16))
+        return canonical_path_within_root(p, p[10] ? ({ static char r[32]; snprintf(r, sizeof(r), "/mnt/ntfs%c", p[10]); r; }) : p);
+    if (indexed_mount_path(p, "/mnt/ext", 2))
+        return canonical_path_within_root(p, p[9] ? ({ static char r[32]; snprintf(r, sizeof(r), "/mnt/ext%c", p[9]); r; }) : p);
+    return 0;
+#endif
+}
+
+static void fs_error_json(char *buf, size_t cap, const char *operation,
+                          const char *path, int errnum)
+{
+    char message[640], escaped[800];
+    snprintf(message, sizeof(message), "%s '%s' failed: %s (errno %d)",
+             operation, path ? path : "", strerror(errnum), errnum);
+    onix_json_escape(message, escaped, sizeof(escaped));
+    snprintf(buf, cap, "{\"ok\":false,\"error\":\"%s\",\"errno\":%d}",
+             escaped, errnum);
 }
 
 int onix_fs_ls_json(const char *path, char *buf, size_t cap)
@@ -60,7 +149,8 @@ int onix_fs_ls_json(const char *path, char *buf, size_t cap)
     }
     DIR *d = opendir(path);
     if (!d) {
-        snprintf(buf, cap, "{\"ok\":false,\"error\":\"not found\"}");
+        int e = errno;
+        fs_error_json(buf, cap, "opendir", path, e);
         return 0;
     }
     char pe[2100];
@@ -97,12 +187,19 @@ int onix_fs_mkdir(const char *path, const char *name, char *newpath, size_t cap,
         return 0;
     }
     char full[4096];
-    if (!path || !*path) { snprintf(err, errcap, "invalid path"); return 0; }
+    if (!path || !*path || !onix_fs_path_writable(path)) {
+        snprintf(err, errcap, "folder path is not writable or is outside user storage");
+        return 0;
+    }
     snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", name);
-    if (!path_allowed(full)) { snprintf(err, errcap, "invalid path"); return 0; }
+    if (!onix_fs_path_writable(full)) {
+        snprintf(err, errcap, "new folder path is outside writable user storage");
+        return 0;
+    }
     if (mkdir(full, 0777) != 0) {
-        if (errno == EEXIST) snprintf(err, errcap, "a file with this name already exists");
-        else snprintf(err, errcap, "mkdir failed");
+        int e = errno;
+        if (e == EEXIST) snprintf(err, errcap, "a file with this name already exists");
+        else snprintf(err, errcap, "mkdir failed: %s (errno %d)", strerror(e), e);
         return 0;
     }
     snprintf(newpath, cap, "%s", full);
@@ -177,42 +274,54 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
     onix_form_param(body, "mode", mode, sizeof(mode));
 
     if (!strcmp(op, "mkdir")) {
-        if (!path_allowed(path)) { snprintf(err, errcap, "invalid path"); return 0; }
-        if (onix_mkdirs(path) != 0) { snprintf(err, errcap, "mkdir failed"); return 0; }
+        if (!onix_fs_path_writable(path)) { snprintf(err, errcap, "mkdir target is outside writable user storage"); return 0; }
+        if (onix_mkdirs(path) != 0) { int e = errno; snprintf(err, errcap, "mkdir failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "rename")) {
-        if (!path_allowed(path) || !path_allowed(to)) { snprintf(err, errcap, "invalid path"); return 0; }
+        if (!onix_fs_path_writable(path) || !onix_fs_path_writable(to) ||
+            !strcmp(path, "/data") || !strcmp(to, "/data")) {
+            snprintf(err, errcap, "rename is limited to writable user-storage paths"); return 0;
+        }
         struct stat st;
         if (stat(to, &st) == 0) { snprintf(err, errcap, "a file with this name already exists"); return 0; }
-        if (rename(path, to) != 0) { snprintf(err, errcap, "rename failed"); return 0; }
+        if (rename(path, to) != 0) { int e = errno; snprintf(err, errcap, "rename failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "delete")) {
         if (names[0] && dir[0]) {
             /* حذف چندتایی: dir + names (با جداکننده‌ی \n) */
-            if (!path_allowed(dir)) { snprintf(err, errcap, "invalid path"); return 0; }
+            if (!onix_fs_path_writable(dir)) { snprintf(err, errcap, "delete directory is outside writable user storage"); return 0; }
             char *save = NULL;
             for (char *nm = strtok_r(names, "\n", &save); nm; nm = strtok_r(NULL, "\n", &save)) {
                 if (!*nm || strchr(nm, '/')) continue;
                 char full[4096];
                 snprintf(full, sizeof(full), "%s/%s", strcmp(dir, "/") ? dir : "", nm);
-                rm_rf(full);
+                if (!onix_fs_path_writable(full)) { snprintf(err, errcap, "delete target is outside writable user storage"); return 0; }
+                if (rm_rf(full) != 0) { int e = errno; snprintf(err, errcap, "delete failed: %s (errno %d)", strerror(e), e); return 0; }
             }
             return 1;
         }
-        if (!path_allowed(path) || !strcmp(path, "/")) { snprintf(err, errcap, "invalid path"); return 0; }
-        if (rm_rf(path) != 0) { snprintf(err, errcap, "delete failed"); return 0; }
+        if (!onix_fs_path_writable(path) || !strcmp(path, "/") || !strcmp(path, "/data") ||
+            !indexed_mount_path(path, "/mnt/usb", 8) &&
+            !indexed_mount_path(path, "/mnt/ntfs", 16) &&
+            !indexed_mount_path(path, "/mnt/ext", 2)) {
+            snprintf(err, errcap, "delete target is outside writable user storage"); return 0;
+        }
+        if (rm_rf(path) != 0) { int e = errno; snprintf(err, errcap, "delete failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "chmod")) {
-        if (!path_allowed(path)) { snprintf(err, errcap, "invalid path"); return 0; }
+        if (!onix_fs_path_writable(path) || !strcmp(path, "/data")) { snprintf(err, errcap, "chmod is limited to writable user-storage files"); return 0; }
         long m = strtol(mode, NULL, 8);
-        if (chmod(path, (mode_t)m) != 0) { snprintf(err, errcap, "chmod failed"); return 0; }
+        if (chmod(path, (mode_t)m) != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "copy") || !strcmp(op, "move")) {
-        if (!path_allowed(path) || !path_allowed(to)) { snprintf(err, errcap, "invalid path"); return 0; }
+        if (!path_allowed(path) || !onix_fs_path_writable(to) ||
+            (!strcmp(op, "move") && (!onix_fs_path_writable(path) || !strcmp(path, "/data")))) {
+            snprintf(err, errcap, "copy/move target is outside writable user storage"); return 0;
+        }
         char dst[4096];
         struct stat st;
         if (stat(to, &st) == 0 && S_ISDIR(st.st_mode)) {
@@ -221,8 +330,9 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
         } else {
             snprintf(dst, sizeof(dst), "%s", to);
         }
-        if (copy_any(path, dst) != 0) { snprintf(err, errcap, "copy failed"); return 0; }
-        if (!strcmp(op, "move")) rm_rf(path);
+        if (!onix_fs_path_writable(dst)) { snprintf(err, errcap, "copy destination is outside writable user storage"); return 0; }
+        if (copy_any(path, dst) != 0) { int e = errno; snprintf(err, errcap, "copy failed: %s (errno %d)", strerror(e), e); return 0; }
+        if (!strcmp(op, "move") && rm_rf(path) != 0) { int e = errno; snprintf(err, errcap, "move cleanup failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     /* zip/unzip — قرارداد GUI: zip {dir,names,to,over} / unzip {path,to,password} */
@@ -231,7 +341,7 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
         onix_form_param(body, "names", names, sizeof(names));
         onix_form_param(body, "over", over, sizeof(over));
         if (!to[0] || !dir[0] || !names[0]) { snprintf(err, errcap, "zip needs dir, names and to"); return 0; }
-        if (!path_allowed(dir) || !path_allowed(to)) { snprintf(err, errcap, "invalid path"); return 0; }
+        if (!path_allowed(dir) || !onix_fs_path_writable(to)) { snprintf(err, errcap, "zip output is outside writable user storage"); return 0; }
         struct stat st;
         if (strcmp(over, "1") && stat(to, &st) == 0) {
             snprintf(err, errcap, "a file with this name already exists");
@@ -248,7 +358,7 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
             size_t l = strlen(dst);
             if (l > 4 && !strcasecmp(dst + l - 4, ".zip")) dst[l - 4] = 0;
         }
-        if (!path_allowed(dst)) { snprintf(err, errcap, "invalid path"); return 0; }
+        if (!onix_fs_path_writable(dst)) { snprintf(err, errcap, "unzip output is outside writable user storage"); return 0; }
         /* password: موتور zip رابطه‌ی رمز ندارد (miniz بدون decryption) — اگر password
          * داده شده و شکست خورد، دلیل را صادقانه گزارش می‌کنیم. */
         char pw[256];
@@ -265,84 +375,204 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
     return 0;
 }
 
+static void mount_space(const char *path, unsigned long long *total,
+                       unsigned long long *free_bytes)
+{
+    struct statvfs sv;
+    *total = 0;
+    *free_bytes = 0;
+    if (statvfs(path, &sv) != 0) return;
+    uint64_t unit = sv.f_frsize ? (uint64_t)sv.f_frsize : (uint64_t)sv.f_bsize;
+    *total = (unsigned long long)((uint64_t)sv.f_blocks * unit);
+    *free_bytes = (unsigned long long)((uint64_t)sv.f_bavail * unit);
+}
+
 static void add_mount_item(char *buf, size_t cap, size_t *o, int *first,
                            const char *k, const char *p, const char *label)
 {
     char pe[600], le[300];
+    unsigned long long total, free_bytes;
+    size_t avail;
+    int n;
+    mount_space(p, &total, &free_bytes);
     onix_json_escape(p, pe, sizeof(pe));
     onix_json_escape(label, le, sizeof(le));
-    *o += (size_t)snprintf(buf + *o, cap - *o, "%s{\"k\":\"%s\",\"p\":\"%s\",\"label\":\"%s\"}",
-                           *first ? "" : ",", k, pe, le);
+    avail = *o < cap ? cap - *o : 0;
+    n = snprintf(buf + *o, avail,
+                 "%s{\"k\":\"%s\",\"p\":\"%s\",\"label\":\"%s\",\"t\":%llu,\"f\":%llu}",
+                 *first ? "" : ",", k, pe, le, total, free_bytes);
+    if (n > 0) *o += (size_t)n < avail ? (size_t)n : avail;
+    *first = 0;
+}
+
+static int fs_directory_visible(const char *path)
+{
+    struct stat st;
+    DIR *d;
+    if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+    d = opendir(path);
+    if (!d) return 0;
+    closedir(d);
+    return 1;
+}
+
+static void add_root_item(char *buf, size_t cap, size_t *o, int *first,
+                          const char *kind, const char *label, const char *path)
+{
+    char le[300], pe[600];
+    size_t avail;
+    int n;
+    onix_json_escape(label, le, sizeof(le));
+    onix_json_escape(path, pe, sizeof(pe));
+    avail = *o < cap ? cap - *o : 0;
+    n = snprintf(buf + *o, avail, "%s{\"kind\":\"%s\",\"label\":\"%s\",\"path\":\"%s\"}",
+                 *first ? "" : ",", kind, le, pe);
+    if (n > 0) *o += (size_t)n < avail ? (size_t)n : avail;
     *first = 0;
 }
 
 int onix_fs_mounts_json(char *buf, size_t cap)
 {
-    size_t o = 0; int first = 1;
+    size_t o = 0;
+    int first = 1;
     o += (size_t)snprintf(buf + o, cap - o, "{\"ok\":true,\"items\":[");
 #ifdef HOST_BUILD
-    add_mount_item(buf, cap, &o, &first, "hdd", onix_data_dir(), "data");
+    add_mount_item(buf, cap, &o, &first, "data", onix_data_dir(), "data");
     {
         const char *r = fs_root();
-        if (r && *r) add_mount_item(buf, cap, &o, &first, "hdd", r, "root");
+        if (r && *r) add_mount_item(buf, cap, &o, &first, "data", r, "root");
     }
-    add_mount_item(buf, cap, &o, &first, "hdd", "/", "/");
 #else
-    add_mount_item(buf, cap, &o, &first, "hdd", "/data", "console");
+    /* Contract expected by webui/index.html: data / usb / ssd, with t=total
+       and f=available bytes. Earlier code returned hdd/ext and omitted t/f. */
+    add_mount_item(buf, cap, &o, &first, "data", "/data", "internal");
+    if (fs_directory_visible("/data/homebrew"))
+        add_mount_item(buf, cap, &o, &first, "home", "/data/homebrew", "Homebrew");
     for (int i = 0; i < 8; i++) {
         char p[32];
         snprintf(p, sizeof(p), "/mnt/usb%d", i);
-        struct stat st;
-        if (stat(p, &st) == 0) add_mount_item(buf, cap, &o, &first, "usb", p, p);
+        if (fs_directory_visible(p))
+            add_mount_item(buf, cap, &o, &first, "usb", p, p);
+    }
+    /* NTFS volumes are exposed by current loaders under /mnt/ntfsN. */
+    for (int i = 0; i < 16; i++) {
+        char p[32];
+        snprintf(p, sizeof(p), "/mnt/ntfs%d", i);
+        if (fs_directory_visible(p))
+            add_mount_item(buf, cap, &o, &first, "usb", p, p);
     }
     for (int i = 0; i < 2; i++) {
         char p[32];
         snprintf(p, sizeof(p), "/mnt/ext%d", i);
-        struct stat st;
-        if (stat(p, &st) == 0) add_mount_item(buf, cap, &o, &first, "ext", p, p);
+        if (fs_directory_visible(p))
+            add_mount_item(buf, cap, &o, &first, "ssd", p, p);
     }
 #endif
-    snprintf(buf + o, cap - o, "]}");
+    if (o < cap) snprintf(buf + o, cap - o, "]}");
     return 1;
 }
 
 int onix_fs_roots_json(char *buf, size_t cap)
 {
-    size_t o = 0; int first = 1;
+    size_t o = 0;
+    int first = 1;
     o += (size_t)snprintf(buf + o, cap - o, "{\"roots\":[");
 #ifdef HOST_BUILD
-    o += (size_t)snprintf(buf + o, cap - o,
-        "{\"kind\":\"hdd\",\"label\":\"data\",\"path\":\"%s\"}", onix_data_dir());
-    first = 0;
+    add_root_item(buf, cap, &o, &first, "data", "Internal data", onix_data_dir());
     {
         const char *r = fs_root();
-        if (r && *r)
-            o += (size_t)snprintf(buf + o, cap - o,
-                ",{\"kind\":\"hdd\",\"label\":\"root\",\"path\":\"%s\"}", r);
+        if (r && *r) add_root_item(buf, cap, &o, &first, "data", "Test root", r);
     }
-    (void)first;
 #else
-    o += (size_t)snprintf(buf + o, cap - o,
-        "{\"kind\":\"hdd\",\"label\":\"console\",\"path\":\"/data\"}");
-    first = 0;
+    /* /data is the normal writable user-data area; /user is exposed only
+       when the payload can actually enumerate it (read-only in the manager). */
+    if (fs_directory_visible("/data"))
+        add_root_item(buf, cap, &o, &first, "data", "Internal storage", "/data");
+    if (fs_directory_visible("/data/homebrew"))
+        add_root_item(buf, cap, &o, &first, "home", "Homebrew", "/data/homebrew");
+    if (fs_directory_visible("/user"))
+        add_root_item(buf, cap, &o, &first, "user", "User storage (read-only)", "/user");
     for (int i = 0; i < 8; i++) {
-        char p[32];
+        char p[32], label[32];
         snprintf(p, sizeof(p), "/mnt/usb%d", i);
-        struct stat st;
-        if (stat(p, &st) == 0)
-            o += (size_t)snprintf(buf + o, cap - o,
-                ",{\"kind\":\"usb\",\"label\":\"USB %d\",\"path\":\"%s\"}", i, p);
+        snprintf(label, sizeof(label), "USB %d", i);
+        if (fs_directory_visible(p))
+            add_root_item(buf, cap, &o, &first, "usb", label, p);
+    }
+    for (int i = 0; i < 16; i++) {
+        char p[32], label[32];
+        snprintf(p, sizeof(p), "/mnt/ntfs%d", i);
+        snprintf(label, sizeof(label), "NTFS USB %d", i);
+        if (fs_directory_visible(p))
+            add_root_item(buf, cap, &o, &first, "usb", label, p);
     }
     for (int i = 0; i < 2; i++) {
-        char p[32];
+        char p[32], label[32];
         snprintf(p, sizeof(p), "/mnt/ext%d", i);
-        struct stat st;
-        if (stat(p, &st) == 0)
-            o += (size_t)snprintf(buf + o, cap - o,
-                ",{\"kind\":\"ext\",\"label\":\"SSD %d\",\"path\":\"%s\"}", i, p);
+        snprintf(label, sizeof(label), "M.2 SSD %d", i);
+        if (fs_directory_visible(p))
+            add_root_item(buf, cap, &o, &first, "ext", label, p);
     }
-    (void)first;
 #endif
-    snprintf(buf + o, cap - o, "]}");
+    if (o < cap) snprintf(buf + o, cap - o, "]}");
+    return 1;
+}
+
+/* A lightweight live probe, useful for distinguishing a missing mount from
+ * a sandbox/permission failure on the actual PS5 process. */
+static void add_fs_probe(char *buf, size_t cap, size_t *o, int *first,
+                         const char *path)
+{
+    struct stat st;
+    struct statvfs sv;
+    DIR *d = NULL;
+    int exists = 0, is_dir = 0, listable = 0, readable = 0, writable = 0;
+    int errnum = 0, n;
+    unsigned long long total = 0, free_bytes = 0;
+    char pe[600], ee[256];
+    if (stat(path, &st) == 0) {
+        exists = 1;
+        is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
+        readable = access(path, R_OK) == 0;
+        writable = access(path, W_OK) == 0;
+        if (is_dir) {
+            d = opendir(path);
+            if (d) { listable = 1; closedir(d); }
+            else errnum = errno;
+        }
+        if (statvfs(path, &sv) == 0) {
+            uint64_t unit = sv.f_frsize ? (uint64_t)sv.f_frsize : (uint64_t)sv.f_bsize;
+            total = (unsigned long long)((uint64_t)sv.f_blocks * unit);
+            free_bytes = (unsigned long long)((uint64_t)sv.f_bavail * unit);
+        } else if (!errnum) errnum = errno;
+    } else errnum = errno;
+    onix_json_escape(path, pe, sizeof(pe));
+    onix_json_escape(errnum ? strerror(errnum) : "", ee, sizeof(ee));
+    n = snprintf(buf + *o, *o < cap ? cap - *o : 0,
+        "%s{\"path\":\"%s\",\"exists\":%s,\"directory\":%s,\"readable\":%s,"
+        "\"writable\":%s,\"listable\":%s,\"total\":%llu,\"free\":%llu,"
+        "\"errno\":%d,\"error\":\"%s\"}",
+        *first ? "" : ",", pe,
+        exists ? "true" : "false", is_dir ? "true" : "false",
+        readable ? "true" : "false", writable ? "true" : "false",
+        listable ? "true" : "false", total, free_bytes, errnum, ee);
+    if (n > 0) *o += (size_t)n < cap - *o ? (size_t)n : cap - *o;
+    *first = 0;
+}
+
+int onix_fs_diagnostics_json(char *buf, size_t cap)
+{
+    static const char *paths[] = {
+        "/", "/data", "/data/homebrew", "/data/onixhub", "/user",
+        "/mnt", "/mnt/usb0", "/mnt/ntfs0", "/mnt/ext0"
+    };
+    size_t o = 0;
+    int first = 1;
+    o += (size_t)snprintf(buf + o, cap - o,
+        "{\"ok\":true,\"uid\":%u,\"euid\":%u,\"gid\":%u,\"egid\":%u,\"paths\":[",
+        (unsigned)getuid(), (unsigned)geteuid(), (unsigned)getgid(), (unsigned)getegid());
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
+        add_fs_probe(buf, cap, &o, &first, paths[i]);
+    if (o < cap) snprintf(buf + o, cap - o, "]}");
     return 1;
 }
