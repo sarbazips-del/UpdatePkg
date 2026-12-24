@@ -139,6 +139,7 @@ void onix_send_file(onix_req_t *req, const char *path);   /* سرو فایل ب�
 /* ---------- platform (ps5 / host) ---------- */
 void onix_platform_init(void);
 int  onix_platform_install_pkg(const char *path, char *err, size_t errcap);
+int  onix_platform_install_home_tile(int port);
 int  onix_platform_uninstall_title(const char *content_id, char *err, size_t errcap);
 int  onix_platform_open_browser(const char *url, char *err, size_t errcap);
 int  onix_platform_user_id(void);
