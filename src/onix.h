@@ -94,6 +94,8 @@ extern onix_pair_state_t g_pair;
 
 void onix_pair_init(void);
 int  onix_pair_code_start(char *code_out);          /* ساخت کد جدید */
+int  onix_pair_code_show(long *retry_after);          /* اعلان مجدد کد فعال */
+void onix_pair_code_status(char *out, size_t cap, int allow_code);
 int  onix_pair_check_code(const char *code, const char *ip,
                           char *token_out, size_t cap, char *err, size_t errcap);
 int  onix_pair_token_valid(const char *token, const char *ip);
