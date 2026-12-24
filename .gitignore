@@ -1,7 +1,0 @@
-onix-hub.elf
-onix-hub-host
-onixhub_data/
-*.o
-sdk/ps5-payload-sdk/
-a.out
-__pycache__/
