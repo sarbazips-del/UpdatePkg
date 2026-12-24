@@ -28,8 +28,13 @@ static void repair_app_data_permissions(const char *data_dir)
     char app_mode[1200];
     size_t n;
 
-    if (!data_dir || !*data_dir) return;
-    if (stat(data_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (!data_dir || !*data_dir ||
+        (strcmp(data_dir, "/data/onixhub") != 0 &&
+         strcmp(data_dir, "/data/onixhub/") != 0)) {
+        onix_log("permission repair: refusing to change a non-default data directory");
+        return;
+    }
+    if (lstat(data_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
         if ((st.st_mode & 0777) != 0777 && chmod(data_dir, 0777) != 0)
             onix_log("permission repair: chmod 0777 %s failed: %s (errno %d)",
                      data_dir, strerror(errno), errno);
