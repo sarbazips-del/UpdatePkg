@@ -34,6 +34,7 @@ if [ "$GUISZ" -eq 2164992 ]; then echo "PASS  GUI اندازه دقیق 2164992 
 check "pair/status محلی" '"local":true' "$BASE/api/pair/status"
 check "status idle" '"state":"idle"' "$BASE/api/status"
 check "system" '"app":"Onix Hub"' "$BASE/api/system"
+check "system reports the actual bound port" "\"port\":$PORT" "$BASE/api/system"
 check "lang" '"ok":true' "$BASE/api/lang"
 check "roots" '"roots"' "$BASE/api/roots"
 check "mounts" '"items"' "$BASE/api/fs/mounts"
