@@ -85,16 +85,37 @@ static int indexed_mount_path(const char *path, const char *prefix, int limit)
     return *end == '\0' || *end == '/';
 }
 
+static int path_matches_root(const char *path, const char *root)
+{
+    size_t n;
+    if (!path || !root) return 0;
+    n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') n--;
+    return n == strlen(root) && strncmp(path, root, n) == 0;
+}
+
+static int indexed_mount_root(const char *path, const char *prefix, int limit)
+{
+    const char *digits;
+    char *end = NULL;
+    if (!indexed_mount_path(path, prefix, limit)) return 0;
+    digits = path + strlen(prefix);
+    (void)strtol(digits, &end, 10);
+    if (!end || end == digits) return 0;
+    while (*end == '/') end++;
+    return *end == '\0';
+}
+
 static int is_ps5_storage_root(const char *path)
 {
 #ifdef HOST_BUILD
     (void)path;
     return 0;
 #else
-    return !strcmp(path, "/data") ||
-           (indexed_mount_path(path, "/mnt/usb", 8) && !strchr(path + 8, '/')) ||
-           (indexed_mount_path(path, "/mnt/ntfs", 16) && !strchr(path + 9, '/')) ||
-           (indexed_mount_path(path, "/mnt/ext", 2) && !strchr(path + 8, '/'));
+    return path_matches_root(path, "/data") ||
+           indexed_mount_root(path, "/mnt/usb", 8) ||
+           indexed_mount_root(path, "/mnt/ntfs", 16) ||
+           indexed_mount_root(path, "/mnt/ext", 2);
 #endif
 }
 
