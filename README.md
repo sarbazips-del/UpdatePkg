@@ -9,8 +9,8 @@
 this repo to GitHub and GitHub Actions builds a real, runnable `onix-hub.elf`
 payload using the open-source ps5-payload-sdk. The full original web GUI is
 embedded (AES-128-CBC + XOR, same scheme & keys as the original binary) and is
-served byte-exact; pairing protocol, file manager, settings, notifications and
-the REST API surface are reimplemented in C.
+served byte-exact; legacy pairing endpoints, file manager, settings, notifications and
+the REST API surface are reimplemented in C. The default browser flow uses direct LAN access without a pairing code.
 
 ---
 
@@ -53,9 +53,9 @@ nc -q0 <IP-کنسول> 9021 < onix-hub.elf
 |---|---|
 | 🌐 سرو **GUI واقعی Onix Hub** | ✅ بایت‌به‌بایت همان صفحه‌ی اصلی (2,164,992 بایت) که از دل باینری رمزگشایی شده — با **همان رمزنگاری دولایه‌ی اصلی** (AES-128-CBC + XOR با کلیدهای اصلی) در باینری جاسازی و در اجرا رمزگشایی می‌شود |
 | 🔌 REST API سازگار با GUI | ✅ `pair/status|start|show`، `status`، `system`، `settings`، `lang`، `roots`، `fs/ls`، `fs/op` (mkdir/rename/delete/chmod/copy/move)، `mkdir`، `fmget` (دانلود)، `fs/upload`، `fs/mounts`، `devices` + `kick`، `install`، `shutdown`، `update`، `hold/cancel`، `imgcache`، `resumecache` |
-| 🔐 Pairing شش‌رقمی | ✅ دقیقاً مطابق پروتکل کشف‌شده: کد ۶ رقمی با اعتبار ۵ دقیقه، قفل بعد از ۵ تلاش غلط، حداکثر ۴ دستگاه، توکن Bearer + کوکی `onix_pair`، ماندگاری در `pair_sessions.txt`، اعلان روی کنسول، cooldown سی‌ثانیه‌ای نمایش مجدد |
+| 🔓 اتصال مستقیم شبکه | ✅ صفحه‌ی Pairing غیرفعال؛ ورود با `http://IP:PORT/` بدون کد تأیید یا توکن. Endpointهای قدیمی Pairing فقط برای سازگاری باقی مانده‌اند و برای دسترسی لازم نیستند. |
 | 📁 فایل‌منیجر | ✅ مرور `/data`، `/mnt/usb*`، `/mnt/ext*` با فهرست‌گیری/ساخت/تغییرنام/حذف/کپی/جابه‌جایی + دانلود و آپلود فایل |
-| 🔔 اعلان کنسول | ✅ `sceKernelSendNotificationRequest` — «Onix Hub: http://127.0.0.1:PORT/» و کد pairing |
+| 🔔 اعلان کنسول | ✅ `sceKernelSendNotificationRequest` — «Onix Hub: http://127.0.0.1:PORT/» |
 | 📦 نصب/حذف PKG | ✅ نصب با `sceAppInstUtilInstallByPackage` + **حذف عنوان با `sceAppInstUtilAppUnUninstall`** (`POST /api/uninstall`) — بارگذاری SPRX مثل نمونه‌ی SDK؛ باینری اصلی هر دو را مستقیم import کرده است |
 | 🌐 باز کردن مرورگر کنسول | ✅ کلید CROSS در UI دسته → `sceSystemServiceLaunchWebBrowser` روی آدرس GUI — مطابق رشته‌های اصلی «Open in browser» / «The browser did not open» (انتخاب کلید CROSS: INFERRED) |
 | 🖥 سرویس‌های سیستمی اصلی | ✅ `sceSystemServiceHideSplashScreen`، `sceUserServiceGetInitialUser` (userId واقعی به‌جای 0xFF)، `PowerTick`+`SignalUserInput`+`ResetAutoPowerDownTimer`+`TurnOffScreenSaver` هنگام نمایش UI — همه از importهای اثبات‌شده‌ی باینری اصلی |
@@ -135,9 +135,9 @@ onix-hub/
 ├── Makefile                      ← make ps5 | make host | make smoke
 ├── src/                          ← سورس C بازسازی‌شده (۱۱ فایل + بلاب GUI)
 │   ├── main.c                    ← راه‌اندازی (مطابق 0x1c9cd0 اصلی)
-│   ├── httpd.c                   ← وب‌سرور + pairing gate (0x1cc490)
+│   ├── httpd.c                   ← وب‌سرور با دسترسی مستقیم LAN
 │   ├── api.c                     ← روتر کامل API سازگار با GUI اصلی
-│   ├── pair.c                    ← پروتکل pairing شش‌رقمی
+│   ├── pair.c                    ← endpointهای legacy مربوط به pairing (اختیاری)
 │   ├── crypto.c                  ← XOR رشته‌ها + AES-128-CBC (عین اصلی)
 │   ├── fm.c                      ← فایل‌منیجر
 │   ├── settings.c / notify.c / util.c / platform_ps5.c
