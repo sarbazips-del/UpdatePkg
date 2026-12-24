@@ -111,6 +111,7 @@ int onix_pair_code_start(char *code_out)
     snprintf(g_pair.code, sizeof(g_pair.code), "%06u", v);
     g_pair.code_expires_ms = now + 5 * 60 * 1000;
     g_pair.fails = 0;
+    g_pair.last_show_ms = 0;
     snprintf(code_out, 8, "%s", g_pair.code);
     pair_notify_code_locked();
     onix_log("pair code generated");
