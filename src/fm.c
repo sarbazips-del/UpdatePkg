@@ -74,25 +74,37 @@ static int indexed_mount_path(const char *path, const char *prefix, int limit)
     return *end == '\0' || *end == '/';
 }
 
+static int canonical_path_within_root(const char *path, const char *root);
+#ifndef HOST_BUILD
+static int canonical_path_within_indexed_mount(const char *path,
+                                               const char *prefix, int limit);
+#endif
+
 int onix_fs_path_allowed(const char *p)
 {
     if (!p || p[0] != '/' || path_has_parent_component(p)) return 0;
 #ifdef HOST_BUILD
     {
         const char *r = fs_root();
-        if (r && *r && !path_is_within(p, r)) return 0;
+        return !r || !*r || (path_is_within(p, r) && canonical_path_within_root(p, r));
     }
-    return 1;
 #else
     /* The unauthenticated LAN API may browse user storage and mounted user
-     * media, but it must not expose arbitrary system paths such as /etc,/dev
-     * or /system_data. /user remains read-only via onix_fs_path_writable(). */
-    return path_is_within(p, "/data") ||
-           path_is_within(p, "/user") ||
-           !strcmp(p, "/mnt") ||
-           indexed_mount_path(p, "/mnt/usb", 8) ||
-           indexed_mount_path(p, "/mnt/ntfs", 16) ||
-           indexed_mount_path(p, "/mnt/ext", 2);
+     * media, but never arbitrary system paths. Canonicalization blocks
+     * symlinks that would escape one of these approved roots. */
+    if (path_is_within(p, "/data"))
+        return canonical_path_within_root(p, "/data");
+    if (path_is_within(p, "/user"))
+        return canonical_path_within_root(p, "/user");
+    if (!strcmp(p, "/mnt"))
+        return canonical_path_within_root(p, "/mnt");
+    if (indexed_mount_path(p, "/mnt/usb", 8))
+        return canonical_path_within_indexed_mount(p, "/mnt/usb", 8);
+    if (indexed_mount_path(p, "/mnt/ntfs", 16))
+        return canonical_path_within_indexed_mount(p, "/mnt/ntfs", 16);
+    if (indexed_mount_path(p, "/mnt/ext", 2))
+        return canonical_path_within_indexed_mount(p, "/mnt/ext", 2);
+    return 0;
 #endif
 }
 {
