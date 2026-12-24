@@ -618,7 +618,7 @@ typedef struct {
     char last_err[512];
     char srcs[16384], dsts[16384], password[256];
 } batch_t;
-static batch_t B = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, "", "", "", "", "", "" };
+static batch_t B = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, "", "", "", "", "" };
 
 static int batch_extract_one(const char *src, const char *dst, const char *password,
                              char *e2, size_t e2cap)
