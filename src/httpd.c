@@ -25,6 +25,19 @@
 const char *onix_pair_required_str(char *buf);
 const char *onix_pair_cookie_name(char *buf);
 
+static int send_all(int fd, const void *data, size_t len)
+{
+    const char *p = (const char *)data;
+    while (len) {
+        ssize_t sent = send(fd, p, len, 0);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) return -1;
+        p += (size_t)sent;
+        len -= (size_t)sent;
+    }
+    return 0;
+}
+
 int onix_send_bytes(onix_req_t *req, int code, const char *ctype,
                     const void *body, size_t len)
 {
@@ -36,20 +49,12 @@ int onix_send_bytes(onix_req_t *req, int code, const char *ctype,
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
         "Content-Length: %zu\r\n"
-        "Accept-Ranges: bytes\r\n"
         "Cache-Control: no-store\r\n"
         "Connection: close\r\n\r\n",
         code, reason, ctype, len);
-    if (send(req->fd, hdr, (size_t)hl, 0) < 0) return -1;
-    if (len && body) {
-        const char *p = (const char *)body;
-        size_t left = len;
-        while (left) {
-            ssize_t w = send(req->fd, p, left > 65536 ? 65536 : left, 0);
-            if (w <= 0) return -1;
-            p += w; left -= (size_t)w;
-        }
-    }
+    if (hl < 0 || (size_t)hl >= sizeof(hdr)) return -1;
+    if (send_all(req->fd, hdr, (size_t)hl) != 0) return -1;
+    if (len && body && send_all(req->fd, body, len) != 0) return -1;
     return 0;
 }
 
