@@ -104,12 +104,15 @@ void onix_pair_devices_json(char *buf, size_t cap, const char *me_token);
 int  onix_pair_kick(const char *id);
 
 /* ---------- fm.c ---------- */
+int  onix_fs_path_allowed(const char *path);
+int  onix_fs_path_writable(const char *path);
 int  onix_fs_ls_json(const char *path, char *buf, size_t cap);
 int  onix_fs_mkdir(const char *path, const char *name, char *newpath, size_t cap,
                    char *err, size_t errcap);
 int  onix_fs_op(const char *body, char *err, size_t errcap);  /* mkdir/rename/delete/chmod/copy/move */
 int  onix_fs_mounts_json(char *buf, size_t cap);
 int  onix_fs_roots_json(char *buf, size_t cap);
+int  onix_fs_diagnostics_json(char *buf, size_t cap);
 
 /* ---------- httpd.c ---------- */
 typedef struct {

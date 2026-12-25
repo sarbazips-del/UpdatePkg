@@ -2295,6 +2295,8 @@ body.fsfull #fslist{min-height:360px;max-height:calc(100vh - 330px)}
   function rootLabel(r) {
     const n = (r.path.match(/(\d+)$/) || [])[1];
     if (r.kind === "home") return t("rHome");
+    if (r.kind === "data") return r.label || t("fsInt");
+    if (r.kind === "user") return r.label || "User storage (read-only)";
     if (r.kind === "usb") return usbLabelOf(r.path, roots.filter((x) => x.kind === "usb").map((x) => x.path));
     return t("rExt") + (n !== undefined ? " " + n : "");
   }
@@ -2332,7 +2334,10 @@ body.fsfull #fslist{min-height:360px;max-height:calc(100vh - 330px)}
       else { b.disabled = true; b.title = t("notMounted"); sp.textContent = label + " — " + t("notMounted"); }
       box.appendChild(b);
     };
-    for (const r of roots) add(r.kind === "ext" ? "ssd" : r.kind, rootLabel(r), r.path);
+    for (const r of roots) {
+      const kind = r.kind === "ext" ? "ssd" : (r.kind === "data" || r.kind === "user") ? "folder" : r.kind;
+      add(kind, rootLabel(r), r.path);
+    }
     if (!roots.some((r) => r.kind === "usb")) add("usb", t("rUsb"), null);
     if (!roots.some((r) => r.kind === "ext")) add("ssd", t("rExt"), null);
     if ($("dlg").classList.contains("open") && curPath) crumbsRender();
@@ -5028,6 +5033,7 @@ body.fsfull #fslist{min-height:360px;max-height:calc(100vh - 330px)}
   let fsNest = [], fsBusyNow = false, fsCancelable = false, fsClip = null, fsSeq = 0, fsCancelUrl = "/api/fs/cancel", fsTimer = 0, fsAbort = false, fsXhr = null, fsQStop = false, fsDlH = null, fsQ = [], fsQRun = false;
   const fsChk = () => { if (fsAbort) throw new Error("cancelled"); };
   const fsEnc = encodeURIComponent;
+  const fsPathIsReadOnly = (p) => p === "/user" || p.indexOf("/user/") === 0;
   const fsHJoin = (d, n) => (d === "/" ? "" : d) + "/" + n;
   const fsNames = () => fsEnt.filter((e) => fsSel.has(e.n));
   function fsSay(text, cls) { const e = $("fsres"); e.className = "small" + (cls ? " " + cls : ""); e.textContent = text; }
@@ -5099,7 +5105,9 @@ body.fsfull #fslist{min-height:360px;max-height:calc(100vh - 330px)}
   function fsGoTo(p) {
     if (fsBusyNow || fsLoadingNow) return;
     fsSay(""); fsNest = []; fsPrev = fsMode === "host" ? fsDir : null;
-    fsMode = "host"; fsDir = p; fsImg = ""; fsIDir = ""; fsRO = false; fsLoad();
+    fsMode = "host"; fsDir = p; fsImg = ""; fsIDir = "";
+    fsRO = fsPathIsReadOnly(p);
+    fsLoad();
   }
   const fmtGB = (n) => (n / 1073741824).toFixed(1) + " GB";
   function fsDkOpen(on) { $("fsdisks").hidden = !on; $("fsdkbtn").setAttribute("aria-expanded", on ? "true" : "false"); }
@@ -5895,11 +5903,11 @@ body.fsfull #fslist{min-height:360px;max-height:calc(100vh - 330px)}
     if (fsNest.length) { const st = fsNest.pop(); fsOpHost({ op: "delete", dir: "/data", names: ".onixhub_pk" }).catch(() => {}); fsImg = st.img; fsIDir = st.idir; fsRO = false; fsLoad(); return; }
     fsMode = "host"; fsDir = parentOf(fsImg); fsImg = ""; fsRO = false; fsLoad();
   };
-  const fsGoPath = () => { if (!fsBusyNow && !fsLoadingNow && fsMode === "host") { const np = normPath($("fspath").value); fsSay(""); fsPrev = fsDir; fsDir = np; fsLoad(); } };
+  const fsGoPath = () => { if (!fsBusyNow && !fsLoadingNow && fsMode === "host") { const np = normPath($("fspath").value); fsSay(""); fsPrev = fsDir; fsDir = np; fsRO = fsPathIsReadOnly(np); fsLoad(); } };
   $("fsgo").onclick = fsGoPath;
   $("fspath").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); fsGoPath(); } };
   $("navFs").onclick = () => {
-    const go = () => { histView = null; showView("fs"); fsSay(""); fsNest = []; fsMode = "host"; if (!fsDir) fsDir = FS_HOME; fsImg = ""; fsIDir = ""; fsRO = false; fsPrev = null; fsLoad(); fsMounts(); setTimeout(() => { fsOpHost({ op: "delete", dir: "/data", names: ".onixhub_pv\n.onixhub_pk\n.onixhub_pk2" }).catch(() => {}); }, 900); };
+    const go = () => { histView = null; showView("fs"); fsSay(""); fsNest = []; fsMode = "host"; if (!fsDir) fsDir = FS_HOME; fsImg = ""; fsIDir = ""; fsRO = fsPathIsReadOnly(fsDir); fsPrev = null; fsLoad(); fsMounts(); setTimeout(() => { fsOpHost({ op: "delete", dir: "/data", names: ".onixhub_pv\n.onixhub_pk\n.onixhub_pk2" }).catch(() => {}); }, 900); };
     if (view === "set") leaveSettings(go); else go();
   };
   $("navPatch").onclick = () => {
@@ -6434,7 +6442,7 @@ body.fsfull #fslist{min-height:360px;max-height:calc(100vh - 330px)}
         fsMode = s.fsMode === "img" && s.fsImg ? "img" : "host";
         fsDir = typeof s.fsDir === "string" && s.fsDir ? s.fsDir : FS_HOME;
         fsImg = fsMode === "img" ? String(s.fsImg) : ""; fsIDir = fsMode === "img" && typeof s.fsIDir === "string" ? s.fsIDir : "";
-        fsRO = false; fsPrev = null; fsLoad(); fsMounts();
+        fsRO = fsPathIsReadOnly(fsDir); fsPrev = null; fsLoad(); fsMounts();
       }
     } catch (e) { }
   }

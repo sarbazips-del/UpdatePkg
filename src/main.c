@@ -19,6 +19,66 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
+
+static void repair_app_data_permissions(const char *data_dir)
+{
+#ifdef PS5_PAYLOAD
+    struct stat st;
+    char app_mode[1200];
+    size_t n;
+
+    if (!data_dir || !*data_dir ||
+        (strcmp(data_dir, "/data/onixhub") != 0 &&
+         strcmp(data_dir, "/data/onixhub/") != 0)) {
+        onix_log("permission repair: refusing to change a non-default data directory");
+        return;
+    }
+    if (lstat(data_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if ((st.st_mode & 0777) != 0777 && chmod(data_dir, 0777) != 0)
+            onix_log("permission repair: chmod 0777 %s failed: %s (errno %d)",
+                     data_dir, strerror(errno), errno);
+        else
+            onix_log("permission repair: app data directory is accessible (mode %03o)",
+                     (unsigned)(st.st_mode & 0777));
+    } else {
+        onix_log("permission repair: app data directory is not available: %s (errno %d)",
+                 data_dir, errno);
+        return;
+    }
+
+    /* The original GUI's permission hint names this exact marker file.
+     * Change it only when it already exists as a regular file; never create
+     * an unknown marker or follow a symlink outside the app-owned directory. */
+    n = strlen(data_dir);
+    while (n > 1 && data_dir[n - 1] == '/') n--;
+    if (n + sizeof("/app_mode") > sizeof(app_mode)) {
+        onix_log("permission repair: app_mode path is too long");
+        return;
+    }
+    memcpy(app_mode, data_dir, n);
+    app_mode[n] = '\0';
+    memcpy(app_mode + n, "/app_mode", sizeof("/app_mode"));
+    if (lstat(app_mode, &st) == 0) {
+        if (S_ISREG(st.st_mode) && (st.st_mode & 0777) != 0777 &&
+            chmod(app_mode, 0777) != 0)
+            onix_log("permission repair: chmod 0777 %s failed: %s (errno %d)",
+                     app_mode, strerror(errno), errno);
+        else if (S_ISREG(st.st_mode))
+            onix_log("permission repair: app_mode file is accessible (mode %03o)",
+                     (unsigned)(st.st_mode & 0777));
+        else
+            onix_log("permission repair: app_mode exists but is not a regular file; skipped");
+    } else if (errno != ENOENT) {
+        onix_log("permission repair: cannot inspect %s: %s (errno %d)",
+                 app_mode, strerror(errno), errno);
+    } else {
+        onix_log("permission repair: app_mode marker is absent; nothing to change");
+    }
+#else
+    (void)data_dir;
+#endif
+}
 
 int main(int argc, char **argv)
 {
@@ -29,7 +89,10 @@ int main(int argc, char **argv)
     char ddir[1024];
     onix_data_path(ddir, sizeof(ddir), "");
     if (onix_mkdirs(ddir) != 0)
-        onix_log("warning: cannot create data dir %s", ddir);
+        onix_log("warning: cannot create data dir %s: %s (errno %d)",
+                 ddir, strerror(errno), errno);
+    else
+        repair_app_data_permissions(ddir);
 
     onix_settings_load();
 

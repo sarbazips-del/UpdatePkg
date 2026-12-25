@@ -29,7 +29,7 @@ const char *onix_data_dir(void);
 
 static int bad_path(const char *p)
 {
-    return !p[0] || strstr(p, "/../") != NULL;
+    return !p || !p[0] || !onix_fs_path_allowed(p);
 }
 
 /* اندازه‌ی بازگشتی پوشه (بازگشتی، با سقف عمق) */
