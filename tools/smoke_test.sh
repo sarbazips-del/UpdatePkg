@@ -1099,6 +1099,19 @@ else
   echo "FAIL  shutdown/quit"; FAIL=$((FAIL+1))
 fi
 
+
+# ── ایتراسیون ۶: readonly صادقانه در fs/ls (GUI: fsRO) ──
+echo "== fs/ls readonly (iter6) =="
+mkdir -p "$TMPD/rodir"; printf 'x' > "$TMPD/rodir/f.txt"; chmod 500 "$TMPD/rodir"
+ROJ=$(curl -s -m 8 "$BASE/api/fs/ls?path=$TMPD/rodir")
+chmod 700 "$TMPD/rodir"
+RWJ=$(curl -s -m 8 "$BASE/api/fs/ls?path=$TMPD/rodir")
+if grep -q '"readonly":true' <<<"$ROJ" && grep -q '"readonly":false' <<<"$RWJ"; then
+  echo "PASS  fs/ls روی پوشه‌ی فقط‌خواندنی readonly=true و روی پوشه‌ی قابل‌نوشتن false می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  fs/ls readonly — RO=$ROJ RW=$RWJ"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

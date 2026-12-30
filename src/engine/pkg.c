@@ -1299,11 +1299,11 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
         if (e->id == 0x0010) e_ekeys = e;
         if (e->id == 0x040A) e_imagedigs = e;
     }
-    /* general digests (0x180 بایت) — جای خالی، بعد از پرشدن هدر حساب می‌شود */
+    /* general digests (0x180 بایت) — اینجا فقط تخصیص صفر؛ محاسبه بعد از پرشدن هدر، پایین همین تابع */
     uint8_t gdig[0x180]; memset(gdig, 0, sizeof(gdig));
     w16be(gdig, 0xD256); w16be(gdig+2, 0x0100);
     if (e_gdig) { e_gdig->data = (uint8_t*)malloc(0x180); memcpy(e_gdig->data, gdig, 0x180); e_gdig->size = 0x180; }
-    /* digests: فعلاً placeholder (n×32)، بعد از چیدن همه پر می‌شود */
+    /* digest هر entry (n×32) — اینجا تخصیص صفر؛ پس از چیدمان از SHA-256 داده‌ها پر می‌شود */
     if (e_digests) { e_digests->size = (uint32_t)ents.n * 32; e_digests->data = (uint8_t*)calloc(1, e_digests->size); }
 
     for (int i = 0; i < ents.n; i++) {

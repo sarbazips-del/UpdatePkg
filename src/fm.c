@@ -22,6 +22,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <errno.h>
@@ -274,7 +275,9 @@ int onix_fs_ls_json(const char *path, int fast, char *buf, size_t cap)
         first = 0;
     }
     closedir(d);
-    snprintf(buf + o, cap - o, "]}");
+    /* GUI (fsRO): پوشه‌ی بدون دسترسی نوشتن → readonly=true و خاموشی ویرایش */
+    snprintf(buf + o, cap - o, "],\"readonly\":%s}",
+             access(path, W_OK) == 0 ? "false" : "true");
     return 1;
 }
 
