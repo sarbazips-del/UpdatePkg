@@ -288,7 +288,7 @@ make ps5                                   # onix-hub.elf
   مرجع OpenSSL و curl را باندل می‌کند (§۱۴ را ببینید).
 - **اثر انگشت کامپایلر:** رشته‌های `%SCE_PROSPERO_SDK_DIR%\host_tools\bin\prospero-llvm-readelf.exe` و
   `libclang_rt.profile-x86_64` → کامپایل با prospero-clang رسمی SDK.
-- **ZIP ‏PPSA01959:** ‏۷۷ ورودی (۶۸ فایل + ۹ پوشه طبق JSON تولیدشده‌ی `analysis.json`؛ متن گزارش موازی ۷۰+۷ نوشته بود)، مجموع غیرفشرده ۷۰٬۴۳۵٬۲۲۹ بایت، بدون Zip-Slip؛ شامل
+- **ZIP ‏PPSA01959:** ‏۷۷ ورودی (۶۸ فایل + ۹ پوشه طبق JSON تولیدشده‌ی `analysis.json`؛ متن گزارش موازی ۷۰+۷ نوشته بود)، مجموع غیرفشرده ۷۰٬۴۳۵٬۲۲۹ بایت (ZIP اصلی)، بدون Zip-Slip؛ در 7z دریافتی دو فایل notices صفر شده‌اند و جمع ۷۰٬۴۲۲٬۴۵۲ است (به‌روزرسانی دوم پایین)؛ شامل
   ELFهای کمکی (`updater.elf`، `relauncher.elf`، `pkg-installer.elf`، `rar-extract.elf` ‏۵٬۹۹۱٬۷۵۲ B،
   `lapy.elf`، `browser-capture.elf`)، `eboot.bin` ‏۴۲٬۳۹۰٬۳۱۱ B با مَجیک SCE ‏`0x1D3D154F`، `libc.prx`،
   فونت‌های Noto، آیکون‌های `sce_sys` و پوشه‌ی `notices/` با فهرست وابستگی‌ها (libarchive، OpenSSL، curl،
@@ -339,3 +339,48 @@ make ps5                                   # onix-hub.elf
   مانیفست ZIP در JSON دقیق شد: ‏۶۸ فایل + ۹ پوشه زیر `PPSA01959/`؛ ELFهای کمکی با اندازه‌های دقیق
   (`rar-extract.elf` ‏5,991,752؛ `browser-capture.elf` ‏128,856؛ `lapy.elf` ‏155,072؛ `pkg-installer.elf` ‏110,728؛
   `relauncher.elf` ‏110,408؛ `updater.elf` ‏111,968)، ‏`eboot.bin` ‏42,390,311، ‏`libc.prx` ‏1,284,674.
+
+### به‌روزرسانی دوم: تحلیل اول‌شخص باینری مرجع (ELF + ‏PPSA01959.7z + رمزگشایی GUI)
+
+کاربر خود باینری‌ها را آپلود کرد (`onix-hub.elf` با نام `.txt` و `PPSA01959.7z` با نام `.7z.txt`).
+همه‌ی اعداد این بخش **اول‌شخص** و روی فایل‌های دریافتی اندازه‌گیری شده‌اند:
+
+**ELF ‏(`onix-hub.elf`، ‏۱۲٬۷۵۸٬۷۴۴ بایت، SHA-256 ‏`a7d72676…77768` — بایت‌به‌بایت منطبق با متادیتای GitHub و با ELF جاسازی‌شده داخل 7z):**
+- ELF64 LE، ‏OSABI=FreeBSD (9)، ‏DYN/PIE، ‏entry=0، ‏۴ هدر برنامه، ‏۲۱ سکشن (۲۰ + NULL)، ‏BIND_NOW و FLAGS_1 ‏`NOW|PIE`.
+- ‏`.text` ‏@VA ‏0 ‏(0x4da67d)، ‏`.rodata` ‏@0x52be40 ‏(0x6d07c0)، ‏`.bss` ‏0x4ca49c؛ Build ID: ‏`702b67b4f2f1ca696100c90243fb2c8d`.
+- ‏۹ ‏NEEDED با اسپلینگ لودر (پسوند `.sprx`): ‏libSceIpmi، libSceAppInstUtil، libSceSystemService، libSceUserService، libSceVideoOut، libScePad، libkernel_web، libSceLibcInternal، libSceNet — **بدون SceHttp2/SceSsl** (تأیید اول‌شخص §14.8).
+- ‏`.dynsym` ‏۰x۱۷۴۰ بایت = ۲۴۸ ورودی: **۲۴۰ ایمپورت** (۲۳۰ ‏UND + ‏۱۰ ‏weak-UND) و **۷ اکسپورت**:
+  ‏`dup`@0x121d0، ‏`gmtime`@0x14760، ‏`strcasecmp`@0x221e0، ‏`mprotect`@0x2102c0، ‏`mmap`@0x210340، ‏`localeconv`@0x244f00، ‏`_DefaultRuneLocale`@0x9bdc50. بدون `.symtab` (stripped).
+- رشته‌ها (`strings -n 6`): ‏**۴۶٬۹۴۴** — دقیقاً عدد `analysis.json`. در متن خام فقط همان ۱۲ رشته‌ی `/api/` (بخش قبلی) هست؛
+  دیس‌اسمبل اول‌شخص نشان داد حلقه‌ای در ‎~0x1c95e0‎ رشته‌های ۱۲بایتی را با XOR‏0x5A زنجیره‌ای در runtime می‌سازد —
+  تکه‌های `/api/shuH` و `/api/staH` در کنار خود رشته‌های کامل از همین overlap/بازسازی می‌آیند.
+- شمارش کلیدواژه (substring روی `strings -n 6`): ampr ‏۶۳۴، oodle ‏۲۹۱، patch ‏۲۷۰، playgo ‏۲۴۸، rar ‏۲۴۲، kraken ‏۹۷،
+  lz4 ‏۹۱، exfat ‏۵۸، zstd ‏۵۸، openssl ‏۵۱، ufs ‏۳۵، 7z ‏۲۶، ntfs ‏۱۴، curl ‏۴، http2 ‏۱.
+  ‏`ffmpeg/ffprobe/ffplay`: **۰ در ELF و ۰ در هر دو GUI** — برچسب‌های «قابلیت» گزارش موازی از corpus دیگری (notices و…) آمده بودند.
+
+**رمزگشایی اول‌شخص بلاب GUI (تابع `0x1d1e90`) — نتیجه‌ی اصلی این دور:**
+- ساختار تابع (دیس‌اسمبل): قفل mutex سراسری (`.bss` ‏0xe56800)، اگر ساخته شده بود برگرد؛ ‏`malloc(0x210911)`،
+  ‏`memcpy(dst, 0x775a40, 0x210910)` — یعنی بلاب در VA ‏`0x775a40` به طول ۲٬۱۶۵٬۰۰۸ بایت؛
+  AES-128-CBC با کلید VA ‏`0x555f10` و IV ‏VA ‏`0x554e60` (هر دو بایت‌به‌بایت با ثابت‌های `tools/embed_gui.py` ما یکی‌اند؛ خودمان از `.rodata` خواندیم)؛
+  unpad ‏PKCS7 (‏pad=16)؛ سپس XOR زنجیره‌ای کلید ‎0xA3577267‎ (‏`mov $0xa3577267,%r8d` در ‎0x1d2153‎ دقیقاً؛ حلقه‌ی scalar با ‎`+0xa7`/`+0x9d`/`shrx`/`^0x5a` و بدنه‌ی AVX2 با ثابت broadcast ‏0x5a در ‏`0x55a4c0`).
+- خروجی رمزگشایی (اجرا با همان الگوریتم پیاده‌سازی‌شده در اینجا): HTML ‏**۲٬۱۶۴٬۹۹۲ بایتی**،
+  ‏SHA-256 ‏`d44ed2606d14bffd4bc8f3a71029b365615b7a700b1518f898388a2e09803495`،
+  آغاز: ‏`<!doctype html><html lang="az" data-mode="dark" data-theme="onix">`.
+- **مقایسه با GUI ما ‏(`webui/index.html`، ‏۲٬۱۶۵٬۴۹۶ بایت): مجموعه‌ی لیترال‌های `/api/` دو GUI دقیقاً یکی است
+  (۷۴ = ۷۴، تفاضل متقارن خالی)** و سرور ما هر ۷۴ روت را پیاده کرده است (‏۷۹ لیترال سروری شامل aliasها).
+  متن کامل دو GUI یکسان نیست (بازسازی functional؛ اختلاف اندازه ‎+504‎ بایت ‎(+۰٫۰۲٪)‎) اما **قرارداد APIکاملاً منطبق است**.
+
+**‏PPSA01959.7z (‏۲۳٬۷۷۰٬۳۶۲ بایت، SHA-256 ‏`009d739ed5f27303a9fa3a22d1262ae4714673e4f3e7ecedafdefae031ea210e`):**
+- ۷۷ ورودی = ۶۸ فایل + ۹ پوشه؛ استخراج با py7zr؛ جمع بایت فایل‌ها ۷۰٬۴۲۲٬۴۵۲.
+  ELF جاسازی‌شده: هش دقیقاً `a7d72676…77768` ‏(همان آپلود مستقل).
+- مقایسه با `analysis.json` (ساخته‌شده از ZIP اصلی ۲۸٬۰۵۱٬۰۶۶ بایتی): ‏۶۶ فایل اندازه‌به‌اندازه منطبق؛
+  دو فایل در 7z **صفر** شده‌اند: ‏`notices/ps5-opengl/VK-GL-CTS.txt` ‏(در ZIP ‏۱۱٬۵۶۰ بایت) و
+  ‏`notices/ps5-react-LICENSE-ATTRIBUTION` ‏(‏۱٬۲۱۷ بایت) — دقیقاً اختلاف ۱۲٬۷۷۷ بایتی جمع کل (احتمالاً آرتیفکت re-pack توسط آپلودکننده).
+- ‏`sce_sys/param.json`: ‏contentId ‏`UP9000-PPSA01959_00-ONIXHUB000000000`، ‏titleId ‏`PPSA01959`، ‏titleName ‏«Onix Hub»،
+  ‏contentVersion ‏`01.000.000`، ‏vaRange ‏۵۱۲GiB ‏و ‏pagetable ‏۲۵۶MiB (eboot ‏native-ui ‏سنگین).
+- ‏`lapy-manifest.json`: ‏build_id ‏`aa6d9a0f…`، ‏elf_sha256 ‏`25ce6017…`، ‏validated_firmware ‏`["12.02"]`، ‏console_validated ‏false.
+- هر ۶ ELF کمکی ELF64/DYN با entry غیرصفر (اجراهای واقعی)؛ ‏`eboot.bin` ‏۴۲٬۳۹۰٬۳۱۱ بایت با فرمت SCE (مَجیک ‏`4f153d1d`) — نه ELF.
+- ابزار `tools/verify_engine.ts` کارگاه روی ELF واقعی اجرا شد: همه‌ی چک‌ها PASS
+  (هش/هدر/۹ ‏NEEDED/‏۲۴۰ ایمپورت/۷ اکسپورت/۲۰ سکشن/۴ سگمنت/۴۶٬۶۱۱ رشته‌ی JS/۱۲ اندپوینت)؛
+  انتها روی مسیر hardcoded ‏`/home/user/ref/PPSA01959.zip` توقف کرد چون ZIP اصلی داده نشده بود (7z داده شد).
+  درخت استخراج‌شده مستقیم با مانیفست JSON مقایسه شد (بالا) — نتیجه همان است.
