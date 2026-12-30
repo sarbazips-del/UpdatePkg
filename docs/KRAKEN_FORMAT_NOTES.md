@@ -323,3 +323,77 @@ error (table is fully validated / prefix-critical).
   fields (bytes 68/69; deltas vs lenA are 15 and 6 in some encoding),
   X/D/E stream formats and tables (186 B region?), exact tokenization,
   byte-5-bit-3 mode semantics, chunk-2+ header layout.
+
+## Update 4 — 8 tables extracted; bit-offset stream starts (2026-12-30)
+
+- **Stream A (S1) does NOT always start at a byte boundary.** Bit-flip
+  scans give exact bit offsets Sbit (first bit of stream A) and first
+  code length L0: dickens 576/L0=4 · ooffice 784/6 · osdb 688/6 ·
+  webster 568/4 · mozilla 852/6 · mr 748/7 · samba 641/5 · sao 640/8 ·
+  x-ray 648/9. Code-boundary pattern: flips inside a codeword change
+  exactly one output position (the literal's); prefix-bit flips often
+  ERR (desync). The `lenA` LE16 sits at bytes [Sbyte−2,Sbyte−1] with
+  Sbyte=ceil(Sbit/8) for byte-aligned cases; mozilla (Sbit=852) has
+  lenA at bytes 104–105 and 4 table-tail bits in byte 106 low nibble.
+  Table region therefore ends at Sbit, with lenA + S2/S3-delta fields
+  packed just before it (exact packing TBD).
+- **More chunk-1 tables extracted by oracle probing** (banked):
+  `docs/kraken_ooffice_chunk1_huffman.txt` (256 syms, len 5–10,
+  Kraft=1, stream-A parse leftover 0) ·
+  `docs/kraken_osdb_chunk1_huffman.txt` (253 syms, Kraft=1 after
+  parse-guided completion added len-10 codes 233/238/254 =
+  `1111111101/1111111110/1111111111`; syms 209/236/243 absent;
+  parse 10120 syms leftover 4) ·
+  `docs/kraken_mozilla_chunk1_huffman.txt` (78 syms len 6–7, Kraft=1;
+  **canonical order is (length, sym^0x80), not numeric sym** — unique
+  among verified files) ·
+  `docs/kraken_mr_chunk1_huffman.txt` (128 syms, flat len 7, Kraft=1) ·
+  `docs/kraken_samba_chunk1_huffman.txt` (39 syms len 4–6, Kraft=1) ·
+  `docs/kraken_sao_chunk1_huffman.txt` (256 syms len 6–9, Kraft=1).
+  Canonical check (sort by (len,sym), codes increment): dickens,
+  ooffice, webster, mr, samba, sao pass with numeric sym; mozilla
+  passes with sym^0x80. Osdb passes except its len-10 tail:
+  probe-derived codes for 233/238/254 sit 18 positions above the
+  canonical-(len,sym) expectation (possible few misrecorded lengths
+  among B/C-only rare symbols; stream-A parse validates all
+  A-used codes).
+- **webster partial** (67 syms in
+  `docs/kraken_webster_chunk1_huffman.txt`): Kraft=251/256; stream-A
+  parse sticks at bit 161 in a `1111110…` subtree — ~10 deep codes
+  (syms 33,35,36,43,55,56,57,58,61,86 candidates) unresolved; probes
+  there return rc=0 with unstable/crit-failing results (possible
+  deep codes len ≥22, or crit positions contaminated by match
+  copies of lit0). **x-ray partial** (not banked): BFS found 253
+  codes len 6–11 (Kraft 11/16, incomplete tree); parse-guided
+  completion added len-19 codes for 209/208, still stuck at sym 38;
+  canonical check fails — treat x-ray codes as unreliable.
+- **sao (mode 2) literal transform:** stream-A parse of the banked
+  table consumes exactly (20624 syms, leftover 4) but the raw symbol
+  sequence is NOT a subsequence of the output (17633/20624 greedy
+  match). Flip probes show additive dependence: out28 = lit0 + raw2
+  (181+31=212; flips preserve the +31 offset). Extraction recorded
+  raw symbols correctly (lit0 probes have prev=0). Mode-2 output
+  transform TBD (candidates: out = sym + prev literal, global or
+  per-stream). Mode-1 files (dickens/ooffice/osdb/webster/mozilla/
+  mr/samba) show direct subsequence equality.
+- **Extraction method lessons:** (i) DFS probing can stall for tens
+  of thousands of probes inside dead subtrees of incomplete trees
+  (x-ray) — use BFS level-order + Kraft tracking; (ii) a robust
+  leaf test is *tail stability*: symbol at out[8] identical under
+  tails orig[L0:] and orig[L0+2:] (exact leaves are tail-independent;
+  internal prefixes usually are not) — combined with parse-guided
+  completion this finished osdb; (iii) criterion positions
+  (11,14,17) can fail for genuine deep leaves (osdb sym 238:
+  out11=115 vs ref 117 while out14/out17 match) — mechanism TBD
+  (match copies touching lit0-influenced bytes?).
+- **Mode 0 (byte2=0: xml, nci, reymont) still unsolved.** Reymont
+  flip scan: out8-changing bits at 548/550/552 (alternating with
+  ERRs), out11 at 553/554/557, out14 at 560–563 — LSB and MSB BFS/DFS
+  extraction both fail; possibly deep/incomplete tree + crit
+  contamination (try BFS + tail-stability probe next).
+- Table-transmission budgets (bits from byte 20 to Sbit, minus
+  lenA/delta tail): dickens ~398, ooffice ~603, osdb ~512 (earlier
+  estimates); now also mozilla (852−160=692 total pre-stream bits),
+  mr (588), samba (481), sao (480), webster (408). Ground-truth
+  length arrays available for 7 complete tables + webster/osdb
+  near-complete — transmission format is the next target.
