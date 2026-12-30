@@ -583,6 +583,78 @@ else
 fi
 kill "$UPDSRV_PID" 2>/dev/null || true
 
+
+# ── patchmap / playgo / lz4trace ──
+echo "== patchmap / playgo / lz4trace =="
+mkdir -p "$TMPD/pm-img/sub/deep" "$TMPD/pm-patch/sub/deep" "$TMPD/pm-patch2"
+echo A > "$TMPD/pm-img/a.txt"; echo B > "$TMPD/pm-img/sub/b.txt"; echo C > "$TMPD/pm-img/sub/deep/c.txt"
+echo A2 > "$TMPD/pm-patch/a.txt"; echo B2 > "$TMPD/pm-patch/sub/b.txt"; echo C2 > "$TMPD/pm-patch/sub/deep/c.txt"
+echo B3 > "$TMPD/pm-patch2/b.txt"; mkdir -p "$TMPD/pm-patch2/deep"; echo C3 > "$TMPD/pm-patch2/deep/c.txt"
+PM1=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/pm-img&patch=$TMPD/pm-patch")
+if grep -q '"listed":true' <<<"$PM1" && grep -q '"matched":3' <<<"$PM1" && grep -q '"prefix":""' <<<"$PM1"; then
+  echo "PASS  patchmap تطابق دقیق در ریشه"; PASS=$((PASS+1))
+else
+  echo "FAIL  patchmap exact — got: ${PM1:0:200}"; FAIL=$((FAIL+1))
+fi
+PM2=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/pm-img&patch=$TMPD/pm-patch2")
+if grep -q '"prefix":"sub"' <<<"$PM2" && grep -q '"matched":2' <<<"$PM2" && grep -q '"dir_found":true' <<<"$PM2"; then
+  echo "PASS  patchmap prefix خودکار sub را پیدا می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  patchmap prefix — got: ${PM2:0:200}"; FAIL=$((FAIL+1))
+fi
+PM3=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/no-such-img&patch=$TMPD/pm-patch")
+if grep -q '"ok":false' <<<"$PM3" && grep -q 'not found' <<<"$PM3"; then
+  echo "PASS  patchmap نبود ایمیج را صادقانه گزارش می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  patchmap missing — got: ${PM3:0:200}"; FAIL=$((FAIL+1))
+fi
+# ایمیج exFAT (ساخته‌شده در تست‌های قبلی) هم باید فهرست شود
+EXFAT_IMG=$(find "$TMPD" -maxdepth 2 -name '*.exfat' -type f 2>/dev/null | head -1)
+if [ -n "$EXFAT_IMG" ]; then
+  PM4=$(curl -s -m 10 "$BASE/api/patchmap?image=$EXFAT_IMG&patch=$TMPD/pm-patch2")
+  if grep -q '"listed":true' <<<"$PM4"; then
+    echo "PASS  patchmap روی ایمیج exFAT هم کار می‌کند"; PASS=$((PASS+1))
+  else
+    echo "FAIL  patchmap exfat — got: ${PM4:0:200}"; FAIL=$((FAIL+1))
+  fi
+else
+  echo "FAIL  patchmap exfat: ایمیج آزمایشی یافت نشد"; FAIL=$((FAIL+1))
+fi
+# playgo: availableLanguages در param.json
+mkdir -p "$TMPD/pgie/sce_sys"
+printf '{"contentId":"UP0000-TEST00001_00-GAME000000000001","availableLanguages":["en-US","ja-JP"],"defaultLanguage":"en-US"}' > "$TMPD/pgie/sce_sys/param.json"
+PG=$(curl -s -m 5 "$BASE/api/playgo?path=$TMPD/pgie")
+if grep -q '"found":true' <<<"$PG" && grep -q '0xc000000000000000' <<<"$PG"; then
+  echo "PASS  playgo ماسک زبان درست می‌دهد (ja=en bit63/62)"; PASS=$((PASS+1))
+else
+  echo "FAIL  playgo — got: ${PG:0:200}"; FAIL=$((FAIL+1))
+fi
+PG2=$(curl -s -m 5 "$BASE/api/playgo?path=$TMPD/pm-img")
+if grep -q '"found":false' <<<"$PG2"; then
+  echo "PASS  playgo بدون param.json صادقانه found=false"; PASS=$((PASS+1))
+else
+  echo "FAIL  playgo none — got: ${PG2:0:200}"; FAIL=$((FAIL+1))
+fi
+# lz4trace روی پک واقعی
+mkdir -p "$TMPD/trace-src"
+echo one > "$TMPD/trace-src/f1.txt"; echo two > "$TMPD/trace-src/f2.txt"
+curl -s -m 15 -X POST "$BASE/api/build" --data-urlencode "source=$TMPD/trace-src" \
+  --data-urlencode "out=$TMPD/trace-pack" --data-urlencode "format=lz4" > /dev/null
+TR_INFO=$(curl -s -m 5 -X POST "$BASE/api/lz4trace" -d "action=info&path=$TMPD/trace-pack")
+if grep -q '"observed":2' <<<"$TR_INFO" && grep -q '"listed":2' <<<"$TR_INFO" && grep -q '"records":2' <<<"$TR_INFO"; then
+  echo "PASS  lz4trace info شمارش واقعی می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  lz4trace info — got: ${TR_INFO:0:200}"; FAIL=$((FAIL+1))
+fi
+TR_PATCH=$(curl -s -m 5 -X POST "$BASE/api/lz4trace" -d "action=patch&path=$TMPD/trace-pack")
+TR_UNPATCH=$(curl -s -m 5 -X POST "$BASE/api/lz4trace" -d "action=unpatch&path=$TMPD/trace-pack")
+if grep -q '"indexed":2' <<<"$TR_PATCH" && grep -q '"indexed":2' <<<"$TR_UNPATCH"; then
+  echo "PASS  lz4trace patch/unpatch ایندکس را ثبت/حذف می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  lz4trace patch — P=$TR_PATCH U=$TR_UNPATCH"; FAIL=$((FAIL+1))
+fi
+check "lz4trace روی غیرپک خطا می‌دهد" 'not an ONIX' -X POST "$BASE/api/lz4trace" -d "action=info&path=$TMPD/pm-img"
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

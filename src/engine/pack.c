@@ -373,3 +373,65 @@ int eng_pack_verify(const char *dir, char *err, size_t errcap)
     fclose(idx); fclose(pak);
     return 1;
 }
+
+/* آمار ایندکس پک برای /api/lz4trace: تعداد فایل‌ها، frameها و frameهای
+ * قابل مشاهده (هدرشان در pak خوانا است). observed یعنی فریمی که در
+ * آفست ثبت‌شده‌اش هدر معتبر (اندازه‌ی فشرده‌ی سازگار با آفست بعدی/
+ * انتهای pak) دارد — بدون دیکمپرس کامل. */
+int eng_pack_stats(const char *dir, uint64_t *files, uint64_t *frames,
+                   uint64_t *observed, uint64_t *bytes)
+{
+    char idx_path[2048], pak_path[2048];
+    snprintf(idx_path, sizeof(idx_path), "%s/%s", dir, IDX_NAME);
+    snprintf(pak_path, sizeof(pak_path), "%s/%s", dir, PAK_NAME);
+    FILE *idx = fopen(idx_path, "rb");
+    if (!idx) return 0;
+    FILE *pak = fopen(pak_path, "rb");
+    if (!pak) { fclose(idx); return 0; }
+    char magic[8];
+    if (fread(magic, 1, 8, idx) != 8) { fclose(idx); fclose(pak); return 0; }
+    int kind;
+    if (!memcmp(magic, IDX_LZ4, 8)) kind = 1;
+    else if (!memcmp(magic, IDX_ZSTD, 8)) kind = 2;
+    else { fclose(idx); fclose(pak); return 0; }
+    fseek(pak, 0, SEEK_END);
+    long pak_size = ftell(pak);
+    uint64_t n = r64f(idx);
+    if (n > 2000000) { fclose(idx); fclose(pak); return 0; }
+    uint64_t nf = 0, nobs = 0, nbytes = 0;
+    uint64_t *offs = (uint64_t *)calloc(n ? (size_t)n : 1, sizeof(uint64_t));
+    if (!offs) { fclose(idx); fclose(pak); return 0; }
+    for (uint64_t i = 0; i < n; i++) {
+        uint16_t pl = r16f(idx);
+        if (pl == 0 || pl > 1023 || fseek(idx, pl, SEEK_CUR) != 0) break;
+        uint64_t sz = r64f(idx);
+        uint64_t off = r64f(idx);
+        offs[i] = off;
+        nbytes += sz;
+        nf++;
+    }
+    for (uint64_t i = 0; i < nf; i++) {
+        uint64_t off = offs[i];
+        uint64_t next = (i + 1 < nf) ? offs[i + 1] : (uint64_t)(pak_size > 0 ? pak_size : 0);
+        if (fseeko(pak, (off_t)off, SEEK_SET) != 0) continue;
+        if (kind == 1) {
+            uint8_t hdr[8];
+            if (fread(hdr, 1, 8, pak) != 8) continue;
+            uint32_t csz = (uint32_t)hdr[4] | ((uint32_t)hdr[5]<<8) | ((uint32_t)hdr[6]<<16) | ((uint32_t)hdr[7]<<24);
+            if (off + 8 + csz == next) nobs++;
+        } else {
+            uint8_t hdr[4];
+            if (fread(hdr, 1, 4, pak) != 4) continue;
+            uint32_t csz = (uint32_t)hdr[0] | ((uint32_t)hdr[1]<<8) | ((uint32_t)hdr[2]<<16) | ((uint32_t)hdr[3]<<24);
+            if (off + 4 + csz == next) nobs++;
+        }
+    }
+    free(offs);
+    fclose(idx);
+    fclose(pak);
+    if (files) *files = nf;
+    if (frames) *frames = nf;   /* هر فایل دقیقاً یک frame در این فرمت */
+    if (observed) *observed = nobs;
+    if (bytes) *bytes = nbytes;
+    return 1;
+}

@@ -66,7 +66,9 @@ int eng_pack_dir(const char *src_dir, const char *dst_dir, eng_pack_kind kind, i
 int eng_unpack_dir(const char *src_dir, const char *dst_dir,
                    eng_progress_cb cb, void *u, char *err, size_t errcap);
 int eng_pack_detect(const char *dir);   /* 0=none 1=LZ4 2=ZSTD */
-int eng_pack_verify(const char *dir, char *err, size_t errcap);  /* رمزگشایی همه‌ی frameها */
+int eng_pack_verify(const char *dir, char *err, size_t errcap);
+int eng_pack_stats(const char *dir, uint64_t *files, uint64_t *frames,
+                     uint64_t *observed, uint64_t *bytes);  /* رمزگشایی همه‌ی frameها */
 
 /* ---------- pkg.c ---------- */
 typedef struct {

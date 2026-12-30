@@ -551,27 +551,6 @@ int onix_api_extra(onix_req_t *req)
         return 1;
     }
 
-    /* /api/playgo?path= — اطلاعات PlayGo از PKG (در غیر PKG: found=false) */
-    if (!strcmp(req->path, "/api/playgo")) {
-        char path[2048] = "";
-        onix_qparam(req->query, "path", path, sizeof(path));
-        if (bad_path(path)) { onix_send_error(req, 400, "invalid path"); return 1; }
-        if (!strcmp(detect_kind(path, NULL), "pkg")) {
-            /* موتور ما زبان‌های PlayGo را جداگانه استخراج نمی‌کند — صادقانه found=false */
-            onix_send_json(req, 200, "{\"ok\":true,\"found\":false,\"langs\":0,\"chunks\":0}");
-            return 1;
-        }
-        onix_send_json(req, 200, "{\"ok\":true,\"found\":false,\"langs\":0,\"chunks\":0}");
-        return 1;
-    }
-
-    /* /api/patchmap?image=&patch= — نقشه‌ی patch (زنجیره‌ی patch بازتولید نشده) */
-    if (!strcmp(req->path, "/api/patchmap")) {
-        onix_send_json(req, 200,
-            "{\"ok\":false,\"error\":\"patch map needs the original patch-chain engine (not reconstructed)\"}");
-        return 1;
-    }
-
     /* /api/resumeinfo?src=&kind= — آیا کار نیمه‌تمامی برای ازسرگیری هست؟ */
     if (!strcmp(req->path, "/api/resumeinfo")) {
         onix_send_json(req, 200, "{\"ok\":true,\"can\":false}");

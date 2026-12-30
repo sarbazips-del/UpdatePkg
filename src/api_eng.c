@@ -18,6 +18,13 @@ static int truthy(const char *v)
     return v && v[0] && strcmp(v, "0") && strcasecmp(v, "false") && strcasecmp(v, "no");
 }
 
+/* فهرست ۳۱ زبان PlayGo — ترتیب مطابق PG_LANGS در GUI (بیت 63-i در ماسک ۶۴بیتی) */
+static const char *PG31[31] = {
+    "ja-JP","en-US","fr-FR","es-ES","de-DE","it-IT","nl-NL","pt-PT","ru-RU",
+    "ko-KR","zh-Hant","zh-Hans","fi-FI","sv-SE","da-DK","no-NO","pl-PL","pt-BR",
+    "en-GB","tr-TR","es-419","ar-AE","fr-CA","cs-CZ","hu-HU","el-GR","ro-RO",
+    "th-TH","vi-VN","id-ID","uk-UA" };
+
 /* ── traces: جمع‌آوری گام‌های واقعی موتور برای پاسخ convert با traces=1 ── */
 typedef struct { char *b; size_t n, cap; } trace_t;
 static void trace_add(trace_t *t, const char *s)
@@ -1087,6 +1094,477 @@ int onix_patch_status_json(char *out, size_t cap)
     return 1;
 }
 
+
+/* ── جمع‌آوری مسیرهای داخلی (برای patchmap) ── */
+typedef struct { char **v; int n, cap; } pset_t;
+static void pset_add(pset_t *s, const char *p)
+{
+    while (*p == '/') p++;
+    if (!*p || !strcmp(p, "./")) return;
+    size_t l = strlen(p);
+    if (l > 1 && p[l - 1] == '/') return;          /* ورودی دایرکتوری */
+    if (s->n >= s->cap) {
+        int nc = s->cap ? s->cap * 2 : 256;
+        char **nv = (char **)realloc(s->v, sizeof(char *) * (size_t)nc);
+        if (!nv) return;
+        s->v = nv; s->cap = nc;
+    }
+    s->v[s->n++] = strdup(p);
+}
+static void pset_free(pset_t *s)
+{
+    for (int i = 0; i < s->n; i++) free(s->v[i]);
+    free(s->v);
+    s->v = NULL; s->n = s->cap = 0;
+}
+static int pset_contains(const pset_t *s, const char *p)
+{
+    for (int i = 0; i < s->n; i++) if (!strcmp(s->v[i], p)) return 1;
+    return 0;
+}
+static void collect_walk(const char *base, const char *rel, pset_t *s, int depth)
+{
+    if (depth > 24) return;
+    char full[4096];
+    if (rel[0]) snprintf(full, sizeof(full), "%s/%s", base, rel);
+    else snprintf(full, sizeof(full), "%s", base);
+    DIR *d = opendir(full);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (!rel[0] && (!strcmp(de->d_name, "ampr_assets.index") ||
+                        !strcmp(de->d_name, "ampr_assets-vol00.pak"))) continue;
+        char rel2[2048];
+        if (rel[0]) snprintf(rel2, sizeof(rel2), "%s/%s", rel, de->d_name);
+        else snprintf(rel2, sizeof(rel2), "%s", de->d_name);
+        char full2[4096];
+        snprintf(full2, sizeof(full2), "%s/%s", base, rel2);
+        struct stat st;
+        if (stat(full2, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) collect_walk(base, rel2, s, depth + 1);
+        else pset_add(s, rel2);
+    }
+    closedir(d);
+}
+/* استخراج رشته‌ی JSON بعدی در *pp (فرض: **pp=='"') */
+static int js_next_str(const char **pp, char *out, size_t cap)
+{
+    const char *p = *pp;
+    size_t o = 0;
+    if (!p || *p != '"') return 0;
+    p++;
+    while (*p && *p != '"') {
+        if (*p == '\\' && p[1]) {
+            p++;
+            char c = *p;
+            if (c == 'n') { if (o + 1 < cap) out[o++] = '\n'; }
+            else if (c == 'r') { if (o + 1 < cap) out[o++] = '\r'; }
+            else if (c == 't') { if (o + 1 < cap) out[o++] = '\t'; }
+            else if (o + 1 < cap) out[o++] = c;
+            p++;
+            continue;
+        }
+        if (o + 1 < cap) out[o++] = *p;
+        p++;
+    }
+    if (*p == '"') p++;
+    if (cap) out[o] = 0;
+    *pp = p;
+    return 1;
+}
+/* از JSON فهرست، مقادیر کلید key را به‌عنوان مسیر جمع کن (ورودی‌های dir رد می‌شوند) */
+static void collect_from_json(const char *json, const char *key, pset_t *s)
+{
+    char pat[16];
+    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
+    size_t pl = strlen(pat);
+    const char *p = json;
+    while ((p = strstr(p, pat)) != NULL) {
+        const char *v = p + pl - 1;   /* روی کوتیشن مقدار */
+        char val[1024];
+        const char *q = v;
+        if (!js_next_str(&q, val, sizeof(val))) { p += pl; continue; }
+        /* در ادامه‌ی همین آبجکت (تا }) ببین dir است؟ */
+        const char *obj_end = strchr(q, '}');
+        int is_dir = 0;
+        if (obj_end && obj_end - q < 300) {
+            char seg[320];
+            size_t sl = (size_t)(obj_end - q);
+            if (sl >= sizeof(seg)) sl = sizeof(seg) - 1;
+            memcpy(seg, q, sl); seg[sl] = 0;
+            if (strstr(seg, "\"dir\":true") || strstr(seg, "\"d\":true")) is_dir = 1;
+        }
+        if (!is_dir) pset_add(s, val);
+        p = q;
+    }
+}
+static void collect_exfat_rec(const char *img, const char *dir, pset_t *s, int depth)
+{
+    if (depth > 16) return;
+    static char jb[262144];
+    if (!eng_exfat_list_json(img, dir, jb, sizeof(jb))) return;
+    /* پیمایش آبجکت‌ها: n و d را جفت‌جفت بخوان */
+    const char *p = jb;
+    char pat[16];
+    snprintf(pat, sizeof(pat), "\"n\":\"");
+    size_t pl = strlen(pat);
+    while ((p = strstr(p, pat)) != NULL) {
+        const char *v = p + pl - 1;
+        char name[600];
+        const char *q = v;
+        if (!js_next_str(&q, name, sizeof(name))) { p += pl; continue; }
+        const char *obj_end = strchr(q, '}');
+        int is_dir = 0;
+        if (obj_end && obj_end - q < 200) {
+            char seg[220];
+            size_t sl = (size_t)(obj_end - q);
+            if (sl >= sizeof(seg)) sl = sizeof(seg) - 1;
+            memcpy(seg, q, sl); seg[sl] = 0;
+            if (strstr(seg, "\"d\":true")) is_dir = 1;
+        }
+        char rel[2048];
+        if (dir[0] && strcmp(dir, "/")) snprintf(rel, sizeof(rel), "%s/%s", dir, name);
+        else snprintf(rel, sizeof(rel), "%s", name);
+        if (is_dir) collect_exfat_rec(img, rel, s, depth + 1);
+        else pset_add(s, rel);
+        p = q;
+    }
+}
+static int collect_paths(const char *path, pset_t *s)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (S_ISDIR(st.st_mode)) {
+        collect_walk(path, "", s, 0);
+        return 1;
+    }
+    if (!S_ISREG(st.st_mode)) return 0;
+    unsigned char m[16] = {0};
+    FILE *f = fopen(path, "rb");
+    if (f) { size_t n = fread(m, 1, 16, f); (void)n; fclose(f); }
+    static char jb[1048576];
+    if (m[0] == 'P' && m[1] == 'K') {
+        jb[0] = 0;
+        if (eng_zip_list_json(path, jb, sizeof(jb))) { collect_from_json(jb, "n", s); return 1; }
+        return 0;
+    }
+    if (m[0] == 'R' && m[1] == 'a' && m[2] == 'r') {
+        jb[0] = 0;
+        if (eng_rar_list_json(path, jb, sizeof(jb))) { collect_from_json(jb, "n", s); return 1; }
+        return 0;
+    }
+    if ((m[0] == 0x7F && (m[1] == 'F' || m[1] == 'C')) || (m[0] == 2 && m[1] == 0)) {
+        jb[0] = 0;
+        if (eng_pkg_list_json(path, jb, sizeof(jb))) { collect_from_json(jb, "p", s); return 1; }
+        return 0;
+    }
+    if (eng_exfat_probe(path)) {
+        collect_exfat_rec(path, "", s, 0);
+        return 1;
+    }
+    return 0;
+}
+static const char *path_base(const char *p)
+{
+    const char *b = strrchr(p, '/');
+    return b ? b + 1 : p;
+}
+
+/* /api/patchmap?image=&patch=&flat=&arcroot= — نقشه‌ی نگاشت فایل‌های patch
+ * به داخل image با فهرست‌برداری واقعی از هر دو طرف (اعمال patch جداست). */
+static void handle_patchmap(onix_req_t *req)
+{
+    char image[2048], patch[2048], flat[8], arcroot[1024];
+    form2(req, "image", image, sizeof(image));
+    form2(req, "patch", patch, sizeof(patch));
+    form2(req, "flat", flat, sizeof(flat));
+    form2(req, "arcroot", arcroot, sizeof(arcroot));
+
+    pset_t I = {0}, P = {0};
+    int img_ok = image[0] && collect_paths(image, &I);
+    int pat_ok = patch[0] && collect_paths(patch, &P);
+    if (!img_ok) {
+        struct stat st;
+        pset_free(&I); pset_free(&P);
+        if (!image[0] || stat(image, &st) != 0)
+            onix_send_json(req, 200, "{\"ok\":false,\"error\":\"image not found\"}");
+        else
+            onix_send_json(req, 200, "{\"ok\":true,\"listed\":false,\"prefix\":\"\",\"matched\":0,\"sampled\":0}");
+        return;
+    }
+    if (!pat_ok || P.n == 0) {
+        pset_free(&I); pset_free(&P);
+        onix_send_json(req, 200, "{\"ok\":true,\"listed\":false,\"prefix\":\"\",\"matched\":0,\"sampled\":0}");
+        return;
+    }
+
+    /* برداشتن arcroot از مسیرهای patch */
+    char arc[1024] = "";
+    {
+        const char *a = arcroot;
+        while (*a == '/') a++;
+        snprintf(arc, sizeof(arc), "%s", a);
+        size_t al = strlen(arc);
+        while (al > 0 && arc[al - 1] == '/') arc[--al] = 0;
+    }
+
+    int sampled = P.n < 128 ? P.n : 128;
+    /* رأی‌گیری prefix با تطابق پسوندی روی نمونه */
+    typedef struct { char prefix[1024]; int votes; } vote_t;
+    static vote_t votes[256];
+    int nvotes = 0;
+    int ambiguous = 0;
+    char sample_patch[1024] = "", sample_image[1024] = "";
+    for (int i = 0; i < sampled; i++) {
+        const char *pp = P.v[i];
+        char relp[1024];
+        snprintf(relp, sizeof(relp), "%s", pp);
+        if (arc[0]) {
+            size_t al = strlen(arc);
+            if (!strncmp(relp, arc, al) && relp[al] == '/')
+                snprintf(relp, sizeof(relp), "%s", relp + al + 1);
+        }
+        const char *use = truthy(flat) ? path_base(relp) : relp;
+        char suffix[1100];
+        snprintf(suffix, sizeof(suffix), "/%s", use);
+        size_t sl = strlen(suffix);
+        int found_any = 0;
+        for (int j = 0; j < I.n; j++) {
+            const char *ip = I.v[j];
+            size_t il = strlen(ip);
+            if (il >= sl && !strcmp(ip + il - sl, suffix)) {
+                char pre[1024];
+                size_t pl2 = il - sl;
+                if (pl2 >= sizeof(pre)) pl2 = sizeof(pre) - 1;
+                memcpy(pre, ip, pl2); pre[pl2] = 0;
+                int k;
+                for (k = 0; k < nvotes; k++)
+                    if (!strcmp(votes[k].prefix, pre)) { votes[k].votes++; break; }
+                if (k == nvotes && nvotes < 256) {
+                    snprintf(votes[nvotes].prefix, sizeof(votes[nvotes].prefix), "%s", pre);
+                    votes[nvotes].votes = 1;
+                    nvotes++;
+                }
+                if (!sample_patch[0]) {
+                    snprintf(sample_patch, sizeof(sample_patch), "%s", pp);
+                    snprintf(sample_image, sizeof(sample_image), "%s", ip);
+                }
+                found_any = 1;
+                if (truthy(flat)) break;
+            } else if (!strcmp(ip, use)) {
+                int k;
+                for (k = 0; k < nvotes; k++)
+                    if (!votes[k].prefix[0]) { votes[k].votes++; break; }
+                if (k == nvotes && nvotes < 256) {
+                    votes[nvotes].prefix[0] = 0;
+                    votes[nvotes].votes = 1;
+                    nvotes++;
+                }
+                if (!sample_patch[0]) {
+                    snprintf(sample_patch, sizeof(sample_patch), "%s", pp);
+                    snprintf(sample_image, sizeof(sample_image), "%s", ip);
+                }
+                found_any = 1;
+            }
+        }
+        (void)found_any;
+    }
+    /* بهترین prefix */
+    char best[1024] = "";
+    int best_votes = 0, second_votes = 0;
+    for (int k = 0; k < nvotes; k++) {
+        if (votes[k].votes > best_votes) {
+            second_votes = best_votes;
+            best_votes = votes[k].votes;
+            snprintf(best, sizeof(best), "%s", votes[k].prefix);
+        } else if (votes[k].votes > second_votes) {
+            second_votes = votes[k].votes;
+        }
+    }
+    if (best_votes > 0 && second_votes == best_votes) ambiguous = 1;
+
+    int by_name = 0, matched = 0;
+    if (best_votes == 0) {
+        /* fallback: تطابق با basename در هر کجای image */
+        by_name = 1;
+        sample_patch[0] = 0;
+        for (int i = 0; i < sampled; i++) {
+            const char *bn = path_base(P.v[i]);
+            int hits = 0;
+            const char *hit = NULL;
+            for (int j = 0; j < I.n; j++)
+                if (!strcmp(path_base(I.v[j]), bn)) { hits++; hit = I.v[j]; }
+            if (hits > 0) {
+                matched++;
+                if (hits > 1) ambiguous = 1;
+                if (!sample_patch[0] && hit) {
+                    snprintf(sample_patch, sizeof(sample_patch), "%s", P.v[i]);
+                    snprintf(sample_image, sizeof(sample_image), "%s", hit);
+                }
+            }
+        }
+    } else {
+        for (int i = 0; i < sampled; i++) {
+            const char *pp = P.v[i];
+            char relp[1024];
+            snprintf(relp, sizeof(relp), "%s", pp);
+            if (arc[0]) {
+                size_t al = strlen(arc);
+                if (!strncmp(relp, arc, al) && relp[al] == '/')
+                    snprintf(relp, sizeof(relp), "%s", relp + al + 1);
+            }
+            const char *use = truthy(flat) ? path_base(relp) : relp;
+            char target[2100];
+            if (best[0]) snprintf(target, sizeof(target), "%s/%s", best, use);
+            else snprintf(target, sizeof(target), "%s", use);
+            if (pset_contains(&I, target)) matched++;
+        }
+    }
+
+    int dir_found = 1;
+    if (best[0]) {
+        dir_found = 0;
+        size_t bl = strlen(best);
+        for (int j = 0; j < I.n && !dir_found; j++)
+            if (!strncmp(I.v[j], best, bl) && I.v[j][bl] == '/') dir_found = 1;
+    }
+
+    char pe[2200], spe[2200], sie[2200];
+    onix_json_escape(best, pe, sizeof(pe));
+    onix_json_escape(sample_patch, spe, sizeof(spe));
+    onix_json_escape(sample_image, sie, sizeof(sie));
+    char jb[5200];
+    snprintf(jb, sizeof(jb),
+        "{\"ok\":true,\"listed\":true,\"prefix\":\"%s\",\"by_name\":%s,"
+        "\"dir_found\":%s,\"matched\":%d,\"sampled\":%d,"
+        "\"sample_patch\":\"%s\",\"sample_image\":\"%s\",\"ambiguous\":%s}",
+        pe, by_name ? "true" : "false", dir_found ? "true" : "false",
+        matched, sampled, spe, sie, ambiguous ? "true" : "false");
+    onix_send_json(req, 200, jb);
+    pset_free(&I);
+    pset_free(&P);
+}
+
+/* ماسک زبان از متن param.json: availableLanguages + defaultLanguage */
+static unsigned long long playgo_mask_from_param(const char *js)
+{
+    unsigned long long mask = 0;
+    for (int i = 0; i < 31; i++) {
+        char pat[80];
+        snprintf(pat, sizeof(pat), "\"%s\"", PG31[i]);
+        if (strstr(js, pat)) mask |= 1ULL << (63 - i);
+    }
+    return mask;
+}
+
+/* /api/playgo?path= — زبان‌های PlayGo منبع (bit 63-i برای PG_LANGS[i]) */
+static void handle_playgo(onix_req_t *req)
+{
+    char path[2048] = "";
+    onix_qparam(req->query, "path", path, sizeof(path));
+    if (!path[0]) onix_form_param(req->body, "path", path, sizeof(path));
+    unsigned long long mask = 0;
+    struct stat st;
+    if (path[0] && stat(path, &st) == 0) {
+        if (S_ISDIR(st.st_mode)) {
+            char pj[2200];
+            snprintf(pj, sizeof(pj), "%s/sce_sys/param.json", path);
+            FILE *f = fopen(pj, "rb");
+            if (f) {
+                char *js = (char *)malloc(262144);
+                if (js) {
+                    size_t n = fread(js, 1, 262143, f);
+                    js[n] = 0;
+                    mask = playgo_mask_from_param(js);
+                    free(js);
+                }
+                fclose(f);
+            }
+        } else if (S_ISREG(st.st_mode)) {
+            eng_pkg_info pi;
+            char err[128] = "";
+            if (eng_pkg_inspect(path, &pi, err, sizeof(err)) && pi.default_lang[0]) {
+                for (int i = 0; i < 31; i++)
+                    if (!strcmp(pi.default_lang, PG31[i])) mask |= 1ULL << (63 - i);
+            }
+        }
+    }
+    char jb[256];
+    /* chunks: تعداد chunkهای PlayGo منبع در این بیلد خوانده نمی‌شود (0=نامشخص، GUI سراغ settings می‌رود) */
+    snprintf(jb, sizeof(jb),
+        "{\"ok\":true,\"found\":%s,\"langs\":\"0x%016llx\",\"chunks\":0}",
+        mask ? "true" : "false", mask);
+    onix_send_json(req, 200, jb);
+}
+
+/* ── /api/lz4trace: ایندکس frameهای پک (patch/unpatch/info) ── */
+static struct {
+    pthread_mutex_t mx;
+    char path[16][2048];
+    uint64_t observed[16];
+    int n;
+} TRX = { PTHREAD_MUTEX_INITIALIZER, {{""}}, {0}, 0 };
+
+static void handle_lz4trace(onix_req_t *req)
+{
+    char action[24] = "", path[2048] = "";
+    form2(req, "action", action, sizeof(action));
+    form2(req, "path", path, sizeof(path));
+    if (!path[0] || !dir_exists(path) || !eng_pack_detect(path)) {
+        onix_send_error(req, 400, "path is not an ONIXLZP1/ONIXZSP1 pack folder");
+        return;
+    }
+    uint64_t files = 0, frames = 0, observed = 0, bytes = 0;
+    if (!eng_pack_stats(path, &files, &frames, &observed, &bytes)) {
+        onix_send_error(req, 400, "cannot read pack index");
+        return;
+    }
+    char jb[320];
+    if (!strcmp(action, "info")) {
+        snprintf(jb, sizeof(jb),
+            "{\"ok\":true,\"observed\":%llu,\"listed\":%llu,\"records\":%llu}",
+            (unsigned long long)observed, (unsigned long long)files,
+            (unsigned long long)frames);
+        onix_send_json(req, 200, jb);
+        return;
+    }
+    if (!strcmp(action, "patch")) {
+        pthread_mutex_lock(&TRX.mx);
+        int slot = -1;
+        for (int i = 0; i < TRX.n; i++)
+            if (!strcmp(TRX.path[i], path)) { slot = i; break; }
+        if (slot < 0 && TRX.n < 16) {
+            slot = TRX.n++;
+            snprintf(TRX.path[slot], sizeof(TRX.path[slot]), "%s", path);
+        }
+        if (slot >= 0) TRX.observed[slot] = observed;
+        pthread_mutex_unlock(&TRX.mx);
+        snprintf(jb, sizeof(jb), "{\"ok\":true,\"indexed\":%llu}",
+                 (unsigned long long)observed);
+        onix_send_json(req, 200, jb);
+        return;
+    }
+    if (!strcmp(action, "unpatch")) {
+        uint64_t removed = 0;
+        pthread_mutex_lock(&TRX.mx);
+        for (int i = 0; i < TRX.n; i++) {
+            if (!strcmp(TRX.path[i], path)) {
+                removed = TRX.observed[i];
+                TRX.path[i][0] = 0;
+                TRX.observed[i] = 0;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&TRX.mx);
+        snprintf(jb, sizeof(jb), "{\"ok\":true,\"indexed\":%llu}",
+                 (unsigned long long)removed);
+        onix_send_json(req, 200, jb);
+        return;
+    }
+    onix_send_error(req, 400, "unknown action (patch|unpatch|info)");
+}
+
 /* نقطه‌ی ورودی: 1 یعنی پاسخ داده شد */
 int onix_api_engine(onix_req_t *req)
 {
@@ -1186,7 +1664,10 @@ int onix_api_engine(onix_req_t *req)
         onix_send_json(req, 200, "{\"ok\":true}");
         return 1;
     }
-    if (!strcmp(req->path, "/api/lz4runtime") || !strcmp(req->path, "/api/lz4trace")) {
+    if (!strcmp(req->path, "/api/lz4trace")) { handle_lz4trace(req); return 1; }
+    if (!strcmp(req->path, "/api/patchmap")) { handle_patchmap(req); return 1; }
+    if (!strcmp(req->path, "/api/playgo")) { handle_playgo(req); return 1; }
+    if (!strcmp(req->path, "/api/lz4runtime")) {
         onix_send_json(req, 200,
             "{\"ok\":true,\"engine\":\"lz4+zstd real implementation\",\"lz4\":\"1.10.0\",\"zstd\":\"1.5.7\","
             "\"formats\":[\"ONIXLZP1\",\"ONIXZSP1\"],\"ready\":true}");
