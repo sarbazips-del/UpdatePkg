@@ -216,6 +216,17 @@ int main(void)
             file_sha256("/tmp/ut1.pkg", h1) && file_sha256("/tmp/ut2.pkg", h2) && !memcmp(h1, h2, 32));
         CHK("pkg extract dst-is-file rejected", eng_pkg_extract("/tmp/ut1.pkg", "/tmp/ut-dstfile.bin", NULL, NULL, NULL, err, sizeof err) == 0);
         CHK("pkg extract dst-is-file untouched", file_eq("/tmp/ut-dstfile.bin", "/tmp/ut-keepme.ref"));
+        {   /* kraken Phase-1 scaffold: honest failure until decoder lands */
+            uint8_t kjunk[64]; char kerr[128];
+            memset(kjunk, 0xA5, sizeof kjunk);
+            CHK("kraken garbage rejected",
+                eng_kraken_decompress(kjunk, sizeof kjunk, kjunk, sizeof kjunk, sizeof kjunk, kerr, sizeof kerr) == 0);
+            CHK("kraken empty rejected",
+                eng_kraken_decompress(NULL, 0, kjunk, sizeof kjunk, 0, kerr, sizeof kerr) == 0);
+            CHK("kraken small dst rejected",
+                eng_kraken_decompress(kjunk, sizeof kjunk, kjunk, 8, 4096, kerr, sizeof kerr) == 0);
+            CHK("kraken error describes itself", strstr(kerr, "kraken") != NULL);
+        }
     }
 
     printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);

@@ -9,6 +9,7 @@
  *   pkg.c   — بازرسی/استخراج/ساخت PKG دیباگ PS5 (فرمت FIH/CNT/PFS — clean-room
  *              بر اساس سند PS5-PKG-FORMAT-SPEC.md، با SHA3-256 و AES-XTS و Merkle)
  *   sha3.c  — SHA3-256 (Keccak) برای EKPFS و digestهای PKG
+ *   kraken.c — دیکامپرسر Oodle Kraken (فاز ۱: اسکلت صادقانه؛ فرمت در docs/KRAKEN_FORMAT_NOTES.md)
  */
 #ifndef ONIX_ENGINE_H
 #define ONIX_ENGINE_H
@@ -101,5 +102,10 @@ void aes_xts_encrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t se
                      uint8_t *data, size_t len);
 void aes_xts_decrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t sector,
                      uint8_t *data, size_t len);
+
+/* ---------- kraken.c (Phase 1 scaffold — honest failure until decoder lands) ---------- */
+int eng_kraken_decompress(const uint8_t *src, size_t src_len,
+                          uint8_t *dst, size_t dst_cap, size_t dst_len,
+                          char *err, size_t errcap);
 
 #endif
