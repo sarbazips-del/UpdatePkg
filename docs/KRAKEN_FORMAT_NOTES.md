@@ -204,3 +204,74 @@ work is in the payload via `oodle_rt`.
    locate the Huffman-table transmission region boundaries.
 3. Locate the payload→`oodle_rt` entry (callback at `0xc48d70` path) to
    identify the Kraken decode entry block as ground-truth fallback.
+
+## Update 2: header reserved bits + table sizes + token-layer probing
+
+### Header bit map (single-bit flips, xml + sao, identical results)
+
+Critical bits are almost everywhere; the exceptions are exact:
+
+- byte 0 bit 7: **ignored** (SAME). Byte 0 = `0x8c` in all 12 files.
+- byte 2 bits 2–7: **ignored** (SAME when set arbitrarily). Byte 2 low
+  2 bits are a critical field ∈ {0,1,2} per file: any other value is a
+  hard error (value must match the stream). Files: {xml,nci,reymont}=0,
+  {dickens,mozilla,mr,ooffice,osdb,webster}=1, {samba,sao,x-ray}=2.
+- byte 5 bit 3 (file offset 9): the only mode flag in the header. Flipping it decodes successfully with output
+  diverging from the first token it affects (xml/dickens/samba: byte 8;
+  sao: byte 20) and full length preserved ⇒ it changes token *value*
+  interpretation, not bit consumption/sync.
+- All other header bits: any flip = hard error.
+
+Caution: ooz ignores the reserved bits partly because its CLI wrapper
+carries the raw length; SDK-style PS5 streams (no wrapper) may use those
+bits. Header u16 fields at bytes 3–4 / 6–7 do not match any block-size
+interpretation tested (truncation + rawlen sweep).
+
+### Huffman table region sizes (first block, bit0-flip ERR→DIFF transition)
+
+dickens 49 B, mozilla 83 B, mr 70 B, nci 43 B, ooffice 75 B, osdb 66 B,
+reymont 49 B, samba 57 B, sao 57 B, webster 48 B, x-ray 58 B, xml 47 B
+(measured from stream offset 20; boundary ±2 B). First table byte is
+`0x20..0x23`. Recurring patterns at table offset ~5: `48 08 08` (binary
+files) vs `51 72/73 16/e6` (text files). sao's table shows long `ff…`
+and `55 aa…` runs (sparse alphabet). Every table bit flip is a hard
+error (table is fully validated / prefix-critical).
+
+### Token layer (single-bit flips in the token region, dickens + xml)
+
+- Bit order is **LSB-first** within bytes (token codewords are
+  contiguous bit runs read bit0→bit7 of successive bytes).
+- The token data is **not one sequential stream**: it is several
+  sub-streams ("arrays"/lanes) interleaved in the file in small chunks
+  (residue runs of ~5–15 bytes). Proof: flipping one bit of the token
+  for output byte 8 (dickens `o`) also changes output bytes 11 and 14
+  (then resyncs), flipping the byte-11 token changes 11 and 14, etc. —
+  i.e. tokens for output positions 8,11,14,… live in the same lane and
+  a flip desyncs that lane for a few symbols, while other lanes'
+  outputs are untouched. A flip that preserves codeword length changes
+  only its own symbol (e.g. token@8 flips give `o`→`b/c/e/i`); a flip
+  that changes length usually desyncs (ERR) or garbles a few symbols.
+- Worked example (dickens, first tokens; stream bits from byte 72):
+  token@out8 = 4 bits `0011` (LSB order) → literal `o`;
+  token@out11 = next 5 bits `01110` → literal `c` (flips at its bit0 →
+  `x`, bit3 → ` `, bit4 → `d`; bit1/bit2 flips desync);
+  token@out14 = following 6 bits → literal `G`. Tokens for out9/out10
+  (`j`,`e`) are in a different lane chunk (their flips in this range
+  always ERR). Output positions ≡2 (mod 3) dominate the first ~40
+  output bytes' flips; later the residue classes mix as matches enter.
+- Token-region flips frequently still decode (full length, wrong bytes)
+  — ~75% for bit0 flips in xml/dickens token regions — which makes
+  flip-probing an effective oracle for token boundaries and codewords.
+
+### Next cracking steps
+
+1. Map token bit-ranges for the first ~30 tokens of dickens block 0
+   (have most flips); solve lane/chunk layout (lane = literal index
+   mod 3? chunk sizes? bytes 69–71 pre-token field?).
+2. From token boundaries + known plaintext, extract codeword→symbol
+   assignments per lane; compare with the table-region bytes to crack
+   the table transmission format.
+3. Identify match tokens (offset/length coding) from later flips where
+   fd jumps by match lengths; pin the byte-5-bit-3 mode flag's effect
+   on token interpretation. Validate by implementing the decoder and
+   byte-comparing against all 12 oracle outputs.
