@@ -170,6 +170,10 @@ int main(void)
         CHK("zip extracted bytes exact", !strcmp(content, "nested-bytes"));
         system("printf 'PK\\x03\\x04garbagegarbagegarbage' > /tmp/ut-bad.zip");
         CHK("zip corrupt rejected", eng_zip_verify("/tmp/ut-bad.zip", err, sizeof err) == 0);
+        /* dst فایل معمولی است: موفقیت دروغین ممنوع (باگ واقعی iter7) */
+        system("printf 'KEEPME' > /tmp/ut-dstfile.bin && printf 'KEEPME' > /tmp/ut-keepme.ref");
+        CHK("zip extract dst-is-file rejected", eng_zip_extract("/tmp/ut.zip", "/tmp/ut-dstfile.bin", err, sizeof err) == 0);
+        CHK("zip extract dst-is-file untouched", file_eq("/tmp/ut-dstfile.bin", "/tmp/ut-keepme.ref"));
     }
 
     /* ── exFAT مرزها ── */
@@ -210,6 +214,8 @@ int main(void)
         uint8_t h1[32], h2[32];
         CHK("pkg build deterministic (sha256 identical)",
             file_sha256("/tmp/ut1.pkg", h1) && file_sha256("/tmp/ut2.pkg", h2) && !memcmp(h1, h2, 32));
+        CHK("pkg extract dst-is-file rejected", eng_pkg_extract("/tmp/ut1.pkg", "/tmp/ut-dstfile.bin", NULL, NULL, NULL, err, sizeof err) == 0);
+        CHK("pkg extract dst-is-file untouched", file_eq("/tmp/ut-dstfile.bin", "/tmp/ut-keepme.ref"));
     }
 
     printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);

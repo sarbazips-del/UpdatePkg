@@ -69,6 +69,13 @@ int eng_zip_extract_cb(const char *zip_path, const char *dst_dir, eng_progress_c
         return 0;
     }
     onix_mkdirs(dst_dir);
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
     mz_uint n = mz_zip_reader_get_num_files(&z);
     uint64_t total = 0;
     for (mz_uint i = 0; i < n; i++) {

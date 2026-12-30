@@ -978,7 +978,7 @@ static int mkparent(const char *path){
     return 0;
 }
 
-typedef struct { const char *dst; uint64_t nfiles, nbytes; eng_progress_cb cb; void *u; int aborted; } ext_ctx;
+typedef struct { const char *dst; uint64_t nfiles, nbytes; eng_progress_cb cb; void *u; int aborted; int failed; } ext_ctx;
 static int extract_cb(const char *path, int is_dir, uint64_t size, const uint8_t *data, void *u){
     ext_ctx *ec = (ext_ctx*)u;
     char out[2048];
@@ -987,7 +987,7 @@ static int extract_cb(const char *path, int is_dir, uint64_t size, const uint8_t
     if (size && !data) return 1;
     mkparent(out);
     FILE *f = fopen(out, "wb");
-    if (!f) return 0;
+    if (!f) { ec->failed = 1; return 0; }
     if (size) fwrite(data, 1, (size_t)size, f);
     fclose(f);
     ec->nfiles++; ec->nbytes += size;
@@ -1020,6 +1020,14 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
     pkg_layout L;
     if (!pkg_detect(d, len, &L)) { free(d); snprintf(err, errcap, "not a PS5 PKG"); return 0; }
     onix_mkdirs(dst_dir);
+    int wf_fail = 0;
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
     const char *pass = (passcode && strlen(passcode) == 32) ? passcode : NULL;
 
     uint64_t coff = (L.type == PKG_T_CNT) ? 0 : L.cnt_off;
@@ -1057,6 +1065,7 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
                 }
                 FILE *f = fopen(outp, "wb");
                 if (f) { if (dsz) fwrite(payload, 1, dsz, f); fclose(f); }
+                else wf_fail = 1;
                 free(payload);
             }
             cnt_free(&c);
@@ -1076,7 +1085,7 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
                 return 0;
             }
             uint32_t ui;
-            ext_ctx ec = { dst_dir, 0, 0, cb, u, 0 };
+            ext_ctx ec = { dst_dir, 0, 0, cb, u, 0, 0 };
             if (pfs_find_uroot(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, &ui)) {
                 pfs_walk_dir(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, ui, "", extract_cb, &ec, 0);
                 if (ec.aborted) {
@@ -1084,8 +1093,18 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
                     snprintf(err, errcap, "cancelled");
                     return 0;
                 }
+                if (ec.failed) {
+                    free(d);
+                    snprintf(err, errcap, "some files could not be written");
+                    return 0;
+                }
             }
         }
+    }
+    if (wf_fail) {
+        free(d);
+        snprintf(err, errcap, "some entries could not be written");
+        return 0;
     }
     free(d);
     return 1;

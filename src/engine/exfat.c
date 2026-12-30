@@ -986,6 +986,13 @@ int eng_exfat_extract_tree(const char *img_path, const char *dst_dir,
     uint64_t total = 0;
     exfat_tree_total(&r, "", &total, 0);
     onix_mkdirs(dst_dir);
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
     extree_t x;
     memset(&x, 0, sizeof(x));
     x.r = &r;

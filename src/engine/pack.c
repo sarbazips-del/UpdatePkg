@@ -83,6 +83,13 @@ int eng_pack_dir(const char *src_dir, const char *dst_dir, eng_pack_kind kind, i
     collect(src_dir, "");
     if (!g_nfiles) { free(g_files); snprintf(err, errcap, "source folder is empty or unreadable"); return 0; }
     onix_mkdirs(dst_dir);
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
 
     char idx_path[2048], pak_path[2048];
     snprintf(idx_path, sizeof(idx_path), "%s/%s", dst_dir, IDX_NAME);
@@ -245,6 +252,13 @@ int eng_unpack_dir(const char *src_dir, const char *dst_dir,
         fseek(idx, data_at, SEEK_SET);
     }
     onix_mkdirs(dst_dir);
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
     uint64_t done = 0;
     int ok = 1;
     int aborted = 0;

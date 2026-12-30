@@ -689,6 +689,14 @@ static void handle_unpack(onix_req_t *req)
     }
     char err[512] = "";
     if (!dst[0]) snprintf(dst, sizeof(dst), "%s.unpacked", src);
+    {
+        struct stat dst_st;
+        if (stat(dst, &dst_st) == 0 && !S_ISDIR(dst_st.st_mode)) {
+            if (job_started) onix_job_finish(0, "destination is not a directory", "", 22);
+            onix_send_errc(req, 400, 22, "", "destination is not a directory");
+            return;
+        }
+    }
 
     char engine[16] = "";
     int ok = 0;

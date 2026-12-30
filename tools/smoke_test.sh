@@ -1112,6 +1112,50 @@ else
   echo "FAIL  fs/ls readonly — RO=$ROJ RW=$RWJ"; FAIL=$((FAIL+1))
 fi
 
+
+# ── ایتراسیون ۷: جاروی error-path (§12) — پارامتر بد = خطای صادقانه، هرگز موفقیت دروغین ──
+echo "== error-path sweep (§12, iter7) =="
+chk_false() { grep -q '"ok":false' <<<"$1" || { E_OK=0; echo "  expected ok:false, got: ${1:0:150}"; }; }
+E_OK=1
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/build")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/build" -d "src=/nonexistent-xyz&out=$TMPD/e.zip&format=zip")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/build" -d "src=$TMPD/fsroot/app&out=$TMPD/e.zip&format=bogus")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/build" -d "src=$TMPD/fsroot/app&out=/nonexistent-dir-xyz/e.zip&format=zip")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/unpack")"
+printf 'hello onix\n' > "$TMPD/dstfile.txt"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/unpack" -d "src=$TMPD/smoke.pkg&dst=$TMPD/dstfile.txt")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/unpack" -d "src=$TMPD/det1.zip&dst=$TMPD/dstfile.txt")"
+grep -q 'hello onix' "$TMPD/dstfile.txt" || E_OK=0
+if [ $E_OK = 1 ]; then
+  echo "PASS  build/unpack با پارامتر بد یا dst نامعتبر خطای صادقانه می‌دهند و فایل مقصد دست‌نخورده می‌ماند"; PASS=$((PASS+1))
+else
+  echo "FAIL  error-path build/unpack"; FAIL=$((FAIL+1))
+fi
+E_OK=1
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/patch")"
+chk_false "$(curl -s -m 10 "$BASE/api/patchmap?image=/nonexistent-xyz.pkg&patch=$TMPD/fsroot/app")"
+chk_false "$(curl -s -m 10 "$BASE/api/patchmap")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/fmop")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/fmop" -d "image=$TMPD/det1.zip&op=bogus&path=x")"
+if [ $E_OK = 1 ]; then
+  echo "PASS  patch/patchmap/fmop با ورودی خالی یا نامعتبر خطای صادقانه می‌دهند"; PASS=$((PASS+1))
+else
+  echo "FAIL  error-path patch family"; FAIL=$((FAIL+1))
+fi
+E_OK=1
+chk_false "$(curl -s -m 10 "$BASE/api/fs/ls?path=/nonexistent-xyz")"
+chk_false "$(curl -s -m 10 "$BASE/api/fs/read?path=/nonexistent-xyz.txt")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/fs/op" -d "op=bogus&path=$TMPD/fsroot")"
+chk_false "$(curl -s -m 10 "$BASE/api/arclist?path=/nonexistent-xyz.zip")"
+chk_false "$(curl -s -m 10 -X POST "$BASE/api/dlcbuild")"
+ALIVE=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "$BASE/api/fs/ls?path=$TMPD")
+[ "$ALIVE" = 200 ] || E_OK=0
+if [ $E_OK = 1 ]; then
+  echo "PASS  مسیرهای fs/arclist/dlcbuild خطای صادقانه می‌دهند و سرور پس از همه‌ی آن‌ها زنده است"; PASS=$((PASS+1))
+else
+  echo "FAIL  error-path fs/misc alive=$ALIVE"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }
