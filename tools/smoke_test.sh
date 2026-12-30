@@ -986,6 +986,31 @@ else
   echo "FAIL  exfat/rar corruption"; FAIL=$((FAIL+1))
 fi
 
+
+# ── ایتراسیون ۴: determinism خروجی‌ها (§11D) — دو build یکسان = بایت یکسان ──
+echo "== determinism (§11D) =="
+curl -s -m 20 -X POST "$BASE/api/build" -d "src=$TMPD/fsroot/app&out=$TMPD/det1.pkg&format=pkg" >/dev/null
+curl -s -m 20 -X POST "$BASE/api/build" -d "src=$TMPD/fsroot/app&out=$TMPD/det2.pkg&format=pkg" >/dev/null
+if cmp -s "$TMPD/det1.pkg" "$TMPD/det2.pkg"; then
+  echo "PASS  build PKG قطعی است (دو خروجی byte-identical)"; PASS=$((PASS+1))
+else
+  echo "FAIL  pkg determinism"; FAIL=$((FAIL+1))
+fi
+curl -s -m 20 -X POST "$BASE/api/build" --data-urlencode "source=$TMPD/pt-img" --data-urlencode "out=$TMPD/det1.zip" --data-urlencode "format=zip" >/dev/null
+curl -s -m 20 -X POST "$BASE/api/build" --data-urlencode "source=$TMPD/pt-img" --data-urlencode "out=$TMPD/det2.zip" --data-urlencode "format=zip" >/dev/null
+if cmp -s "$TMPD/det1.zip" "$TMPD/det2.zip"; then
+  echo "PASS  build ZIP قطعی است"; PASS=$((PASS+1))
+else
+  echo "FAIL  zip determinism"; FAIL=$((FAIL+1))
+fi
+curl -s -m 20 -X POST "$BASE/api/build" -d "src=$TMPD/fsroot/game&out=$TMPD/det1.img&format=exfat&label=DET" >/dev/null
+curl -s -m 20 -X POST "$BASE/api/build" -d "src=$TMPD/fsroot/game&out=$TMPD/det2.img&format=exfat&label=DET" >/dev/null
+if cmp -s "$TMPD/det1.img" "$TMPD/det2.img"; then
+  echo "PASS  build exFAT قطعی است"; PASS=$((PASS+1))
+else
+  echo "FAIL  exfat determinism"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

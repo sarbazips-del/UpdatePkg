@@ -25,6 +25,39 @@ static void tohex(const uint8_t *p, size_t n, char *out)
     out[n*2] = 0;
 }
 
+static int file_eq(const char *a, const char *b)
+{
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    if (!fa || !fb) { if (fa) fclose(fa); if (fb) fclose(fb); return 0; }
+    int eq = 1;
+    for (;;) {
+        uint8_t ba[8192], bb[8192];
+        size_t ra = fread(ba, 1, sizeof(ba), fa), rb = fread(bb, 1, sizeof(bb), fb);
+        if (ra != rb || memcmp(ba, bb, ra)) { eq = 0; break; }
+        if (ra < sizeof(ba)) break;
+    }
+    fclose(fa); fclose(fb);
+    return eq;
+}
+
+static int file_sha256(const char *path, uint8_t out[32])
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    uint8_t buf[65536]; size_t n;
+    /* sha256_hash یک‌شات است؛ برای فایل‌های تست (کمتر از چند مگ) در حافظه */
+    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+    if (sz < 0 || sz > (64L << 20)) { fclose(f); return 0; }
+    uint8_t *data = malloc(sz ? (size_t)sz : 1);
+    if (!data) { fclose(f); return 0; }
+    n = fread(data, 1, (size_t)sz, f);
+    fclose(f);
+    if (n != (size_t)sz) { free(data); return 0; }
+    sha256_hash(data, n, out);
+    free(data);
+    return 1;
+}
+
 int main(void)
 {
     /* ── SHA-256 (FIPS 180-4) ── */
@@ -156,6 +189,27 @@ int main(void)
         system("printf 'short' > /tmp/ut-short.pkg");
         CHK("pkg inspect short rejected", eng_pkg_inspect("/tmp/ut-short.pkg", &info, err, sizeof err) == 0);
         CHK("pkg inspect missing rejected", eng_pkg_inspect("/tmp/ut-definitely-missing.pkg", &info, err, sizeof err) == 0);
+    }
+
+    /* ── PKG کامل (§11B.1/§11D): build → inspect → extract byte-exact، و determinism ── */
+    {
+        eng_pkg_info info; char err[256] = "";
+        system("rm -rf /tmp/ut-pkg-src /tmp/ut-pkg-out && mkdir -p /tmp/ut-pkg-src/sce_sys && "
+               "printf '{\"titleName\":\"Unit App\",\"contentVersion\":\"01.000.000\"}' > /tmp/ut-pkg-src/sce_sys/param.json && "
+               "printf 'unit-eboot-bytes' > /tmp/ut-pkg-src/eboot.bin && "
+               "head -c 300000 /dev/urandom > /tmp/ut-pkg-src/data.bin");
+        CHK("pkg build", eng_pkg_build("/tmp/ut-pkg-src", "/tmp/ut1.pkg", NULL, NULL, NULL, NULL, err, sizeof err) == 1);
+        CHK("pkg inspect built valid", eng_pkg_inspect("/tmp/ut1.pkg", &info, err, sizeof err) == 1 && info.valid);
+        CHK("pkg inspect title from param.json", strstr(info.title_name, "Unit App") != NULL);
+        CHK("pkg extract", eng_pkg_extract("/tmp/ut1.pkg", "/tmp/ut-pkg-out", NULL, NULL, NULL, err, sizeof err) == 1);
+        CHK("pkg roundtrip byte-exact",
+            file_eq("/tmp/ut-pkg-src/eboot.bin", "/tmp/ut-pkg-out/eboot.bin") &&
+            file_eq("/tmp/ut-pkg-src/data.bin", "/tmp/ut-pkg-out/data.bin") &&
+            file_eq("/tmp/ut-pkg-src/sce_sys/param.json", "/tmp/ut-pkg-out/sce_sys/param.json"));
+        CHK("pkg build 2nd", eng_pkg_build("/tmp/ut-pkg-src", "/tmp/ut2.pkg", NULL, NULL, NULL, NULL, err, sizeof err) == 1);
+        uint8_t h1[32], h2[32];
+        CHK("pkg build deterministic (sha256 identical)",
+            file_sha256("/tmp/ut1.pkg", h1) && file_sha256("/tmp/ut2.pkg", h2) && !memcmp(h1, h2, 32));
     }
 
     printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);
