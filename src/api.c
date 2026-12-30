@@ -383,6 +383,32 @@ void onix_api_dispatch(onix_req_t *req)
 
     /* ---------- نصب PKG ---------- */
     if (!strcmp(req->path, "/api/install") || !strcmp(req->path, "/api/fs/install-pkg")) {
+        /* قرارداد GUI در fs/install-pkg: paths با \n جدا (چند PKG یک‌جا) */
+        char paths[16384] = "";
+        onix_form_param(req->body, "paths", paths, sizeof(paths));
+        if (paths[0]) {
+            int ids[64], nids = 0;
+            char *save = NULL, *ln = strtok_r(paths, "\n\r", &save);
+            while (ln && nids < 64) {
+                while (*ln == ' ' || *ln == '\t') ln++;
+                char *e = ln + strlen(ln);
+                while (e > ln && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) *--e = 0;
+                if (*ln) {
+                    int id = onix_install_enqueue(ln);
+                    if (id >= 0) ids[nids++] = id;
+                }
+                ln = strtok_r(NULL, "\n\r", &save);
+            }
+            if (nids > 0) {
+                size_t o = 0;
+                o += (size_t)snprintf(buf + o, sizeof(buf) - o, "{\"ok\":true,\"queued\":%d,\"ids\":[", nids);
+                for (int i = 0; i < nids; i++)
+                    o += (size_t)snprintf(buf + o, sizeof(buf) - o, "%s%d", i ? "," : "", ids[i]);
+                snprintf(buf + o, sizeof(buf) - o, "]}");
+                onix_send_json(req, 200, buf);
+            } else onix_send_error(req, 500, "install queue full");
+            return;
+        }
         char path[2048] = "";
         onix_form_param(req->body, "path", path, sizeof(path));
         if (!path[0]) { onix_send_error(req, 400, "invalid path"); return; }

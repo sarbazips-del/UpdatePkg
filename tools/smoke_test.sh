@@ -1011,6 +1011,94 @@ else
   echo "FAIL  exfat determinism"; FAIL=$((FAIL+1))
 fi
 
+
+# ── ایتراسیون ۵: پوشش مسیرهایی که smoke قبلاً نمی‌زد (ممیزی §11C) ──
+echo "== route coverage: devices/dirs/size/read/view/downloads/install (iter5) =="
+DEV=$(curl -s -m 8 "$BASE/api/devices")
+KICK=$(curl -s -m 8 -X POST "$BASE/api/devices/kick" -d "id=bogus")
+if grep -q '"list":\[' <<<"$DEV" && grep -q 'console' <<<"$DEV" && grep -q '"ok":false' <<<"$KICK"; then
+  echo "PASS  /api/devices فهرست و kick با id ناموجود خطای صادقانه"; PASS=$((PASS+1))
+else
+  echo "FAIL  devices — DEV=$DEV KICK=$KICK"; FAIL=$((FAIL+1))
+fi
+DIRS=$(curl -s -m 8 "$BASE/api/dirs?path=$TMPD")
+DSZ=$(curl -s -m 8 "$BASE/api/fs/dsz?path=$TMPD/fsroot/game")
+SZC=$(curl -s -m 8 "$BASE/api/size?path=$TMPD/fsroot/game")
+if grep -q '"roots":\[' <<<"$DIRS" && grep -q '"s":[1-9]' <<<"$DSZ" && grep -q '"state":"done"' <<<"$SZC" && grep -q '"files":[1-9]' <<<"$SZC"; then
+  echo "PASS  /api/dirs و fs/dsz و size (state=done) درست‌اند"; PASS=$((PASS+1))
+else
+  echo "FAIL  dirs/dsz/size — DIRS=$DIRS DSZ=$DSZ SZ=$SZC"; FAIL=$((FAIL+1))
+fi
+FRD=$(curl -s -m 8 "$BASE/api/fs/read?path=$TMPD/fsroot/file1.txt")
+FVIEW=$(curl -s -m 8 "$BASE/api/fs/view?path=$TMPD/fsroot/file1.txt")
+if grep -q 'hello onix' <<<"$FRD" && grep -q 'hello onix' <<<"$FVIEW"; then
+  echo "PASS  fs/read متن برمی‌گرداند و fs/view بایت خام فایل"; PASS=$((PASS+1))
+else
+  echo "FAIL  fs/read+view — FRD=$FRD FVIEW=$FVIEW"; FAIL=$((FAIL+1))
+fi
+FPI1=$(curl -s -m 10 "$BASE/api/fs/pkginfo?path=$TMPD/smoke.pkg")
+FPI2=$(curl -s -m 10 "$BASE/api/fs/pkginfo?path=$TMPD/pic.pkg")
+curl -s -m 10 "$BASE/api/image?path=$TMPD/pic.pkg" -o "$TMPD/img-out.bin"
+IMG404=$(curl -s -m 10 -w " %{http_code}" "$BASE/api/image?path=$TMPD/smoke.pkg")
+if grep -q '"icon":false' <<<"$FPI1" && grep -q '"icon":true' <<<"$FPI2" && \
+   cmp -s "$TMPD/img-out.bin" "$TMPD/pic-tree/sce_sys/icon0.png" && grep -q '404' <<<"$IMG404"; then
+  echo "PASS  fs/pkginfo icon را واقعی گزارش می‌کند و /api/image آیکون PKG را سرو می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  pkginfo icon/image — FPI1=$FPI1 FPI2=$FPI2 IMG404=$IMG404"; FAIL=$((FAIL+1))
+fi
+curl -s -m 10 "$BASE/api/fs/download?path=$TMPD/fsroot/file1.txt" -o "$TMPD/dl-out.bin"
+curl -s -m 10 "$BASE/api/fs/imgdl?image=$TMPD/det1.zip&path=a.txt" -o "$TMPD/dl2-out.bin"
+if cmp -s "$TMPD/dl-out.bin" "$TMPD/fsroot/file1.txt" && cmp -s "$TMPD/dl2-out.bin" "$TMPD/pt-img/a.txt"; then
+  echo "PASS  fs/download و fs/imgdl بایت دقیق فایل را دانلود می‌کنند"; PASS=$((PASS+1))
+else
+  echo "FAIL  downloads"; FAIL=$((FAIL+1))
+fi
+IPK=$(curl -s -m 10 -X POST "$BASE/api/fs/install-pkg" --data-urlencode "paths=$TMPD/det1.pkg
+$TMPD/det2.pkg")
+INST=""
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  INST=$(curl -s -m 8 "$BASE/api/fs/installs")
+  grep -q 'det1.pkg' <<<"$INST" && break
+  sleep 0.5
+done
+UNINST=$(curl -s -m 8 -X POST "$BASE/api/uninstall" -d "content_id=UP9999-ONIX00001_00-ONIXHUBAPP000000")
+if grep -q '"queued":2' <<<"$IPK" && grep -q 'det1.pkg' <<<"$INST" && grep -q '"ok":false' <<<"$UNINST"; then
+  echo "PASS  install-pkg چندمسیره صف می‌کند (paths) و uninstall روی host صادقانه رد می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  install-pkg/uninstall — IPK=$IPK UNINST=$UNINST"; FAIL=$((FAIL+1))
+fi
+CC1=$(curl -s -m 8 -X POST "$BASE/api/fmgetcancel")
+CC2=$(curl -s -m 8 -X POST "$BASE/api/fs/cancel")
+CC3=$(curl -s -m 8 -X POST "$BASE/api/fs/archive/batch/cancel")
+CL1=$(curl -s -m 8 -X POST "$BASE/api/imgcache/clear")
+CL2=$(curl -s -m 8 -X POST "$BASE/api/resumecache/clear")
+CL3=$(curl -s -m 8 -X POST "$BASE/api/logclear")
+XC=$(curl -s -m 15 -X POST "$BASE/api/xconv" -d "src=$TMPD/fsroot/game&out=$TMPD/xconv.zip&format=zip")
+if grep -q '"ok":true' <<<"$CC1$CC2$CC3$CL1$CL2$CL3" && grep -q '"ok":true' <<<"$XC" && [ -s "$TMPD/xconv.zip" ]; then
+  echo "PASS  cancelها و clearها پاسخ واقعی می‌دهند و xconv تبدیل انجام می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  cancels/clears/xconv — CC=$CC1$CC2$CC3 CL=$CL1$CL2$CL3 XC=$XC"; FAIL=$((FAIL+1))
+fi
+echo "== shutdown/quit روی نمونه‌ی جدا (سرور اصلی نمی‌میرد) =="
+CTRL_OK=1
+for ep in shutdown control/quit; do
+  CP=$((PORT + 7))
+  ONIX_DATA_DIR="$TMPD/data-q" ONIX_PORT=$CP ./onix-hub-host > "$TMPD/ctrl.log" 2>&1 &
+  CPID=$!
+  sleep 1
+  RESP=$(curl -s -m 5 -X POST "http://127.0.0.1:$CP/api/$ep")
+  ALIVE=0
+  for i in 1 2 3 4 5 6; do kill -0 $CPID 2>/dev/null || { ALIVE=1; break; }; sleep 0.5; done
+  [ "$ALIVE" = 1 ] || { CTRL_OK=0; echo "  $ep: process still alive"; kill $CPID 2>/dev/null; }
+  grep -q '"ok":true' <<<"$RESP" || { CTRL_OK=0; echo "  $ep resp: $RESP"; }
+  wait $CPID 2>/dev/null
+done
+if [ $CTRL_OK = 1 ]; then
+  echo "PASS  /api/shutdown و /api/control/quit پاسخ می‌دهند و پروسه خارج می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  shutdown/quit"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

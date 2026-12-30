@@ -167,6 +167,18 @@ static int pkg_extract_icon(const char *pkg_path, int pic, char *out, size_t out
         if (copy_bytes_local(cached, out)) return 1;
     }
 
+    /* tmp بین فراخوانی‌ها مشترک است (per-pid) و eng_pkg_extract مقصد را پاک
+     * نمی‌کند: کاندیدهای استخراج قبلی (مثلاً icon0 یک PKG دیگر که با pic=1
+     * سرو شده) نباید برای این PKG «پیدا» شوند — پیش از استخراج پاکشان کن. */
+    {
+        static const char *cc[] = { "sce_sys/icon0.png", "sce_sys/icon0.dds",
+                                    "sce_sys/pic0.png", "sce_sys/pic0.dds" };
+        for (int i = 0; i < 4; i++) {
+            char p[2200];
+            snprintf(p, sizeof(p), "%s/%s", tmp, cc[i]);
+            unlink(p);
+        }
+    }
     if (!eng_pkg_extract(pkg_path, tmp, "", NULL, NULL, err, sizeof(err))) return 0;
     static const char *cands_icon[] = { "sce_sys/icon0.png", "sce_sys/icon0.dds", NULL };
     static const char *cands_pic[] = { "sce_sys/pic0.png", "sce_sys/pic0.dds", NULL };
@@ -203,7 +215,7 @@ int onix_api_extra(onix_req_t *req)
         uint64_t files = 0;
         uint64_t sz = S_ISDIR(st.st_mode) ? dir_size(path, 0, &files) : (uint64_t)st.st_size;
         snprintf(buf, sizeof(buf),
-                 "{\"ok\":true,\"s\":%llu,\"bytes\":%llu,\"files\":%llu}",
+                 "{\"ok\":true,\"state\":\"done\",\"s\":%llu,\"bytes\":%llu,\"files\":%llu}",
                  (unsigned long long)sz, (unsigned long long)sz, (unsigned long long)files);
         onix_send_json(req, 200, buf);
         return 1;
@@ -278,7 +290,8 @@ int onix_api_extra(onix_req_t *req)
             /* شاید آیکون داخل PKG باشد */
             if (!strcmp(detect_kind(path, NULL), "pkg")) {
                 char icon[2048];
-                if (pkg_extract_icon(path, 0, icon, sizeof(icon))) {
+                if (pkg_extract_icon(path, 0, icon, sizeof(icon)) ||
+                    pkg_extract_icon(path, 1, icon, sizeof(icon))) {
                     send_inline(req, icon, mime_of(icon));
                     unlink(icon);
                     return 1;
@@ -366,11 +379,16 @@ int onix_api_extra(onix_req_t *req)
         char cid[96], tn[300];
         onix_json_escape(pi.content_id, cid, sizeof(cid));
         onix_json_escape(pi.title_name, tn, sizeof(tn));
+        /* icon باید از وجود واقعی icon0 بیاید، نه مقدار ثابت: GUI با آن بین
+         * /api/fs/pkgicon و /api/image انتخاب می‌کند (استخراج کش‌شونده است). */
+        char iconp[2100];
+        int has_icon = pkg_extract_icon(path, 0, iconp, sizeof(iconp));
+        if (has_icon) unlink(iconp);
         snprintf(buf, sizeof(buf),
                  "{\"ok\":true,\"contentId\":\"%s\",\"titleId\":\"%s\",\"title\":\"%s\","
-                 "\"version\":\"%s\",\"entries\":%d,\"encrypted\":%s,\"icon\":true}",
+                 "\"version\":\"%s\",\"entries\":%d,\"encrypted\":%s,\"icon\":%s}",
                  cid, pi.title_id, tn, pi.content_version, pi.entry_count,
-                 pi.encrypted ? "true" : "false");
+                 pi.encrypted ? "true" : "false", has_icon ? "true" : "false");
         onix_send_json(req, 200, buf);
         return 1;
     }
