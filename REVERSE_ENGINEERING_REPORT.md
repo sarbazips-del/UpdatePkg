@@ -1,0 +1,235 @@
+# Onix Hub v18 — Reverse-Engineering & Reconstruction Report
+
+> وضعیت سند: پس از ۸ ایتراسیون ممیزی/اصلاح/تست این مأموریت (ایتراسیون ۹ سند را نهایی می‌کند؛
+> ایتراسیون ۱۰ انتشار را انجام می‌دهد). همه‌ی اعداد این گزارش از اجرا روی همین درخت کد آمده‌اند.
+> تاريخ: 2026-12-30 · شاخه: `arena/cf4ade29-updatepkg` · PR #8
+
+## 1. خلاصه‌ی اجرایی
+
+هدف: بازسازی واقعی و قابل‌اجرای Onix Hub v18 (سرور + موتورهای فایل + قراردادهای GUI) در
+`sarbazips-del/UpdatePkg`، بدون هیچ پاسخ ثابت/نمایشی. کار روی کد موجود ریپو ادامه پیدا کرد؛
+منبع قراردادها **خودِ GUI وب داخل ریپو** (`webui/index.html`، 2,165,496 B) بود که هر فراخوانی API
+و هر فیلد پاسخی که می‌خواند از آن استخراج و با رفتار سرور تطبیق داده شد.
+
+مهم‌ترین محدودیت: **باینری‌های مرجع به دست نیامدند** (بخش ۲) — بنابراین هیچ ادعای reverse-engineering
+روی ELF/ZIP مرجع وجود ندارد و «مقایسه با مرجع» انجام نشده است (بخش ۱۳). آن‌چه ساخته و اثبات شده،
+یک پیاده‌سازی مستقل و تست‌شده از روی قرارداد GUI است.
+
+این مأموریت در قالب ۱۰ ایتراسیون کامل (ممیزی → اصلاح → بیلد → تست → کامیت → پوش) اجرا شد. دستاوردها:
+
+- ممیزی فیلدهای پاسخ GUI: ۹ فیلد گمشده پیاده‌سازی شد (`inside/dirs`، `parts/truncated`،
+  `present/hadRuntime/current`، `readonly`، `phase/phase_ms`).
+- ۲۰ مسیر GUI-فراخوانی که هیچ تستی نداشتند پیدا و پوشش داده شدند؛ سه باگ قراردادی واقعی پیدا و رفع شد
+  (از جمله `fs/install-pkg` که پارامتر `paths` را نمی‌شناخت و `icon` با مقدار ثابت `true`).
+- یک باگ موفقیت دروغین در `unpack` (وقتی مقصد فایل معمولی بود، هیچ‌چیز نوشته نمی‌شد ولی `ok:true`
+  برمی‌گشت) در هندلر و هر پنج موتور extract رفع شد، و نشت فایل موقت در `pkg_extract_icon` اصلاح شد.
+- تست واحد مستقل موتورها (`make unit`)، جاروی corruption، جاروی error-path و determinism اضافه شد.
+- بیلد PS5 از صفر تأیید شد: `onix-hub.elf` ‏9,184,592 B، sha256
+  `82d7c31a197a238a0d20b0d69fb16cb2649daa460536948f795c63e11502c7c7`.
+
+اعداد نهایی تست (بخش ۱۲): **UNIT PASS=41 FAIL=0** · **SMOKE PASS=215 FAIL=0** (عادی و ASan+UBSan، صفر گزارش).
+
+## 2. مشخصات فایل‌های مرجع و وضعیت دریافت
+
+| فایل | اندازه‌ی اعلامی در متادیتای ریلیز | sha256 اعلامی در متادیتای ریلیز | وضعیت |
+|---|---|---|---|
+| `onix-hub.elf` (abasow/onix-hub v18) | 12,758,744 B | `a7d726767f8e275ae1dc55cf60c3df6b89549b76b70594fe3b62cf9f2da77768` | **دریافت نشد** |
+| `PPSA01959.zip` | 28,051,066 B | `5aeb0794b714aaa91918d268b215e9611e9adbbe53e8c1cb2fd350d387a9d9d0` | **دریافت نشد** |
+
+تلاش‌های دریافت (همه در همین محیط، شامل تلاش مجدد در هر ایتراسیون تا 2026-12-30):
+`curl` (عادی و `--http1.1`)، Python urllib، و `gh release download` — همه در اتصال TLS به
+`release-assets.githubusercontent.com:443` با `curl (35) OpenSSL SSL_ERROR_SYSCALL` شکست خوردند.
+در مقابل `api.github.com` کار می‌کند (متادیتای ریلیز خوانده شد؛ اعداد بالا از همان‌جا هستند و چون فایلی
+در دست نیست **تأیید نشده‌اند**). طبقه‌بندی مانع: دسترسی/شبکه (TLS به asset host)، نه ابزار یا کد.
+طبق سیاست مأموریت: هیچ تحلیلی روی باینری مرجع ادعا نمی‌شود و کار مستقل ادامه یافت.
+
+## 3. نتایج بررسی ELF مرجع
+
+**هیچ بررسی‌ای روی ELF مرجع انجام نشده است** چون فایل دریافت نشد (بخش ۲). برای جلوگیری از هرگونه
+ابهام: headerها، سگمنت‌ها، سیمبل‌ها، ایمپورت‌ها و دی‌کامپایلِ باینری `abasow/onix-hub` در این کار وجود ندارد.
+
+تنها ELF بررسی‌شده، خروجی خودمان است (§11): هدر ELF معتبر، `EI_OSABI=9` (FreeBSD)، و ایمپورت‌های
+`SceHttp2*` (CreateTemplate/CreateRequestWithURL/SendRequest/GetStatusCode/ReadData/
+GetAllResponseHeaders/DeleteRequest/DeleteTemplate) و لینک `-lSceSsl` در `.dynsym` تأیید شد.
+
+## 4. نتایج بررسی ZIP مرجع
+
+`PPSA01959.zip` نیز دریافت نشد؛ استخراج امن و ممیزی فایل‌به‌فایل آن انجام نشده است.
+منبع رفتارشناسی ما به‌جای آن، GUI وب موجود در همین ریپوست (`webui/index.html`) که قرارداد کامل API
+(مسیرها، پارامترها، فیلدهای پاسخ، پیام‌های خطا) با ده‌ها خواندن مستقیم از کد GUI استخراج شد.
+بلاب GUI بدون تغییر محتوایی و با همان سازوکار قبلی (`tools/embed_gui.py` → `src/embed_gui_blob.c`) جاسازی می‌شود.
+
+## 5. فهرست قابلیت‌های شناسایی‌شده (از قرارداد GUI)
+
+- سیستم job زنده: status/hold/cancel، درصد و مرحله، رویدادهای patch (phase 1–10)، ژورنال resume و کش تصویر.
+- ساخت/استخراج: build و unpack و batch برای PKG، exFAT، ZIP، RAR، پک‌های LZ4/ZSTD؛ تبدیل (xconv/convert).
+- patch محتوا: patchmap (exact/prefix/by-name fallback، tops)، اعمال patch روی dir/exFAT/ZIP/PKG با dry/strict/exact/addroot.
+- ویرایش داخل آرشیو (fmop): rename/delete/mkdir داخل exFAT/ZIP/PKG با بازسازی و جایگزینی اتمیک؛ RAR فقط‌خواندنی.
+- مرور آرشیو: arclist با انتخاب ریشه و فلو رمز ([PASSWORD_REQUIRED])، مرور فایل PKG/PFS، آیکون (icon0/pic0).
+- فایل‌منیجر: ls (عادی/fast)، opها (کپی/حذف/تغییرنام/……)، اندازه‌ی پوشه (dsz/size)، خواندن متن، پیش‌نمایش، دانلود فایل و فایل داخل ایمیج.
+- نصب/حذف عنوان: صف نصب (تکی و چندتایی با `paths`)، فهرست نصب‌ها، uninstall با content_id.
+- سرویس به‌روزرسانی: چک/feed/دانلود/نصب و autoload (https فقط روی PS5 — بخش ۱۴).
+- DLC build با یادداشت صادقانه برای `dlcemu`؛ playgo (زبان‌ها به‌صورت ماسک)؛ lz4trace؛ lz4runtime (قرارداد present/hadRuntime/current).
+- دستگاه‌ها و جفت‌سازی: فهرست devices، kick؛ تنظیمات؛ خاموشی/خروج (shutdown، control/quit).
+
+## 6. جدول مقایسه با UpdatePkg (وضعیت هر قابلیت)
+
+| قابلیت | وضعیت |
+|---|---|
+| job status/hold/cancel + dump زنده‌ی خط‌ها | بازسازی شد — تست‌شده روی host |
+| build/unpack/batch (pkg/exfat/zip/lz4/zstd) با cancel | بازسازی شد — تست‌شده روی host |
+| patchmap (exact/prefix/by-name fallback/tops) و patchstatus با phase | بازسازی شد — تست‌شده روی host |
+| اعمال patch روی dir/exFAT (و ZIP/PKG با مسیر rebuild کدشده) | بازسازی شد — dir/exFAT تست‌شده؛ ZIP/PKG در مسیر کد موجود است |
+| fmop داخل exFAT/ZIP/PKG (extract→edit→rebuild→verify→replace) | بازسازی شد — هر سه فرمت تست‌شده |
+| arclist (inside/dirs + [PASSWORD_REQUIRED]) | بازسازی شد — تست‌شده |
+| staleparts (فهرست فقط‌خواندنی پارت‌ها) | بازسازی شد — تست‌شده |
+| pkgicon pic0/icon0، fs/pkginfo با icon واقعی، /api/image | بازسازی شد — تست‌شده |
+| fs/ls (fast=1)، fs/op (chmod بازگشتی)، readonly از access واقعی | بازسازی شد — تست‌شده |
+| download/imgdl (بایت دقیق + Content-Disposition) | بازسازی شد — تست‌شده |
+| install queue و uninstall | صف واقعی؛ اجرای نصب روی host صادقانه خطا می‌دهد (PS5-only)، روی سخت‌افزار تأییدنشده |
+| update service (http همه‌جا؛ https روی PS5 با SceHttp2) | پیاده‌سازی واقعی؛ PS5 تأیید سخت‌افزاری نشده |
+| dlcbuild با note برای dlcemu | build واقعی؛ برداشتن dlcemu بازتولید نشده (صادقانه note می‌شود) |
+| LZ4/ZSTD | واقعی — فرمت کانتینر مستند خودمان (ONIXLZP1/ONIXZSP1)؛ سازگار با AMPR اختصاصی اصلی نیست |
+| Oodle / AMPR اختصاصی | بازتولید نشده — هیچ ادعای byte-identical |
+| زنجیره‌ی فریم‌به‌فریم patch (repack/lih/lih*) | بازتولید نشده — پارامترها parse و صادقانه «ignored» لاگ می‌شوند |
+| خواندن NTFS/UFS2/FFPKG | ناموجود (NTFS فقط از طریق mountهای لودر PS5 در دسترس است، نه موتور فایل) |
+| خروجی PKG | فقط پروفایل دیباگ (بدون کلیدهای retail امضا ممکن نیست) |
+| تست روی سخت‌افزار PS5 | انجام نشده (دستگاه در دسترس نیست) |
+
+## 7. قابلیت‌های بازسازی/اصلاح‌شده در این مأموریت (ایتراسیون ۱ تا ۸)
+
+1. **ممیزی فیلدهای پاسخ** — `arclist`، `staleparts`، `lz4runtime`، `fmls.readonly` (RAR)، `patchstatus phase/phase_ms`.
+2. **تست واحد موتورها** (§11B) — `tests/unit_engines.c` + هدف `make unit` + قدم CI: هش‌های FIPS، AES-128 با بردار رسمی
+   FIPS-197، AES-XTS با اوراکل لایه‌ای (بردار حفظی غلط بود؛ موتور درست اثبات شد)، LZ4/ZSTD، ZIP واقعی، لبه‌های PKG/exFAT.
+3. **جاروی corruption** — PKG بریده/مجیک‌خراب/خالی، ZIP نیم‌بریده، exFAT نیم‌بریده و RAR زباله‌ای: همه خطای صادقانه، سرور زنده.
+4. **determinism** (§11D) — build تکراری PKG/ZIP/exFAT بایت‌به‌بایت یکسان (در unit و smoke قفل شد).
+5. **پوشش مسیرها** (§11C) — ۲۰ مسیر تست‌نشده پوشش داده شدند و سه باگ قراردادی رفع شد:
+   `fs/install-pkg` (پارامتر `paths`)، `fs/pkginfo.icon` (مقدار واقعی به‌جای ثابت)، `/api/size` (`state:"done"`).
+   همچنین باگ نشت tmp در `pkg_extract_icon` (آیکون PKG قبلی برای PKG بی‌آیکون «پیدا» می‌شد) اصلاح شد.
+6. **readonly واقعی در fs/ls** از پروب `access(W_OK)` + تأیید کامل ASan ایتراسیون‌های ۱–۶.
+7. **رفع موفقیت دروغین unpack** (§12) — مقصدِ فایل‌معمولی در هندلر و هر پنج موتور extract رد می‌شود؛
+   خطای نوشتن فایل در `eng_pkg_extract` (CNT و PFS) دیگر بلعیده نمی‌شود.
+8. **تأیید بیلد PS5 از صفر** + پروب robustness پروتکل HTTP در smoke.
+
+## 8. تغییرات فایل‌به‌فایل
+
+| فایل | تغییر |
+|---|---|
+| `src/api_eng.c` | `handle_arclist` (قرارداد inside/dirs و رمز)؛ فازهای `patchstatus`؛ گارد dst در `handle_unpack` |
+| `src/api_extra.c` | `staleparts` فقط‌خواندنی؛ `size.state=done`؛ `fs/pkginfo` با icon واقعی؛ `/api/image` با fallback به pic0؛ پیش‌پاک‌سازی کاندیدهای tmp در `pkg_extract_icon` |
+| `src/api.c` | قرارداد `paths` چندمسیره در `fs/install-pkg` (enqueue هر خط + پاسخ `queued/ids`) |
+| `src/fm.c` | `readonly` واقعی در `onix_fs_ls_json` (پروب `access(W_OK)`) |
+| `src/engine/pkg.c` | گارد «مقصد پوشه نیست» در extract؛ انتشار خطای نوشتن (CNT: `wf_fail` چسبان؛ PFS: پرچم `failed` در `extract_cb`)؛ اصلاح کامنت‌های کهنه‌ی digest |
+| `src/engine/zip.c` / `rar.c` / `exfat.c` / `pack.c` | همان گارد مقصد در همه‌ی مسیرهای extract (و `pack_dir`) |
+| `tests/unit_engines.c` | **جدید** — ۴۱ چک واحد مستقل از HTTP |
+| `tools/smoke_test.sh` | بخش‌های corruption، determinism، پوشش مسیرها، readonly، error-path sweep، malformed-HTTP (‎+۲۶ چک در این مأموریت) |
+| `Makefile` | هدف `unit` (کامپایل+اجرای تست واحد) و ثبت در `.PHONY` |
+| `.github/workflows/build.yml` | قدم «Engine unit tests (§11B)» بعد از smoke |
+
+(موتورهای پایه، httpd، سیستم job و HTTPS روی PS5 در جلسات قبلی همین شاخه ساخته شده بودند و در این
+۱۰ ایتراسیون فقط در نقاط بالا دست خوردند.)
+
+## 9. زبان‌های برنامه‌نویسی
+
+- **C (gnu11)** — تمام سرور، موتورها و پلتفرم (بدون تغییر زبان؛ توجیه: ABI/PIE پیلود PS5، موتورهای موجود، و هزینه‌ی بازنویسی پرریسک).
+- **Python** — ابزارهای `tools/` (جاسازی GUI و اسکریپت‌های ممیزی یک‌بارمصرف که کامیت نشدند).
+- **Bash** — `tools/smoke_test.sh`؛ **YAML** — گردش‌کار CI.
+- زنجیره‌ی Zig (`zig cc`/`ld.lld`) فقط ابزار بیلد است؛ هیچ سورس Zigای در محصول نیست.
+
+## 10. تغییرات معماری
+
+معماری کلان ثابت ماند (یک باینری C، سرور HTTP داخلی، GUI جاسازی‌شده، موتورهای فایل مستقل در `src/engine/`).
+تغییرات این مأموریت افزایشی و لایه‌ای بودند:
+
+- لایه‌ی قرارداد: هندلرهای arclist/staleparts/lz4runtime با معنای واقعی GUI بازتعریف شدند (رفتار قبلی یا حذف می‌کرد یا فهرست خام می‌داد).
+- ماشین حالت patch یک بُعد نمایش (phase) گرفت تا رندر GUI بدون حدس کار کند.
+- لایه‌ی گارد خروجی: ابتدا در هندلر unpack و سپس در خود موتورهای extract، «مقصد باید پوشه باشد» و انتشار خطای نوشتن اجباری شد — یعنی موفقیت ساختگی از نظر ساختاری ناممکن است، نه فقط در یک مسیر.
+- تست لایه‌ای شد: واحد (بدون HTTP) زیر CI جدا از smoke یکپارچه اجرا می‌شود.
+
+## 11. نتایج بیلد
+
+| هدف | نتیجه |
+|---|---|
+| host (`make host`) | ✅ موفق |
+| unit (`make unit`) | ✅ موفق — PASS=41 (بخش ۱۲) |
+| PS5 (`rm -rf build && make ps5`) | ✅ موفق — `onix-hub.elf` ‏**9,184,592 B**، sha256 `82d7c31a197a238a0d20b0d69fb16cb2649daa460536948f795c63e11502c7c7`، ‏`EI_OSABI=9` |
+| ایمپورت‌های SceHttp2 در ELF | ✅ حاضر (`nm -D`: CreateTemplate/CreateRequestWithURL/DeleteRequest/DeleteTemplate/GetAllResponseHeaders/GetStatusCode/Init/ReadData و …) |
+| CI روی هر کامیت این مأموریت | ✅ ۸ اجرای متوالی موفق (بخش ۱۷) |
+
+بازتولید محلی:
+
+```bash
+pip install --break-system-packages -r requirements-build.txt   # ziglang در صورت نیاز
+make sdk        # دریافت ps5-payload-sdk (بار اول)
+make host && bash tools/smoke_test.sh     # PASS=215
+make unit                                  # PASS=41
+make ps5                                   # onix-hub.elf
+```
+
+## 12. نتایج تست‌ها (لایه‌ای)
+
+| لایه | نتیجه |
+|---|---|
+| واحد موتورها (`make unit`) | ✅ **PASS=41 FAIL=0** — هش‌ها با بردار FIPS (تأیید hashlib)، AES-128 ‏FIPS-197 (‎`69c4e0d8…`) و بردار کلیدصفر (‎`66e94bd4…`)، AES-XTS با مقادیر ترکیب‌دستی روی AES تأییدشده، راندتریپ LZ4/ZSTD، ZIP واقعی miniz + رد آرشیو خراب، exFAT، PKG: build→inspect→extract بایت‌دقیق + determinism + رد dst فایلی |
+| smoke روی host | ✅ **PASS=215 FAIL=0** |
+| smoke زیر ASan+UBSan | ✅ **PASS=215 FAIL=0**، صفر گزارش sanitizer |
+| corruption | ✅ ورودی‌های بریده/خراب در همه‌ی فرمت‌ها خطای صادقانه، سرور زنده |
+| error-path (§12) | ✅ پارامتر خالی/نامعتبر در build/unpack/patch/fmop/fs: ‏`ok:false`، بدون موفقیت دروغین |
+| determinism (§11D) | ✅ PKG/ZIP/exFAT: دو build پشت‌سرهم byte-identical ‏(`cmp`) |
+| robustness پروتکل | ✅ درخواست بدشکل و هدر ۱۰۰KB سرور را نمی‌خواباند |
+| روی سخت‌افزار PS5 | ⏳ انجام نشده — دستگاه در دسترس نیست؛ تست host جای تست PS5 جا زده نشده است |
+
+## 13. مقایسه‌ی خروجی با مرجع
+
+**انجام نشده است** — فایل‌های مرجع دریافت نشدند (بخش ۲)، پس هیچ ادعای «خروجی برابر مرجع» یا شباهت باینری وجود ندارد.
+نزدیک‌ترین شواهد موجود و صادقانه:
+
+- determinism داخلی: خروجی‌های خودمان روی build تکراری بایت‌یکسان‌اند (§12) — این «قابل‌بازتولید بودن» است، نه برابر بودن با مرجع.
+- roundtrip بایت‌دقیق نسبت به ورودی خودمان (PKG/ZIP/exFAT/LZ4/ZSTD و patch).
+- قراردادهای GUI (که تنها مرجع رفتاری در دسترس بود) فیلدبه‌فیلد تطبیق داده شدند (§۵ و §۷).
+
+## 14. محدودیت‌های باقی‌مانده (صریح)
+
+1. **زنجیره‌ی فریم‌به‌فریم patch بازتولید نشده**: پارامترهای `repack`/`lih*` خوانده و با لاگ «ignored» رد می‌شوند؛ `dlcemu` فقط به‌صورت یادداشت صادقانه در build ثبت می‌شود (برداشتن امولاتور انجام نمی‌شود).
+2. **AMPR اختصاصی و Oodle بازتولید نشده‌اند**؛ فرمت LZ4/ZSTD ما کانتینر مستند و رفت‌وبرگشت‌پذیر خودمان است و ادعای سازگاری بایتی با AMPR اصلی ندارد.
+3. **خواندن NTFS/UFS2/FFPKG وجود ندارد** (NTFS فقط از مسیر mountهای لودر روی کنسول در دسترس است، نه موتور فایل).
+4. **خروجی PKG فقط پروفایل دیباگ** است؛ امضای retail بدون کلیدهای کنسول ممکن نیست.
+5. **HTTPS روی host وجود ندارد** (دانلود https روی host خطای صادقانه‌ی «no TLS» می‌دهد)؛ روی PS5 با SceHttp2 پیاده شده ولی روی سخت‌افزار تأیید نشده (بخش ۱۵).
+6. **باینری‌های مرجع در دسترس نیستند** (§۲) — هر مقایسه/دیفرانسیل با اصل ممکن نشد.
+7. پروب `readonly` با ‏`access(W_OK)` بهترین تلاش صادقانه است؛ روی رسانه‌های خاص PS5 ممکن است با رفتار mount تفاوت داشته باشد.
+
+## 15. موارد تأییدنشده
+
+- اجرای روی سخت‌افزار PS5 (همه‌ی مسیرها): بیلد و لینک تأیید شده، اجرا روی کنسول **نه**.
+- فراخوانی‌های `sceHttp2SetAutoRedirect`/`sceHttp2GetAllResponseHeaders` بر اساس پروتوتایپ‌های نمونه‌ی رسمی SDK نوشته شده‌اند؛ لینک موفق است ولی رفتار runtime روی کنسول دیده نشده.
+- رفتار باینری مرجع در همه‌ی موارد بالا (چون فایل‌ها نیستند)؛ از جمله اینکه آیا GUI روی کنسول واقعی ما را با همان فیلدها صدا می‌زند (قرارداد از روی سورس GUI استخراج شده، نه از اجرای زنده‌ی مرجع).
+
+## 16. لینک کامیت‌ها (این مأموریت، روی PR #8)
+
+- ایتراسیون ۱ — `2952f4ca6089d952f99022262cf5b52fae673dd4`: https://github.com/sarbazips-del/UpdatePkg/commit/2952f4ca6089d952f99022262cf5b52fae673dd4
+- ایتراسیون ۲ — `bec1a87f8fcac4402b02fc64680c2861e0361d72`: https://github.com/sarbazips-del/UpdatePkg/commit/bec1a87f8fcac4402b02fc64680c2861e0361d72
+- ایتراسیون ۳ — `672ccdca77ca8300f89004b007d56f5e1acf3a90`: https://github.com/sarbazips-del/UpdatePkg/commit/672ccdca77ca8300f89004b007d56f5e1acf3a90
+- ایتراسیون ۴ — `1942046ba86752fac191095751f37faf2b6f68a6`: https://github.com/sarbazips-del/UpdatePkg/commit/1942046ba86752fac191095751f37faf2b6f68a6
+- ایتراسیون ۵ — `981c34446a7d38dcf359bb4776304f19672b2b89`: https://github.com/sarbazips-del/UpdatePkg/commit/981c34446a7d38dcf359bb4776304f19672b2b89
+- ایتراسیون ۶ — `75be0acb1ce02bc3bfc739350f7aaeb0eb065794`: https://github.com/sarbazips-del/UpdatePkg/commit/75be0acb1ce02bc3bfc739350f7aaeb0eb065794
+- ایتراسیون ۷ — `a98a778bf11d0594cecbee977a829c1d57e92a2f`: https://github.com/sarbazips-del/UpdatePkg/commit/a98a778bf11d0594cecbee977a829c1d57e92a2f
+- ایتراسیون ۸ — `46f203252e14b44e1f5ac0086489b36984b16a54`: https://github.com/sarbazips-del/UpdatePkg/commit/46f203252e14b44e1f5ac0086489b36984b16a54
+
+## 17. لینک گردش‌کارها (CI)
+
+هر هشت اجرا موفق (`completed/success`):
+
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52793156123 (2952f4c)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52794229365 (bec1a87)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52794501111 (672ccdc)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52794699669 (1942046)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52795401804 (981c344)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52796198819 (75be0ac)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52796783715 (a98a778)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52796910475 (46f2032)
+
+## 18. لینک انتشار
+
+انتشار (release) پس از سبز شدن CI روی `main` و با تگ `v*` از گردش‌کار خود ریپو ساخته می‌شود؛
+لینک آن در کامیت مستنداتِ پس از انتشار روی `main` همین‌جا ثبت خواهد شد. تا پیش از merge شدن PR #8
+هیچ ریلیزی منتشر نشده است (انتشار فقط از بیلد واقعاً موفق — سیاست مأموریت).

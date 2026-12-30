@@ -246,7 +246,7 @@ static void scan_dir(pnode *node, const char *base, const char *rel, cntsrc_list
         }
     }
     closedir(d);
-    qsort(node->ch, (size_t)node->nch, sizeof(pnode*), pn_cmp);
+    if (node->nch > 1) qsort(node->ch, (size_t)node->nch, sizeof(pnode*), pn_cmp);  /* ch==NULL وقتی خالی است؛ مرتب‌سازی ۰/۱ عضوی بی‌اثر */
 }
 
 static void full_path(const pnode *n, char *out, size_t cap){
@@ -521,7 +521,10 @@ static int pfs_build(const char *src_dir, buf_t *out, cntsrc_list *outer, pfs_bu
                 }
                 fclose(f);
                 done += n->size;
-                if (cb) cb(done, total, "PFS: writing files", u);
+                if (cb && !cb(done, total, "PFS: writing files", u)) {
+                    free(all.v); free(fpt); free(dirs.v); free(files.v); pn_free(uroot);
+                    snprintf(err,errcap,"cancelled"); return 0;
+                }
             }
         }
         free(all.v);
@@ -816,7 +819,7 @@ int eng_pkg_inspect(const char *pkg_path, eng_pkg_info *out, char *err, size_t e
     uint8_t *d = read_whole(pkg_path, &len);
     if (!d) { snprintf(err, errcap, "cannot read file"); return 0; }
     pkg_layout L;
-    if (!pkg_detect(d, len, &L)) { free(d); snprintf(err, errcap, "not a PS5 PKG (no \\x7FFIH / \\x7FCNT / PFS superblock)"); return 0; }
+    if (!pkg_detect(d, len, &L)) { free(d); snprintf(err, errcap, "not a PS5 PKG (bad magic)"); return 0; }
     out->valid = 1;
     out->pfs_off = L.pfs_off; out->pfs_size = L.pfs_size;
     out->cnt_off = L.cnt_off; out->cnt_size = L.cnt_size;
@@ -975,7 +978,7 @@ static int mkparent(const char *path){
     return 0;
 }
 
-typedef struct { const char *dst; uint64_t nfiles, nbytes; eng_progress_cb cb; void *u; } ext_ctx;
+typedef struct { const char *dst; uint64_t nfiles, nbytes; eng_progress_cb cb; void *u; int aborted; int failed; } ext_ctx;
 static int extract_cb(const char *path, int is_dir, uint64_t size, const uint8_t *data, void *u){
     ext_ctx *ec = (ext_ctx*)u;
     char out[2048];
@@ -984,11 +987,14 @@ static int extract_cb(const char *path, int is_dir, uint64_t size, const uint8_t
     if (size && !data) return 1;
     mkparent(out);
     FILE *f = fopen(out, "wb");
-    if (!f) return 0;
+    if (!f) { ec->failed = 1; return 0; }
     if (size) fwrite(data, 1, (size_t)size, f);
     fclose(f);
     ec->nfiles++; ec->nbytes += size;
-    if (ec->cb) ec->cb(ec->nbytes, ec->nbytes, "PFS: extracting", ec->u);
+    if (ec->cb && !ec->cb(ec->nbytes, ec->nbytes, "PFS: extracting", ec->u)) {
+        ec->aborted = 1;
+        return 0;
+    }
     return 1;
 }
 
@@ -1014,6 +1020,14 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
     pkg_layout L;
     if (!pkg_detect(d, len, &L)) { free(d); snprintf(err, errcap, "not a PS5 PKG"); return 0; }
     onix_mkdirs(dst_dir);
+    int wf_fail = 0;
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
     const char *pass = (passcode && strlen(passcode) == 32) ? passcode : NULL;
 
     uint64_t coff = (L.type == PKG_T_CNT) ? 0 : L.cnt_off;
@@ -1051,6 +1065,7 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
                 }
                 FILE *f = fopen(outp, "wb");
                 if (f) { if (dsz) fwrite(payload, 1, dsz, f); fclose(f); }
+                else wf_fail = 1;
                 free(payload);
             }
             cnt_free(&c);
@@ -1070,10 +1085,26 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
                 return 0;
             }
             uint32_t ui;
-            ext_ctx ec = { dst_dir, 0, 0, cb, u };
-            if (pfs_find_uroot(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, &ui))
+            ext_ctx ec = { dst_dir, 0, 0, cb, u, 0, 0 };
+            if (pfs_find_uroot(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, &ui)) {
                 pfs_walk_dir(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, ui, "", extract_cb, &ec, 0);
+                if (ec.aborted) {
+                    free(d);
+                    snprintf(err, errcap, "cancelled");
+                    return 0;
+                }
+                if (ec.failed) {
+                    free(d);
+                    snprintf(err, errcap, "some files could not be written");
+                    return 0;
+                }
+            }
         }
+    }
+    if (wf_fail) {
+        free(d);
+        snprintf(err, errcap, "some entries could not be written");
+        return 0;
     }
     free(d);
     return 1;
@@ -1181,7 +1212,9 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
         }
     }
 
-    if (cb) cb(0, 100, "PKG: building inner PFS image", u);
+    if (cb && !cb(0, 100, "PKG: building inner PFS image", u)) {
+        snprintf(err, errcap, "cancelled"); return 0;
+    }
 
     /* ۱) ایمیج PFS داخلی */
     cntsrc_list outer = {0};
@@ -1194,7 +1227,10 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
     g_last_dirs = pr.dir_count;
     g_last_excl = 0;   /* scan_dir فقط . و .. را رد می‌کند — استثنایی ندارد [PROVEN از کد] */
 
-    if (cb) cb(30, 100, "PKG: assembling CNT container", u);
+    if (cb && !cb(30, 100, "PKG: assembling CNT container", u)) {
+        free(pfs.d); cntsrc_free(&outer);
+        snprintf(err, errcap, "cancelled"); return 0;
+    }
 
     /* ۲) entryهای CNT */
     bent_list ents = {0};
@@ -1282,11 +1318,11 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
         if (e->id == 0x0010) e_ekeys = e;
         if (e->id == 0x040A) e_imagedigs = e;
     }
-    /* general digests (0x180 بایت) — جای خالی، بعد از پرشدن هدر حساب می‌شود */
+    /* general digests (0x180 بایت) — اینجا فقط تخصیص صفر؛ محاسبه بعد از پرشدن هدر، پایین همین تابع */
     uint8_t gdig[0x180]; memset(gdig, 0, sizeof(gdig));
     w16be(gdig, 0xD256); w16be(gdig+2, 0x0100);
     if (e_gdig) { e_gdig->data = (uint8_t*)malloc(0x180); memcpy(e_gdig->data, gdig, 0x180); e_gdig->size = 0x180; }
-    /* digests: فعلاً placeholder (n×32)، بعد از چیدن همه پر می‌شود */
+    /* digest هر entry (n×32) — اینجا تخصیص صفر؛ پس از چیدمان از SHA-256 داده‌ها پر می‌شود */
     if (e_digests) { e_digests->size = (uint32_t)ents.n * 32; e_digests->data = (uint8_t*)calloc(1, e_digests->size); }
 
     for (int i = 0; i < ents.n; i++) {
@@ -1412,7 +1448,9 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
         if (boff + msz <= CNT_BLOB_SIZE) sha3_buf(h + boff, msz, h + 0x160);
     }
 
-    if (cb) cb(60, 100, "PKG: finalizing FIH image", u);
+    if (cb && !cb(60, 100, "PKG: finalizing FIH image", u)) {
+        snprintf(err, errcap, "cancelled"); goto fail;
+    }
 
     /* ۳) سرآیند FIH (0x10000، little-endian) */
     fih = (uint8_t*)calloc(1, FIH_REGION);
@@ -1438,7 +1476,9 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
     }
 
     /* ۴) مونتاژ فایل + سگمنت SI */
-    if (cb) cb(80, 100, "PKG: writing package", u);
+    if (cb && !cb(80, 100, "PKG: writing package", u)) {
+        snprintf(err, errcap, "cancelled"); goto fail;
+    }
     {
         mkparent(out_path);
         /* سگمنت SI را اول در حافظه می‌سازیم تا package_size درست شود */

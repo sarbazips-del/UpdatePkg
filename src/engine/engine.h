@@ -16,10 +16,13 @@
 #include <stdint.h>
 #include <stddef.h>
 
-typedef void (*eng_progress_cb)(uint64_t done, uint64_t total, const char *stage, void *u);
+/* Progress callback: return 1 to continue, 0 to abort the operation
+ * (the engine then stops promptly and fails with err="cancelled"). */
+typedef int (*eng_progress_cb)(uint64_t done, uint64_t total, const char *stage, void *u);
 
 /* ---------- sha3.c ---------- */
 void sha3_256(const void *data, size_t len, uint8_t out[32]);
+void sha256_hash(const void *data, size_t len, uint8_t out[32]);   /* SHA-256 (FIPS 180-4) */
 typedef struct { uint64_t st[25]; uint32_t pos; } sha3_ctx;
 void sha3_init(sha3_ctx *c);
 void sha3_update(sha3_ctx *c, const void *data, size_t len);
@@ -28,16 +31,25 @@ void sha3_final(sha3_ctx *c, uint8_t out[32]);
 /* ---------- zip.c ---------- */
 int eng_zip_list_json(const char *path, char *buf, size_t cap);
 int eng_zip_extract(const char *zip_path, const char *dst_dir, char *err, size_t errcap);
+int eng_zip_extract_cb(const char *zip_path, const char *dst_dir, eng_progress_cb cb, void *u,
+                       char *err, size_t errcap);
 int eng_zip_create(const char *src_dir, const char *zip_path, char *err, size_t errcap);
 int eng_zip_create_lvl(const char *src_dir, const char *zip_path, int level,
                        char *err, size_t errcap);   /* level: MZ_DEFAULT یا 0..9 */
+int eng_zip_create_lvl_cb(const char *src_dir, const char *zip_path, int level,
+                          eng_progress_cb cb, void *u, char *err, size_t errcap);
 int eng_zip_verify(const char *zip_path, char *err, size_t errcap);  /* CRC بازخوانی */
 int eng_zip_create_list(const char *base_dir, const char *names_nl,
                         const char *zip_path, char *err, size_t errcap);
+int eng_zip_create_list_cb(const char *base_dir, const char *names_nl,
+                           const char *zip_path, eng_progress_cb cb, void *u,
+                           char *err, size_t errcap);
 
 /* ---------- rar.c ---------- */
 int eng_rar_list_json(const char *path, char *buf, size_t cap);
 int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t errcap);
+int eng_rar_extract_cb(const char *rar_path, const char *dst_dir, eng_progress_cb cb, void *u,
+                       char *err, size_t errcap);
 
 /* ---------- exfat.c ---------- */
 int eng_exfat_build(const char *src_dir, const char *img_path, const char *label,
@@ -46,6 +58,8 @@ int eng_exfat_list_json(const char *img_path, const char *inner_dir, char *buf, 
 int eng_exfat_extract(const char *img_path, const char *inner, const char *dst_path,
                       char *err, size_t errcap);
 int eng_exfat_probe(const char *img_path);
+int eng_exfat_extract_tree(const char *img_path, const char *dst_dir,
+                           eng_progress_cb cb, void *u, char *err, size_t errcap);
 
 /* ---------- pack.c (LZ4/ZSTD) ---------- */
 typedef enum { ENG_PACK_LZ4, ENG_PACK_ZSTD } eng_pack_kind;
@@ -54,7 +68,9 @@ int eng_pack_dir(const char *src_dir, const char *dst_dir, eng_pack_kind kind, i
 int eng_unpack_dir(const char *src_dir, const char *dst_dir,
                    eng_progress_cb cb, void *u, char *err, size_t errcap);
 int eng_pack_detect(const char *dir);   /* 0=none 1=LZ4 2=ZSTD */
-int eng_pack_verify(const char *dir, char *err, size_t errcap);  /* رمزگشایی همه‌ی frameها */
+int eng_pack_verify(const char *dir, char *err, size_t errcap);
+int eng_pack_stats(const char *dir, uint64_t *files, uint64_t *frames,
+                     uint64_t *observed, uint64_t *bytes);  /* رمزگشایی همه‌ی frameها */
 
 /* ---------- pkg.c ---------- */
 typedef struct {

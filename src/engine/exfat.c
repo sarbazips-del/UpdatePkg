@@ -191,11 +191,13 @@ typedef struct {
     uint8_t *bitmap;           /* یک بیت بر کلاستر */
     uint64_t written, total;
     eng_progress_cb cb; void *u;
+    int aborted;
 } exw;
 
-static void cb_prog(exw *w, const char *stage)
+static int cb_prog(exw *w, const char *stage)
 {
-    if (w->cb) w->cb(w->written, w->total, stage, w->u);
+    if (w->cb && !w->cb(w->written, w->total, stage, w->u)) { w->aborted = 1; return 0; }
+    return 1;
 }
 
 static void exw_write_cluster(exw *w, uint32_t cl, const void *data, size_t len)
@@ -455,9 +457,10 @@ int eng_exfat_build(const char *src_dir, const char *img_path, const char *label
         stk[sph].n = &root;
         snprintf(stk[sph].path, sizeof(stk[sph].path), "%s", src_dir);
         sph++;
-        while (sph) {
+        while (sph && !w.aborted) {
             fr cur = stk[--sph];
             for (fnode *f = cur.n->child; f; f = f->sibling) {
+                if (w.aborted) break;
                 char full[2048];
                 snprintf(full, sizeof(full), "%s/%s", cur.path, f->name);
                 if (f->is_dir) {
@@ -479,7 +482,7 @@ int eng_exfat_build(const char *src_dir, const char *img_path, const char *label
                     memset(cbuf, 0, cluster_size);
                     size_t got = fread(cbuf, 1, want, src);
                     exw_write_cluster(&w, cl, cbuf, cluster_size);
-                    cb_prog(&w, "writing");
+                    if (!cb_prog(&w, "writing")) break;
                     cl++;
                     left -= got ? got : want;
                     if (got < want) break;
@@ -489,6 +492,14 @@ int eng_exfat_build(const char *src_dir, const char *img_path, const char *label
             }
         }
         free(stk);
+    }
+    if (w.aborted) {
+        fclose(w.f);
+        remove(img_path);
+        free(w.bitmap);
+        tree_free(root.child);
+        snprintf(err, errcap, "cancelled");
+        return 0;
     }
 
     /* --- نوشتن bitmap --- */
@@ -722,7 +733,7 @@ static int parse_dir(const uint8_t *buf, uint64_t len, ex_entry **out, int *coun
     }
     *out = arr;
     *count = n;
-    return 0;
+    return 1;   /* اصلاح: قبلاً 0 برمی‌گرداند و استخراج درختی را همیشه رد می‌کرد */
 }
 
 /* پیدا کردن entry با مسیر داخلی (مثل "a/b/c") */
@@ -841,5 +852,163 @@ int eng_exfat_extract(const char *img_path, const char *inner, const char *dst_p
     fclose(out);
     fclose(r.f);
     if (left) { snprintf(err, errcap, "image truncated"); return 0; }
+    return 1;
+}
+
+/* استخراج کل درخت ایمیج به پوشه — مسیر فراخوان‌های unpack/batch/patch.
+ * قبلاً این فراخوان‌ها از eng_exfat_extract (تک‌فایل) با شرط >=0 استفاده
+ * می‌کردند که خطای «is a folder» را موفقیت حساب می‌کرد و هیچ‌چیز استخراج
+ * نمی‌شد؛ این تابع جای درست آن است و ایمیج بریده را هم رد می‌کند. */
+typedef struct {
+    exrd *r;
+    const char *dst;
+    uint64_t done, total;
+    eng_progress_cb cb;
+    void *u;
+    int aborted;
+} extree_t;
+
+/* فهرست entryهای یک دایرکتوری داخل ایمیج (rel: "" برای ریشه) — 1 یعنی ok */
+static int exfat_list_internal(exrd *r, const char *rel, ex_entry **out, int *count)
+{
+    ex_entry dir;
+    dir.is_dir = 1;
+    dir.first_cl = r->root_cl;
+    if (rel && rel[0] && strcmp(rel, "/")) {
+        if (!find_entry(r, rel, &dir) || !dir.is_dir) return 0;
+    }
+    uint64_t dlen = 0;
+    uint8_t *dbuf = read_dir_chain(r, dir.first_cl, &dlen);
+    if (!dbuf) return 0;
+    int ok = parse_dir(dbuf, dlen, out, count);
+    free(dbuf);
+    return ok;
+}
+
+static void exfat_tree_total(exrd *r, const char *rel, uint64_t *total, int depth)
+{
+    if (depth > 24) return;
+    ex_entry *ents = NULL;
+    int cnt = 0;
+    if (!exfat_list_internal(r, rel, &ents, &cnt)) return;
+    for (int i = 0; i < cnt; i++) {
+        if (ents[i].is_dir) {
+            char sub[2048];
+            if (rel[0]) snprintf(sub, sizeof(sub), "%s/%s", rel, ents[i].name);
+            else snprintf(sub, sizeof(sub), "%s", ents[i].name);
+            exfat_tree_total(r, sub, total, depth + 1);
+        } else {
+            *total += ents[i].size;
+        }
+    }
+    free(ents);
+}
+
+static int exfat_write_entry(extree_t *x, const ex_entry *e, const char *dst_path)
+{
+    FILE *out = fopen(dst_path, "wb");
+    if (!out) return 0;
+    uint64_t left = e->size;
+    uint32_t cl = e->first_cl;
+    uint8_t *cbuf = (uint8_t *)malloc(x->r->cluster_size);
+    if (!cbuf) { fclose(out); return 0; }
+    uint32_t guard = 0;
+    int ok = 1;
+    while (left && cl >= 2 && cl < 0xFFFFFFF0u && guard++ < 4000000) {
+        if (read_cluster(x->r, cl, cbuf) != 0) { ok = 0; break; }
+        size_t take = left < x->r->cluster_size ? (size_t)left : x->r->cluster_size;
+        if (fwrite(cbuf, 1, take, out) != take) { ok = 0; break; }
+        left -= take;
+        cl = e->no_fat_chain ? cl + 1 : exrd_fat_next(x->r, cl);
+    }
+    free(cbuf);
+    fclose(out);
+    if (left) ok = 0;
+    return ok;
+}
+
+static int exfat_extract_rec(extree_t *x, const char *rel, int depth)
+{
+    if (depth > 24 || x->aborted) return 0;
+    ex_entry *ents = NULL;
+    int cnt = 0;
+    if (!exfat_list_internal(x->r, rel, &ents, &cnt)) return 0;
+    int ok = 1;
+    for (int i = 0; i < cnt && ok && !x->aborted; i++) {
+        char subrel[2048], full[4096];
+        if (rel[0]) snprintf(subrel, sizeof(subrel), "%s/%s", rel, ents[i].name);
+        else snprintf(subrel, sizeof(subrel), "%s", ents[i].name);
+        snprintf(full, sizeof(full), "%s/%s", x->dst, subrel);
+        /* محافظت مسیر: نام از خود ایمیج آمده — ../ و / اول را رد کن */
+        if (strstr(subrel, "..") || ents[i].name[0] == '/') continue;
+        if (ents[i].is_dir) {
+            onix_mkdirs(full);
+            if (!exfat_extract_rec(x, subrel, depth + 1)) ok = 0;
+        } else {
+            if (!exfat_write_entry(x, &ents[i], full)) { ok = 0; break; }
+            x->done += ents[i].size;
+            if (x->cb && !x->cb(x->done, x->total, "exFAT extracting", x->u)) {
+                x->aborted = 1;
+                ok = 0;
+            }
+        }
+    }
+    free(ents);
+    return ok;
+}
+
+int eng_exfat_extract_tree(const char *img_path, const char *dst_dir,
+                           eng_progress_cb cb, void *u, char *err, size_t errcap)
+{
+    exrd r;
+    if (!exrd_open(&r, img_path)) {
+        snprintf(err, errcap, "not an exFAT image");
+        return 0;
+    }
+    /* ایمیج بریده: خوشه‌ی ریشه باید داخل فایل باشد */
+    uint64_t root_off = 0;
+    exrd_cluster_off(&r, r.root_cl, &root_off);
+    fseeko(r.f, 0, SEEK_END);
+    long fsz = (long)ftell(r.f);
+    if (fsz < 0 || root_off + 512 > (uint64_t)fsz) {
+        fclose(r.f);
+        snprintf(err, errcap, "truncated exFAT image");
+        return 0;
+    }
+    uint64_t probe_len = 0;
+    uint8_t *probe = read_dir_chain(&r, r.root_cl, &probe_len);
+    free(probe);
+    if (probe_len == 0) {
+        fclose(r.f);
+        snprintf(err, errcap, "truncated exFAT image (unreadable root directory)");
+        return 0;
+    }
+    uint64_t total = 0;
+    exfat_tree_total(&r, "", &total, 0);
+    onix_mkdirs(dst_dir);
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
+    extree_t x;
+    memset(&x, 0, sizeof(x));
+    x.r = &r;
+    x.dst = dst_dir;
+    x.total = total;
+    x.cb = cb;
+    x.u = u;
+    int ok = exfat_extract_rec(&x, "", 0);
+    fclose(r.f);
+    if (x.aborted) {
+        snprintf(err, errcap, "cancelled");
+        return 0;
+    }
+    if (!ok) {
+        snprintf(err, errcap, "exFAT extract failed (corrupt or truncated image)");
+        return 0;
+    }
     return 1;
 }

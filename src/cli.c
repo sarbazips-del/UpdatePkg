@@ -167,11 +167,11 @@ typedef struct {
     int stage2_logged, stage3_logged;
 } cli_prog;
 
-static void cli_cb(uint64_t done, uint64_t total, const char *stage, void *u)
+static int cli_cb(uint64_t done, uint64_t total, const char *stage, void *u)
 {
     (void)done; (void)total;
     cli_prog *p = (cli_prog *)u;
-    if (!stage) return;
+    if (!stage) return 1;
     /* نگاشت فازهای موتور به پیام‌های مرحله‌ای مرجع [INFERRED برابری فاز]:
      *  "PKG: building inner PFS image" = تولید نگاشت فایل‌ها (مرحله 2) */
     if (!p->stage2_logged && strstr(stage, "building inner PFS")) {
@@ -182,6 +182,7 @@ static void cli_cb(uint64_t done, uint64_t total, const char *stage, void *u)
         onix_log("stage 3/3 PKG container");
         p->stage3_logged = 1;
     }
+    return 1;
 }
 
 static int cli_build(const cli_cfg *c)

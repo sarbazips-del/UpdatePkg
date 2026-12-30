@@ -17,6 +17,7 @@ TP_SRCS  := third_party/miniz/miniz.c third_party/lz4/lz4.c \
             third_party/lz4/lz4hc.c third_party/zstd/zstd.c
 SRCS := src/main.c src/cli.c src/util.c src/crypto.c src/notify.c src/settings.c \
         src/pair.c src/fm.c src/httpd.c src/api.c src/api_eng.c src/api_extra.c \
+        src/job.c src/installq.c src/update.c \
         src/platform_ps5.c src/home_tile.c src/ui/native_ui.c src/embed_gui_blob.c \
         $(ENG_SRCS) $(TP_SRCS)
 
@@ -25,7 +26,7 @@ HOST_CFLAGS := -O2 -Wall -Wextra -std=gnu11 -DHOST_BUILD -Isrc -Ithird_party
 PS5_CC  ?= $(PS5_SDK)/bin/prospero-clang
 PS5_CFLAGS := -O2 -Wall -std=gnu11 -DPS5_PAYLOAD -Isrc -Ithird_party
 PS5_LIBS  := -lSceVideoOut -lScePad -lSceUserService -lSceSystemService -lSceAppInstUtil \
-             -lSceIpmi
+             -lSceIpmi -lSceHttp2 -lSceSsl
 
 # ---------- PS5 toolchain selection ----------
 # The normal path is the SDK's prospero-clang wrapper. That wrapper is only
@@ -54,7 +55,7 @@ PS5_ZIG_LDFLAGS := -m elf_x86_64 -pie -T $(PS5_SDK)/ldscripts/elf_x86_64.x \
 PS5_ZIG_LIBS    := -L$(PS5_SDK)/target/lib -L$(PS5_SDK)/target/user/homebrew/lib \
                    -lc -lSceLibcInternal -lSceNet -lkernel_web $(PS5_LIBS)
 
-.PHONY: all ps5 host clean gui smoke sdk
+.PHONY: all ps5 host clean gui smoke sdk unit
 
 # ---------- بازکردن SDK داخل پروژه (sdk/ps5-payload-sdk-v0.50.zip) ----------
 sdk:
@@ -107,6 +108,11 @@ gui:
 # ---------- تست دود روی host ----------
 smoke: host
 	bash tools/smoke_test.sh
+
+# ---------- تست واحد موتورها (بدون HTTP) ----------
+unit:
+	$(HOST_CC) $(HOST_CFLAGS) tests/unit_engines.c $(ENG_SRCS) src/crypto.c src/util.c src/embed_gui_blob.c $(TP_SRCS) -o /tmp/onix_unit_engines -lpthread
+	/tmp/onix_unit_engines
 
 clean:
 	rm -f $(APP).elf $(APP)-host

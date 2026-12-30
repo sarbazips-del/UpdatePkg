@@ -17,13 +17,21 @@
 #include "engine/engine.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <errno.h>
+#include <pthread.h>
+
+/* اعلان جلو برای وضعیت عملیات فایل‌منیجر (تعریف کامل پایین‌تر، قبل از onix_fs_op) */
+static void fsjob_add_done(uint64_t n);
+static int fsjob_cancelled(void);
+static void fsjob_set_total(uint64_t t);
 
 const char *onix_data_dir(void);
 
@@ -217,7 +225,7 @@ static void fs_error_json(char *buf, size_t cap, const char *operation,
              escaped, errnum);
 }
 
-int onix_fs_ls_json(const char *path, char *buf, size_t cap)
+int onix_fs_ls_json(const char *path, int fast, char *buf, size_t cap)
 {
     if (!onix_fs_path_allowed(path)) {
         snprintf(buf, cap, "{\"ok\":false,\"error\":\"invalid path\"}");
@@ -240,18 +248,36 @@ int onix_fs_ls_json(const char *path, char *buf, size_t cap)
         char full[4096];
         snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", de->d_name);
         struct stat st;
-        if (lstat(full, &st) != 0) continue;
+        int isdir;
+        unsigned long long sz = 0;
+        long mt = 0;
+        unsigned long md = 0;
+        if (fast) {
+            /* مسیر سریع GUI: نوع از d_type، بدون stat (اندازه/زمان/مد نامعلوم=۰) */
+            unsigned char dt = de->d_type;
+            if (dt == DT_DIR) isdir = 1;
+            else if (dt == DT_REG || dt == DT_LNK) isdir = 0;
+            else if (lstat(full, &st) == 0) isdir = S_ISDIR(st.st_mode);
+            else continue;
+        } else {
+            if (lstat(full, &st) != 0) continue;
+            isdir = S_ISDIR(st.st_mode);
+            sz = isdir ? 0 : (unsigned long long)st.st_size;
+            mt = (long)st.st_mtime;
+            md = (unsigned long)(st.st_mode & 07777);
+        }
         char ne[600];
         onix_json_escape(de->d_name, ne, sizeof(ne));
         o += (size_t)snprintf(buf + o, cap - o, "%s{\"n\":\"%s\",\"d\":%s,\"s\":%llu,\"t\":%ld,\"m\":%lu}",
             first ? "" : ",", ne,
-            S_ISDIR(st.st_mode) ? "true" : "false",
-            (unsigned long long)(S_ISDIR(st.st_mode) ? 0 : st.st_size),
-            (long)st.st_mtime, (unsigned long)(st.st_mode & 07777));
+            isdir ? "true" : "false",
+            sz, mt, md);
         first = 0;
     }
     closedir(d);
-    snprintf(buf + o, cap - o, "]}");
+    /* GUI (fsRO): پوشه‌ی بدون دسترسی نوشتن → readonly=true و خاموشی ویرایش */
+    snprintf(buf + o, cap - o, "],\"readonly\":%s}",
+             access(path, W_OK) == 0 ? "false" : "true");
     return 1;
 }
 
@@ -311,9 +337,13 @@ static int copy_file(const char *src, const char *dst)
     char buf[65536];
     size_t n;
     int rc = 0;
-    while ((n = fread(buf, 1, sizeof(buf), a)) > 0)
+    while ((n = fread(buf, 1, sizeof(buf), a)) > 0) {
         if (fwrite(buf, 1, n, b) != n) { rc = -1; break; }
+        fsjob_add_done(n);
+        if (fsjob_cancelled()) { rc = -2; break; }
+    }
     fclose(a); fclose(b);
+    if (rc == -2) remove(dst);
     return rc;
 }
 
@@ -331,6 +361,7 @@ static int copy_any(const char *src, const char *dst)
             char s2[4096], d2[4096];
             snprintf(s2, sizeof(s2), "%s/%s", src, de->d_name);
             snprintf(d2, sizeof(d2), "%s/%s", dst, de->d_name);
+            if (fsjob_cancelled()) { closedir(d); return -2; }
             if (copy_any(s2, d2) != 0) { closedir(d); return -1; }
         }
         closedir(d);
@@ -339,15 +370,163 @@ static int copy_any(const char *src, const char *dst)
     return copy_file(src, dst);
 }
 
-int onix_fs_op(const char *body, char *err, size_t errcap)
+/* ---------- وضعیت زنده‌ی عملیات فایل‌منیجر (fs/job) ----------
+ * عملیات copy/move/zip/unzip/delete در نخ جدا اجرا و با /api/fs/job
+ * گزارش می‌شوند تا GUI بتواند در حین کار لغو کند. عملیات سبک
+ * (mkdir/rename/chmod) همگام می‌مانند. */
+typedef struct {
+    pthread_mutex_t mx;
+    int running;
+    int cancel_req;
+    long finished_ms;
+    char op[24];
+    char error[512];
+    uint64_t done, total;
+    char state[16];
+} fsjob_t;
+static fsjob_t FJ = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, "", "", 0, 0, "idle" };
+
+static void fsjob_set_total(uint64_t t)
 {
-    char op[32] = "", path[2048] = "", to[2048] = "", dir[2048] = "", names[2048] = "", mode[32] = "";
+    pthread_mutex_lock(&FJ.mx);
+    FJ.total = t;
+    pthread_mutex_unlock(&FJ.mx);
+}
+static void fsjob_add_done(uint64_t n)
+{
+    pthread_mutex_lock(&FJ.mx);
+    FJ.done += n;
+    pthread_mutex_unlock(&FJ.mx);
+}
+static int fsjob_cancelled(void)
+{
+    pthread_mutex_lock(&FJ.mx);
+    int c = FJ.cancel_req;
+    pthread_mutex_unlock(&FJ.mx);
+    return c;
+}
+/* کالبک پیشرفت موتورهای zip برای عملیات فایل‌منیجر: لغو و درصد */
+int onix_fsjob_progress_cb(uint64_t done, uint64_t total, const char *stage, void *u)
+{
+    (void)stage; (void)u;
+    pthread_mutex_lock(&FJ.mx);
+    if (total > 0 && total <= 100000000000ULL) {
+        /* total بایتی: done را مستقیم بگیر؛ مصنوعی: تجمعی */
+        FJ.total = total;
+        FJ.done = done;
+    } else {
+        FJ.done = done;
+    }
+    int c = FJ.cancel_req;
+    pthread_mutex_unlock(&FJ.mx);
+    return c ? 0 : 1;
+}
+
+static uint64_t tree_total(const char *path, int depth)
+{
+    struct stat st;
+    if (depth > 32 || stat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return (uint64_t)st.st_size;
+    uint64_t tot = 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char full[4096];
+        snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
+        tot += tree_total(full, depth + 1);
+    }
+    closedir(d);
+    return tot;
+}
+
+int onix_fsjob_running(void)
+{
+    pthread_mutex_lock(&FJ.mx);
+    int r = FJ.running;
+    pthread_mutex_unlock(&FJ.mx);
+    return r;
+}
+
+long onix_fsjob_last_ms(void)
+{
+    pthread_mutex_lock(&FJ.mx);
+    long r = FJ.finished_ms;
+    pthread_mutex_unlock(&FJ.mx);
+    return r;
+}
+
+void onix_fsjob_cancel(void)
+{
+    pthread_mutex_lock(&FJ.mx);
+    if (FJ.running) FJ.cancel_req = 1;
+    pthread_mutex_unlock(&FJ.mx);
+}
+
+int onix_fsjob_json(char *out, size_t cap)
+{
+    pthread_mutex_lock(&FJ.mx);
+    char ee[1100], oe[64];
+    onix_json_escape(FJ.error, ee, sizeof(ee));
+    onix_json_escape(FJ.op, oe, sizeof(oe));
+    int n = snprintf(out, cap,
+        "{\"ok\":true,\"state\":\"%s\",\"done\":%llu,\"total\":%llu,"
+        "\"op\":\"%s\",\"error\":\"%s\"}",
+        FJ.state, (unsigned long long)FJ.done, (unsigned long long)FJ.total, oe, ee);
+    pthread_mutex_unlock(&FJ.mx);
+    return n > 0;
+}
+
+typedef struct { char *body; int result; char err[512]; } fsjob_arg_t;
+static int onix_fs_op_inner(const char *body, char *err, size_t errcap);
+
+static void *fsjob_worker(void *arg)
+{
+    fsjob_arg_t *a = (fsjob_arg_t *)arg;
+    a->result = onix_fs_op_inner(a->body, a->err, sizeof(a->err));
+    pthread_mutex_lock(&FJ.mx);
+    FJ.running = 0;
+    FJ.finished_ms = onix_now_ms();
+    if (FJ.cancel_req && !a->result) snprintf(FJ.state, sizeof(FJ.state), "cancelled");
+    else snprintf(FJ.state, sizeof(FJ.state), "%s", a->result ? "done" : "error");
+    if (!a->result) snprintf(FJ.error, sizeof(FJ.error), "%s", a->err);
+    pthread_mutex_unlock(&FJ.mx);
+    return NULL;
+}
+
+static int chmod_rf(const char *path, mode_t m)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) return -1;
+    if (chmod(path, m) != 0) return -1;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (!d) return -1;
+        struct dirent *de;
+        int rc = 0;
+        while ((de = readdir(d)) != NULL) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            char full[4096];
+            snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", de->d_name);
+            if (chmod_rf(full, m) != 0) rc = -1;
+        }
+        closedir(d);
+        return rc;
+    }
+    return 0;
+}
+
+static int onix_fs_op_inner(const char *body, char *err, size_t errcap)
+{
+    char op[32] = "", path[2048] = "", to[2048] = "", dir[2048] = "", names[2048] = "", mode[32] = "", rec[16] = "";
     onix_form_param(body, "op", op, sizeof(op));
     onix_form_param(body, "path", path, sizeof(path));
     onix_form_param(body, "to", to, sizeof(to));
     onix_form_param(body, "dir", dir, sizeof(dir));
     onix_form_param(body, "names", names, sizeof(names));
     onix_form_param(body, "mode", mode, sizeof(mode));
+    onix_form_param(body, "rec", rec, sizeof(rec));
 
     if (!strcmp(op, "mkdir")) {
         if (!onix_fs_path_writable(path)) { snprintf(err, errcap, "mkdir target is outside writable user storage"); return 0; }
@@ -387,7 +566,9 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
     if (!strcmp(op, "chmod")) {
         if (!onix_fs_path_writable(path) || is_ps5_storage_root(path)) { snprintf(err, errcap, "chmod is limited to writable user-storage files"); return 0; }
         long m = strtol(mode, NULL, 8);
-        if (chmod(path, (mode_t)m) != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
+        int recok = (rec[0] == '1' || !strcasecmp(rec, "true"));
+        int rcr = recok ? chmod_rf(path, (mode_t)m) : (chmod(path, (mode_t)m) == 0 ? 0 : -1);
+        if (rcr != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "copy") || !strcmp(op, "move")) {
@@ -420,7 +601,11 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
             snprintf(err, errcap, "a file with this name already exists");
             return 0;
         }
-        return eng_zip_create_list(dir, names, to, err, errcap);
+        {
+            int ok = eng_zip_create_list_cb(dir, names, to,
+                       (eng_progress_cb)onix_fsjob_progress_cb, NULL, err, errcap);
+            return ok;
+        }
     }
     if (!strcmp(op, "unzip")) {
         if (!path[0] || !onix_fs_path_allowed(path)) { snprintf(err, errcap, "invalid path"); return 0; }
@@ -436,7 +621,7 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
          * داده شده و شکست خورد، دلیل را صادقانه گزارش می‌کنیم. */
         char pw[256];
         onix_form_param(body, "password", pw, sizeof(pw));
-        if (eng_zip_extract(path, dst, err, errcap)) return 1;
+        if (eng_zip_extract_cb(path, dst, (eng_progress_cb)onix_fsjob_progress_cb, NULL, err, errcap)) return 1;
         if (pw[0]) {
             size_t l = strlen(err);
             snprintf(err + l, errcap - l,
@@ -446,6 +631,67 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
     }
     snprintf(err, errcap, "unknown op");
     return 0;
+}
+
+int onix_fs_op(const char *body, char *err, size_t errcap)
+{
+    char op[32] = "";
+    onix_form_param(body, "op", op, sizeof(op));
+    int heavy = !strcmp(op, "copy") || !strcmp(op, "move") || !strcmp(op, "zip") ||
+                !strcmp(op, "unzip") || !strcmp(op, "delete");
+    if (!heavy) return onix_fs_op_inner(body, err, errcap);
+
+    fsjob_arg_t *a = (fsjob_arg_t *)calloc(1, sizeof(*a));
+    if (!a) { snprintf(err, errcap, "out of memory"); return 0; }
+    a->body = strdup(body ? body : "");
+    pthread_mutex_lock(&FJ.mx);
+    if (FJ.running) {
+        pthread_mutex_unlock(&FJ.mx);
+        snprintf(err, errcap, "another file operation is running");
+        free(a->body);
+        free(a);
+        return 0;
+    }
+    FJ.running = 1;
+    FJ.cancel_req = 0;
+    FJ.done = 0;
+    FJ.total = 0;
+    FJ.error[0] = 0;
+    snprintf(FJ.op, sizeof(FJ.op), "%s", op);
+    snprintf(FJ.state, sizeof(FJ.state), "running");
+    pthread_mutex_unlock(&FJ.mx);
+
+    /* مجموع بایت برای درصد: copy/move از مبدأ، unzip/zip از آرشیو/درخت */
+    {
+        char path[2048] = "", to[2048] = "", dir[2048] = "";
+        onix_form_param(body, "path", path, sizeof(path));
+        onix_form_param(body, "to", to, sizeof(to));
+        onix_form_param(body, "dir", dir, sizeof(dir));
+        if ((!strcmp(op, "copy") || !strcmp(op, "move")) && path[0])
+            fsjob_set_total(tree_total(path, 0));
+        else if (!strcmp(op, "unzip") && path[0]) {
+            struct stat st;
+            if (stat(path, &st) == 0) fsjob_set_total((uint64_t)st.st_size);
+        } else if (!strcmp(op, "zip") && dir[0])
+            fsjob_set_total(tree_total(dir, 0));
+        else if (!strcmp(op, "delete") && path[0])
+            fsjob_set_total(tree_total(path, 0));
+    }
+
+    pthread_t th;
+    if (pthread_create(&th, NULL, fsjob_worker, a) != 0) {
+        pthread_mutex_lock(&FJ.mx);
+        FJ.running = 0;
+        snprintf(FJ.state, sizeof(FJ.state), "error");
+        pthread_mutex_unlock(&FJ.mx);
+        snprintf(err, errcap, "cannot start file worker");
+        free(a->body);
+        free(a);
+        return 0;
+    }
+    pthread_detach(th);
+    /* GUI با /api/fs/job ناظر است؛ پاسخ سریع ok */
+    return 1;
 }
 
 static void mount_space(const char *path, unsigned long long *total,

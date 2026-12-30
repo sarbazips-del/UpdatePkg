@@ -47,6 +47,10 @@ void  onix_rand_hex(char *out, size_t nbytes);   /* 2*nbytes کاراکتر + NU
 const char *onix_mime(const char *path);
 long  onix_now_ms(void);
 const char *onix_data_dir(void);
+/* استخراج JSON (util.c) — برای update feed، ژورنال resume و param.json */
+int    onix_json_get_str(const char *js, const char *key, char *out, size_t cap);
+long   onix_json_get_num(const char *js, const char *key, long dflt);
+double onix_json_get_dnum(const char *js, const char *key, double dflt);
 
 /* ---------- crypto.c (الگوریتم‌های اصلی بازسازی‌شده) ---------- */
 void onix_obf_decode(const uint8_t *src, uint8_t *dst, size_t n, uint32_t key);
@@ -72,6 +76,66 @@ int  onix_settings_save(void);
 int  onix_cli_try(int argc, char **argv);
 /* وضعیت زنده‌ی batch آرشیو (api_eng.c) — برای /api/fs/job */
 int  onix_batch_job_json(char *out, size_t cap);
+int  onix_batch_running(void);
+long onix_batch_last_ms(void);
+void onix_batch_cancel(void);
+
+/* ---------- job.c: وضعیت زنده‌ی کار موتور + ژورنال resume + کش تصویر ---------- */
+int  onix_job_begin(const char *kind, const char *reskind, const char *src, const char *dst,
+                    const char *body_raw, const char *name);
+void onix_job_finish(int ok, const char *result, const char *pkg, int error_code);
+void onix_job_mark_convert(void);   /* این job تبدیل است → در lastconv ثبت می‌شود */
+/* هسته‌ی پیشرفت: وضعیت/لاگ/مکث(hold)/لغو را مدیریت می‌کند؛ 1=ادامه 0=توقف */
+int  onix_job_progress(uint64_t done, uint64_t total, const char *stage);
+int  onix_job_running(void);
+int  onix_job_status_json(char *out, size_t cap);
+/* what: "cancel"|"hold"|"unhold"|"logclear" — 0 ok, -1 خطا (پیام در err) */
+int  onix_job_control(const char *what, char *err, size_t errcap);
+int  onix_resume_info_json(const char *source, const char *kind, char *out, size_t cap);
+int  onix_resume_latest_json(const char *kind, char *out, size_t cap);
+int  onix_resume_drop(const char *source, const char *kind);   /* 1=حذف شد 0=نبود */
+int  onix_resume_cache_stats(uint64_t *bytes, int *jobs);
+int  onix_resume_cache_clear(uint64_t *freed);                  /* -1 یعنی job در حال اجرا (409) */
+/* فهرست DLCهای شناسایی‌شده در پوشه‌ی بازی (job.c) — خروجی: مسیرها/شناسه‌ها/وجود داده */
+int  onix_dlc_list(const char *src_dir, char (*paths)[2048], char (*ids)[160], int *datas, int max);
+/* کش آیکون (imgcache) */
+int  onix_imgcache_store(const char *pkg_path, const char *icon_file);
+int  onix_imgcache_find(const char *pkg_path, char *out, size_t cap); /* 1=یافت شد */
+void onix_imgcache_stats(uint64_t *files, uint64_t *bytes);
+uint64_t onix_imgcache_clear(void);
+int  onix_imgcache_drop(const char *pkg_path);
+
+/* ---------- installq.c: صف واقعی نصب PKG ---------- */
+int  onix_install_enqueue(const char *path);       /* id یا -1 */
+int  onix_installs_json(char *out, size_t cap);
+int  onix_install_latest(char *state, size_t scap, char *detail, size_t dcap); /* 1 اگر چیزی هست */
+
+/* ---------- update.c: سرویس آپدیت (feed ارسالی مرورگر + مسیر محلی) + autoload ---------- */
+int  onix_autoload_status(int *targets, int *installed, int *missing);
+int  onix_autoload_install(int target, int *code, char *msg, size_t msgcap);
+
+/* ---------- fmget/dlstatus (httpd.c) ---------- */
+int  onix_dl_status_json(char *out, size_t cap);
+void onix_dl_request_cancel(void);
+
+/* پیشرفت عملیات فایل‌منیجر (fm.c) — برای کالبک موتورهای zip */
+int onix_fsjob_progress_cb(uint64_t done, uint64_t total, const char *stage, void *u);
+
+/* ---------- fmgetstatus (api_eng.c) ---------- */
+int  onix_fmget_status_json(char *out, size_t cap);
+void onix_fmget_request_cancel(void);
+void onix_fmget_set_progress(uint64_t done, uint64_t total);
+int  onix_fmget_progress_cb(uint64_t done, uint64_t total, const char *stage, void *u);
+
+/* ---------- patch (api_eng.c) ---------- */
+int  onix_patch_status_json(char *out, size_t cap);
+void onix_patch_request_cancel(void);
+
+/* ---------- fs/job برای عملیات فایل‌منیجر (fm.c) ---------- */
+int  onix_fsjob_json(char *out, size_t cap);
+int  onix_fsjob_running(void);
+long onix_fsjob_last_ms(void);
+void onix_fsjob_cancel(void);
 
 /* ---------- pair.c ---------- */
 typedef struct {
@@ -106,7 +170,7 @@ int  onix_pair_kick(const char *id);
 /* ---------- fm.c ---------- */
 int  onix_fs_path_allowed(const char *path);
 int  onix_fs_path_writable(const char *path);
-int  onix_fs_ls_json(const char *path, char *buf, size_t cap);
+int  onix_fs_ls_json(const char *path, int fast, char *buf, size_t cap);
 int  onix_fs_mkdir(const char *path, const char *name, char *newpath, size_t cap,
                    char *err, size_t errcap);
 int  onix_fs_op(const char *body, char *err, size_t errcap);  /* mkdir/rename/delete/chmod/copy/move */
@@ -156,5 +220,6 @@ void onix_ui_stop(void);
 
 /* ---------- api_eng.c ---------- */
 int  onix_api_engine(onix_req_t *req);
+int  onix_api_update(onix_req_t *req);              /* update.c: 1 یعنی پاسخ داده شد */
 
 #endif /* ONIX_H */

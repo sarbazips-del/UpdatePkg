@@ -59,7 +59,8 @@ static int mkdirs_for(const char *filepath)
     return 0;
 }
 
-int eng_zip_extract(const char *zip_path, const char *dst_dir, char *err, size_t errcap)
+int eng_zip_extract_cb(const char *zip_path, const char *dst_dir, eng_progress_cb cb, void *u,
+                       char *err, size_t errcap)
 {
     mz_zip_archive z;
     memset(&z, 0, sizeof(z));
@@ -68,8 +69,22 @@ int eng_zip_extract(const char *zip_path, const char *dst_dir, char *err, size_t
         return 0;
     }
     onix_mkdirs(dst_dir);
+    {
+        struct stat dst_st;
+        if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
+            return 0;
+        }
+    }
     mz_uint n = mz_zip_reader_get_num_files(&z);
-    int ok = 1;
+    uint64_t total = 0;
+    for (mz_uint i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (mz_zip_reader_file_stat(&z, i, &st) && !mz_zip_reader_is_file_a_directory(&z, i))
+            total += st.m_uncomp_size;
+    }
+    uint64_t done = 0;
+    int ok = 1, aborted = 0;
     for (mz_uint i = 0; i < n; i++) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&z, i, &st)) { ok = 0; continue; }
@@ -79,13 +94,58 @@ int eng_zip_extract(const char *zip_path, const char *dst_dir, char *err, size_t
         if (mz_zip_reader_is_file_a_directory(&z, i)) { onix_mkdirs(out); continue; }
         mkdirs_for(out);
         if (!mz_zip_reader_extract_to_file(&z, i, out, 0)) { ok = 0; continue; }
+        done += st.m_uncomp_size;
+        if (cb && !cb(done, total, "ZIP extracting", u)) { aborted = 1; break; }
     }
     mz_zip_reader_end(&z);
+    if (aborted) { snprintf(err, errcap, "cancelled"); return 0; }
     if (!ok) { snprintf(err, errcap, "zip: some entries failed to extract"); return 0; }
     return 1;
 }
 
+int eng_zip_extract(const char *zip_path, const char *dst_dir, char *err, size_t errcap)
+{
+    return eng_zip_extract_cb(zip_path, dst_dir, NULL, NULL, err, errcap);
+}
+
+typedef struct {
+    eng_progress_cb cb; void *u;
+    uint64_t done, total;
+    int aborted;
+} zw_ctx;
+
+static uint64_t zip_tree_size(const char *base, const char *rel)
+{
+    char full[2048];
+    if (rel[0]) snprintf(full, sizeof(full), "%s/%s", base, rel);
+    else snprintf(full, sizeof(full), "%s", base);
+    struct stat st;
+    if (stat(full, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return (uint64_t)st.st_size;
+    uint64_t total = 0;
+    DIR *d = opendir(full);
+    if (!d) return 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char rel2[2048];
+        if (rel[0]) snprintf(rel2, sizeof(rel2), "%s/%s", rel, de->d_name);
+        else snprintf(rel2, sizeof(rel2), "%s", de->d_name);
+        total += zip_tree_size(base, rel2);
+    }
+    closedir(d);
+    return total;
+}
+
+static int zip_add_dir_ctx(mz_zip_archive *z, const char *base, const char *rel, int level, zw_ctx *wc);
+
 static int add_dir_to_zip(mz_zip_archive *z, const char *base, const char *rel, int level)
+{
+    zw_ctx dummy = { NULL, NULL, 0, 0, 0 };
+    return zip_add_dir_ctx(z, base, rel, level, &dummy);
+}
+
+static int zip_add_dir_ctx(mz_zip_archive *z, const char *base, const char *rel, int level, zw_ctx *wc)
 {
     char full[2048];
     if (rel[0]) snprintf(full, sizeof(full), "%s/%s", base, rel);
@@ -94,6 +154,7 @@ static int add_dir_to_zip(mz_zip_archive *z, const char *base, const char *rel, 
     if (!d) return -1;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
+        if (wc->aborted) { closedir(d); return -2; }
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
         char rel2[2048];
         if (rel[0]) snprintf(rel2, sizeof(rel2), "%s/%s", rel, de->d_name);
@@ -103,11 +164,17 @@ static int add_dir_to_zip(mz_zip_archive *z, const char *base, const char *rel, 
         struct stat st;
         if (stat(full2, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
-            add_dir_to_zip(z, base, rel2, level);
+            if (zip_add_dir_ctx(z, base, rel2, level, wc) == -2) { closedir(d); return -2; }
         } else {
             if (!mz_zip_writer_add_file(z, rel2, full2, NULL, 0, level)) {
                 closedir(d);
                 return -1;
+            }
+            wc->done += (uint64_t)st.st_size;
+            if (wc->cb && !wc->cb(wc->done, wc->total, "ZIP writing", wc->u)) {
+                wc->aborted = 1;
+                closedir(d);
+                return -2;
             }
         }
     }
@@ -115,8 +182,8 @@ static int add_dir_to_zip(mz_zip_archive *z, const char *base, const char *rel, 
     return 0;
 }
 
-int eng_zip_create_lvl(const char *src_dir, const char *zip_path, int level,
-                       char *err, size_t errcap)
+int eng_zip_create_lvl_cb(const char *src_dir, const char *zip_path, int level,
+                          eng_progress_cb cb, void *u, char *err, size_t errcap)
 {
     mz_zip_archive z;
     memset(&z, 0, sizeof(z));
@@ -125,14 +192,22 @@ int eng_zip_create_lvl(const char *src_dir, const char *zip_path, int level,
         snprintf(err, errcap, "cannot create zip file");
         return 0;
     }
-    if (add_dir_to_zip(&z, src_dir, "", level) != 0 || !mz_zip_writer_finalize_archive(&z)) {
+    zw_ctx wc = { cb, u, 0, zip_tree_size(src_dir, ""), 0 };
+    int rc = zip_add_dir_ctx(&z, src_dir, "", level, &wc);
+    if (rc != 0 || !mz_zip_writer_finalize_archive(&z)) {
         mz_zip_writer_end(&z);
         remove(zip_path);
-        snprintf(err, errcap, "zip: adding files failed");
+        snprintf(err, errcap, rc == -2 ? "cancelled" : "zip: adding files failed");
         return 0;
     }
     mz_zip_writer_end(&z);
     return 1;
+}
+
+int eng_zip_create_lvl(const char *src_dir, const char *zip_path, int level,
+                       char *err, size_t errcap)
+{
+    return eng_zip_create_lvl_cb(src_dir, zip_path, level, NULL, NULL, err, errcap);
 }
 
 int eng_zip_create(const char *src_dir, const char *zip_path, char *err, size_t errcap)
@@ -178,8 +253,9 @@ int eng_zip_verify(const char *zip_path, char *err, size_t errcap)
 }
 
 /* ساخت zip از فهرست نام‌ها داخل base_dir (قرارداد GUI: op=zip با dir+names) */
-int eng_zip_create_list(const char *base_dir, const char *names_nl,
-                        const char *zip_path, char *err, size_t errcap)
+int eng_zip_create_list_cb(const char *base_dir, const char *names_nl,
+                           const char *zip_path, eng_progress_cb cb, void *u,
+                           char *err, size_t errcap)
 {
     mz_zip_archive z;
     memset(&z, 0, sizeof(z));
@@ -187,6 +263,16 @@ int eng_zip_create_list(const char *base_dir, const char *names_nl,
     if (!mz_zip_writer_init_file(&z, zip_path, 0)) {
         snprintf(err, errcap, "cannot create zip file");
         return 0;
+    }
+    /* مجموع اندازه‌ها برای درصد پیشرفت */
+    zw_ctx wc = { cb, u, 0, 0, 0 };
+    {
+        char tmp[4096]; char *sv = NULL, *tk;
+        snprintf(tmp, sizeof(tmp), "%s", names_nl ? names_nl : "");
+        for (tk = strtok_r(tmp, "\n", &sv); tk; tk = strtok_r(NULL, "\n", &sv)) {
+            while (*tk == '\r' || *tk == ' ') tk++;
+            if (*tk) wc.total += zip_tree_size(base_dir, tk);
+        }
     }
     char names[4096];
     snprintf(names, sizeof(names), "%s", names_nl ? names_nl : "");
@@ -201,17 +287,33 @@ int eng_zip_create_list(const char *base_dir, const char *names_nl,
         struct stat st;
         if (stat(full, &st) != 0) { bad = 1; break; }
         int added;
-        if (S_ISDIR(st.st_mode)) added = (add_dir_to_zip(&z, base_dir, tok, MZ_DEFAULT_COMPRESSION) == 0);
-        else added = mz_zip_writer_add_file(&z, tok, full, NULL, 0, MZ_DEFAULT_COMPRESSION);
+        if (S_ISDIR(st.st_mode)) {
+            int rc = zip_add_dir_ctx(&z, base_dir, tok, MZ_DEFAULT_COMPRESSION, &wc);
+            if (rc == -2) { bad = 2; break; }
+            added = (rc == 0);
+        } else {
+            added = mz_zip_writer_add_file(&z, tok, full, NULL, 0, MZ_DEFAULT_COMPRESSION);
+            if (added) {
+                wc.done += (uint64_t)st.st_size;
+                if (cb && !cb(wc.done, wc.total, "ZIP writing", u)) { wc.aborted = 1; bad = 2; break; }
+            }
+        }
         if (!added) { bad = 1; break; }
         any = 1;
     }
     if (bad || !any || !mz_zip_writer_finalize_archive(&z)) {
         mz_zip_writer_end(&z);
         remove(zip_path);
-        snprintf(err, errcap, bad ? "zip: an entry could not be added" : "zip: nothing to add");
+        snprintf(err, errcap, bad == 2 ? "cancelled" :
+                 bad ? "zip: an entry could not be added" : "zip: nothing to add");
         return 0;
     }
     mz_zip_writer_end(&z);
     return 1;
+}
+
+int eng_zip_create_list(const char *base_dir, const char *names_nl,
+                        const char *zip_path, char *err, size_t errcap)
+{
+    return eng_zip_create_list_cb(base_dir, names_nl, zip_path, NULL, NULL, err, errcap);
 }
