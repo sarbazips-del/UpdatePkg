@@ -789,7 +789,17 @@ static void handle_fmls(onix_req_t *req)
     if (f) { size_t n = fread(m, 1, 16, f); (void)n; fclose(f); }
 
     if (m[0]=='P' && m[1]=='K') { eng_zip_list_json(image, jb, sizeof(jb)); onix_send_json(req, 200, jb); return; }
-    if (m[0]=='R' && m[1]=='a' && m[2]=='r') { eng_rar_list_json(image, jb, sizeof(jb)); onix_send_json(req, 200, jb); return; }
+    if (m[0]=='R' && m[1]=='a' && m[2]=='r') {
+        eng_rar_list_json(image, jb, sizeof(jb));
+        /* GUI: readonly=true → پیام فقط‌خواندنی و خاموشی ویرایش داخل آرشیو */
+        char *okp = strstr(jb, "\"ok\":true");
+        if (okp) {
+            char *ins = okp + 9;
+            size_t tl = strlen(jb), il = strlen(ins);
+            if (tl + 16 < sizeof(jb)) { memmove(ins + 16, ins, il + 1); memcpy(ins, ",\"readonly\":true", 16); }
+        }
+        onix_send_json(req, 200, jb); return;
+    }
     if ((m[0]==0x7F && (m[1]=='F' || m[1]=='C')) || (m[0]==2 && m[1]==0)) {
         eng_pkg_list_json(image, jb, sizeof(jb)); onix_send_json(req, 200, jb); return;
     }
@@ -1568,6 +1578,98 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
     }
 }
 
+
+/* ── /api/arclist?path=&dir=&password= ──
+ * فهرست پوشه‌های داخل آرشیو برای انتخاب arcroot در صفحه‌ی patch (GUI):
+ * {ok, inside:<تعداد فایل زیر dir به‌صورت بازگشتی>, dirs:[{n,c}]}.
+ * آرشیو رمزدار بدون password → [PASSWORD_REQUIRED] در error (فلو GUI). */
+static int zip_is_encrypted(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    unsigned char h[30] = {0};
+    size_t n = fread(h, 1, sizeof(h), f);   /* اولین هدر محلی: GP flag در offset 6، بیت ۰ */
+    fclose(f);
+    if (n < 30) return 0;
+    if (h[0] != 'P' || h[1] != 'K' || h[2] != 3 || h[3] != 4) return 0;
+    return (h[6] & 1) ? 1 : 0;
+}
+
+static void handle_arclist(onix_req_t *req)
+{
+    char path[2048] = "", dir[2048] = "", pw[256] = "";
+    onix_qparam(req->query, "path", path, sizeof(path));
+    onix_qparam(req->query, "dir", dir, sizeof(dir));
+    onix_qparam(req->query, "password", pw, sizeof(pw));
+    if (!path[0] || !file_exists(path)) {
+        onix_send_json(req, 200, "{\"ok\":false,\"error\":\"archive not found\"}");
+        return;
+    }
+    const char *kind = patch_sniff(path);
+    if (!kind || !strcmp(kind, "dir")) {
+        onix_send_json(req, 200, "{\"ok\":false,\"error\":\"unsupported archive type\"}");
+        return;
+    }
+    if (!pw[0] && !strcmp(kind, "zip") && zip_is_encrypted(path)) {
+        onix_send_json(req, 200, "{\"ok\":false,\"error\":\"[PASSWORD_REQUIRED] encrypted archive\"}");
+        return;
+    }
+    pset_t P = {0};
+    if (!collect_paths(path, &P)) {
+        pset_free(&P);
+        if (!pw[0] && !strcmp(kind, "rar")) {
+            onix_send_json(req, 200, "{\"ok\":false,\"error\":\"[PASSWORD_REQUIRED] cannot list archive (password required?)\"}");
+            return;
+        }
+        onix_send_json(req, 200, "{\"ok\":false,\"error\":\"cannot list archive\"}");
+        return;
+    }
+    char dn[2048] = "";
+    {
+        const char *d = dir;
+        while (*d == '/') d++;
+        snprintf(dn, sizeof(dn), "%s", d);
+        size_t l = strlen(dn);
+        while (l > 0 && dn[l - 1] == '/') dn[--l] = 0;
+    }
+    size_t dl = strlen(dn);
+    long inside = 0;
+    char seen[512][256]; int scnt[512]; int nseen = 0;
+    for (int i = 0; i < P.n; i++) {
+        const char *p = P.v[i];
+        if (dl) {
+            if (strncmp(p, dn, dl) || p[dl] != '/') continue;
+            p += dl + 1;
+        }
+        inside++;
+        const char *sl = strchr(p, '/');
+        if (!sl) continue;
+        size_t tl = (size_t)(sl - p);
+        if (tl >= sizeof(seen[0])) tl = sizeof(seen[0]) - 1;
+        char top[256];
+        memcpy(top, p, tl); top[tl] = 0;
+        int k;
+        for (k = 0; k < nseen; k++) if (!strcmp(seen[k], top)) break;
+        if (k == nseen && nseen < 512) {
+            snprintf(seen[nseen], sizeof(seen[0]), "%s", top);
+            scnt[nseen] = 0;
+            k = nseen++;
+        }
+        if (k < nseen) scnt[k]++;
+    }
+    static char jb[16384];
+    size_t o = 0;
+    o += (size_t)snprintf(jb + o, sizeof(jb) - o, "{\"ok\":true,\"inside\":%ld,\"dirs\":[", inside);
+    for (int k = 0; k < nseen && o < sizeof(jb) - 700; k++) {
+        char ne[600];
+        onix_json_escape(seen[k], ne, sizeof(ne));
+        o += (size_t)snprintf(jb + o, sizeof(jb) - o, "%s{\"n\":\"%s\",\"c\":%d}", k ? "," : "", ne, scnt[k]);
+    }
+    snprintf(jb + o, sizeof(jb) - o, "]}");
+    onix_send_json(req, 200, jb);
+    pset_free(&P);
+}
+
 /* /api/patchmap?image=&patch=&flat=&arcroot= — نقشه‌ی نگاشت (فهرست‌برداری واقعی) */
 static void handle_patchmap(onix_req_t *req)
 {
@@ -1670,6 +1772,8 @@ typedef struct {
     int nlog;
     long log_ts;
     uint64_t done_bytes, total_bytes;
+    int phase;          /* مرحله‌ی نمایشی GUI: ۱..۶ (۱۰..۷ برای pkg) */
+    long phase_since;
 } patch_state_t;
 static patch_state_t PS = { .mx = PTHREAD_MUTEX_INITIALIZER, .state = "idle" };
 
@@ -1690,6 +1794,8 @@ int onix_patch_status_json(char *out, size_t cap)
         percent = (int)(PS.done_bytes * 100 / PS.total_bytes);
     if (!PS.running && !strcmp(PS.state, "done")) percent = 100;
     if (percent > 100) percent = 100;
+    long phase_ms = PS.phase ? onix_now_ms() - PS.phase_since : 0;
+    if (phase_ms < 0) phase_ms = 0;
     char ee[1300], oe[4300];
     onix_json_escape(PS.error, ee, sizeof(ee));
     onix_json_escape(PS.out_path, oe, sizeof(oe));
@@ -1705,11 +1811,11 @@ int onix_patch_status_json(char *out, size_t cap)
     }
     snprintf(logs + o, sizeof(logs) - o, "]");
     int n = snprintf(out, cap,
-        "{\"ok\":true,\"state\":\"%s\",\"percent\":%d,\"done\":%llu,\"total\":%llu,"
+        "{\"ok\":true,\"state\":\"%s\",\"percent\":%d,\"phase\":%d,\"phase_ms\":%ld,\"done\":%llu,\"total\":%llu,"
         "\"replaced\":%ld,\"added\":%ld,\"unchanged\":%ld,\"missing\":%ld,"
         "\"verified\":%s,\"dry\":%s,\"out_path\":\"%s\",\"elapsed_ms\":%ld,"
         "\"error\":\"%s\",\"log\":%s,\"log_ts\":%ld}",
-        PS.state, percent,
+        PS.state, percent, PS.phase, phase_ms,
         (unsigned long long)PS.done_bytes, (unsigned long long)PS.total_bytes,
         PS.replaced, PS.added, PS.unchanged, PS.missing,
         PS.verified ? "true" : "false", PS.dry ? "true" : "false",
@@ -1718,6 +1824,21 @@ int onix_patch_status_json(char *out, size_t cap)
     return n > 0;
 }
 
+
+static int patch_phase_for(const char *ik, int step)
+{
+    if (ik && !strcmp(ik, "pkg")) {
+        switch (step) { case 1: case 2: return 7; case 3: case 4: return 8; case 5: return 9; default: return 10; }
+    }
+    return step;
+}
+static void patch_set_phase(int ph)
+{
+    pthread_mutex_lock(&PS.mx);
+    PS.phase = ph;
+    PS.phase_since = onix_now_ms();
+    pthread_mutex_unlock(&PS.mx);
+}
 
 static void ps_log(const char *line)
 {
@@ -1933,6 +2054,7 @@ static void *patch_worker(void *arg)
     if (!pk) { snprintf(err, sizeof(err), "unsupported patch type: %s", a->patch); goto done; }
     if (!strcmp(ik, "rar")) { snprintf(err, sizeof(err), "patching a RAR image is not supported"); goto done; }
 
+    patch_set_phase(patch_phase_for(ik, 1));
     ps_log("patch: extracting image");
     if (!extract_any_local(a->image, imgw, err, sizeof(err))) goto done;
     if (patch_is_cancelled()) { snprintf(err, sizeof(err), "cancelled"); goto done; }
@@ -1941,6 +2063,7 @@ static void *patch_worker(void *arg)
     if (!strcmp(pk, "dir")) {
         patch_root = a->patch;
     } else {
+        patch_set_phase(patch_phase_for(ik, 2));
         ps_log("patch: extracting patch");
         if (!extract_any_local(a->patch, patw, err, sizeof(err))) goto done;
         if (patch_is_cancelled()) { snprintf(err, sizeof(err), "cancelled"); goto done; }
@@ -1977,6 +2100,7 @@ static void *patch_worker(void *arg)
         ps_log(ln);
     }
 
+    patch_set_phase(patch_phase_for(ik, 3));
     /* طبقه‌بندی و ساخت فهرست اقدام */
     typedef struct { char src[4096]; char rel[2048]; int act; } act_t; /* 1=replace 2=add */
     act_t *acts = NULL;
@@ -2054,6 +2178,7 @@ static void *patch_worker(void *arg)
         goto done_acts;
     }
 
+    patch_set_phase(patch_phase_for(ik, 4));
     /* اعمال جایگزینی‌ها */
     {
         uint64_t tot = 0;
@@ -2099,6 +2224,7 @@ static void *patch_worker(void *arg)
     snprintf(PS.out_path, sizeof(PS.out_path), "%s", outp);
     pthread_mutex_unlock(&PS.mx);
 
+    patch_set_phase(patch_phase_for(ik, 5));
     ps_log("patch: rebuilding output");
     if (!strcmp(ik, "dir")) {
         uint64_t done = 0, tot = tree_bytes(imgw);
@@ -2140,6 +2266,7 @@ static void *patch_worker(void *arg)
         }
     }
 
+    patch_set_phase(patch_phase_for(ik, 6));
 done_acts:
     free(acts);
 done_sets:
@@ -2205,6 +2332,7 @@ static void handle_patch(onix_req_t *req)
     PS.log_ts = onix_now_ms();
     PS.started_ms = PS.log_ts;
     PS.finished_ms = 0;
+    PS.phase = 0; PS.phase_since = PS.started_ms;
     snprintf(PS.state, sizeof(PS.state), "running");
     pthread_mutex_unlock(&PS.mx);
 
@@ -2355,6 +2483,7 @@ int onix_api_engine(onix_req_t *req)
     }
     if (!strcmp(req->path, "/api/unpack")) { handle_unpack(req); return 1; }
     if (!strcmp(req->path, "/api/fmls")) { handle_fmls(req); return 1; }
+    if (!strcmp(req->path, "/api/arclist")) { handle_arclist(req); return 1; }
     if (!strcmp(req->path, "/api/fmop")) { handle_fmop(req); return 1; }
     if (!strcmp(req->path, "/api/pkginfo")) { handle_pkginfo(req); return 1; }
     if (!strcmp(req->path, "/api/fmget")) {
@@ -2445,9 +2574,21 @@ int onix_api_engine(onix_req_t *req)
     if (!strcmp(req->path, "/api/patchmap")) { handle_patchmap(req); return 1; }
     if (!strcmp(req->path, "/api/playgo")) { handle_playgo(req); return 1; }
     if (!strcmp(req->path, "/api/lz4runtime")) {
+        char action[32] = "", rpath[2048] = "";
+        form2(req, "action", action, sizeof(action));
+        form2(req, "path", rpath, sizeof(rpath));
+        (void)rpath;
+        if (action[0] && strcmp(action, "info") && strcmp(action, "restore")) {
+            onix_send_error(req, 400, "unknown lz4runtime action");
+            return 1;
+        }
+        /* پک‌های این بیلد (ONIXLZP1/ONIXZSP1) runtime توکار ندارند؛
+         * present/hadRuntime صادقانه false و restore عملاً هیچ‌چیز برنمی‌گرداند. */
         onix_send_json(req, 200,
-            "{\"ok\":true,\"engine\":\"lz4+zstd real implementation\",\"lz4\":\"1.10.0\",\"zstd\":\"1.5.7\","
-            "\"formats\":[\"ONIXLZP1\",\"ONIXZSP1\"],\"ready\":true}");
+            "{\"ok\":true,\"present\":false,\"hadRuntime\":false,\"current\":0,"
+            "\"engine\":\"lz4+zstd real implementation\",\"lz4\":\"1.10.0\",\"zstd\":\"1.5.7\","
+            "\"formats\":[\"ONIXLZP1\",\"ONIXZSP1\"],\"ready\":true,"
+            "\"note\":\"packs built by this hub carry no embedded runtime\"}");
         return 1;
     }
     if (!strcmp(req->path, "/api/fmgetstatus")) {

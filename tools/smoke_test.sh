@@ -879,6 +879,62 @@ if grep -q '"ok":false' <<<"$C2"; then echo "PASS  unpack روی garbage خطا�
 if grep -q '"ok":false' <<<"$C3"; then echo "PASS  unpack روی zip خراب خطای تمیز می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  unpack broken zip — got: ${C3:0:120}"; FAIL=$((FAIL+1)); fi
 if grep -q '"ok":false' <<<"$C4"; then echo "PASS  unpack روی exFAT بریده خطای تمیز می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  unpack trunc — got: ${C4:0:120}"; FAIL=$((FAIL+1)); fi
 
+
+# ── ممیزی فیلدهای پاسخ: arclist / staleparts / lz4runtime / fmls.readonly / patchstatus.phase ──
+echo "== response-field audit (arclist/staleparts/lz4runtime) =="
+ARC=$(curl -s -m 10 "$BASE/api/arclist?path=$TMPD/fm.zip&dir=")
+ARC2=$(curl -s -m 10 "$BASE/api/arclist?path=$TMPD/fm.zip&dir=sub")
+if grep -q '"inside":3' <<<"$ARC" && grep -q '"n":"sub","c":1' <<<"$ARC" && \
+   grep -q '"inside":1' <<<"$ARC2" && grep -q '"dirs":\[\]' <<<"$ARC2"; then
+  echo "PASS  arclist ریشه و زیرپوشه (inside/dirs) درست است"; PASS=$((PASS+1))
+else
+  echo "FAIL  arclist — ARC=$ARC ARC2=$ARC2"; FAIL=$((FAIL+1))
+fi
+cp "$TMPD/fm.zip" "$TMPD/enc.zip"
+printf '\001' | dd of="$TMPD/enc.zip" bs=1 seek=6 count=1 conv=notrunc 2>/dev/null
+ARCE=$(curl -s -m 10 "$BASE/api/arclist?path=$TMPD/enc.zip&dir=")
+ARCEP=$(curl -s -m 10 "$BASE/api/arclist?path=$TMPD/enc.zip&dir=&password=x")
+if grep -q 'PASSWORD_REQUIRED' <<<"$ARCE" && grep -q '"inside":3' <<<"$ARCEP"; then
+  echo "PASS  arclist روی ZIP رمزدار [PASSWORD_REQUIRED] می‌دهد و با رمز عبور می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  arclist password — E=$ARCE EP=$ARCEP"; FAIL=$((FAIL+1))
+fi
+mkdir -p "$TMPD/stale-dir/sub.part"
+printf '12345' > "$TMPD/stale-dir/a.part"; printf 'zz' > "$TMPD/stale-dir/b.tmp"; printf 'x' > "$TMPD/stale-dir/keep.txt"
+ST=$(curl -s -m 10 "$BASE/api/staleparts?path=$TMPD/stale-dir")
+if grep -q '"name":"a.part","dir":false,"size":5' <<<"$ST" && grep -q '"name":"sub.part","dir":true' <<<"$ST" && \
+   ! grep -q 'keep.txt' <<<"$ST" && grep -q '"truncated":false' <<<"$ST" && grep -q '"running":' <<<"$ST"; then
+  echo "PASS  staleparts فهرست پارت‌ها را با نام/نوع/اندازه برمی‌گرداند (حذف نمی‌کند)"; PASS=$((PASS+1))
+else
+  echo "FAIL  staleparts — got: ${ST:0:260}"; FAIL=$((FAIL+1))
+fi
+for i in $(seq 1 105); do : > "$TMPD/stale-dir/f$i.part"; done
+ST2=$(curl -s -m 10 "$BASE/api/staleparts?path=$TMPD/stale-dir")
+if grep -q '"truncated":true' <<<"$ST2"; then
+  echo "PASS  staleparts با بیش از ۱۰۰ پارت truncated=true می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  staleparts truncated — got: ${ST2:0:160}"; FAIL=$((FAIL+1))
+fi
+LR=$(curl -s -m 10 -X POST "$BASE/api/lz4runtime" -d "action=info&path=$TMPD/pt-img")
+LRB=$(curl -s -m 10 -X POST "$BASE/api/lz4runtime" -d "action=bogus")
+if grep -q '"present":false' <<<"$LR" && grep -q '"hadRuntime":false' <<<"$LR" && grep -q '"ready":true' <<<"$LR" && \
+   grep -q '"ok":false' <<<"$LRB"; then
+  echo "PASS  lz4runtime قراردادی (present/hadRuntime/current) و اکشن نامعتبر خطا"; PASS=$((PASS+1))
+else
+  echo "FAIL  lz4runtime — LR=$LR LRB=$LRB"; FAIL=$((FAIL+1))
+fi
+FMLZ3=$(curl -s -m 10 -X POST "$BASE/api/fmls" -d "image=$TMPD/fm.zip")
+if ! grep -q '"readonly":true' <<<"$FMLZ3"; then
+  echo "PASS  fmls برای ZIP قابل‌ویرایش readonly نمی‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  fmls zip readonly — got: ${FMLZ3:0:200}"; FAIL=$((FAIL+1))
+fi
+if grep -q '"phase":[1-9]' <<<"$PS1" && grep -q '"phase_ms":[0-9]' <<<"$PS1"; then
+  echo "PASS  patchstatus فیلدهای phase/phase_ms دارد"; PASS=$((PASS+1))
+else
+  echo "FAIL  patchstatus phase — PS1=${PS1:0:200}"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

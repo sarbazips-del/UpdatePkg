@@ -532,29 +532,6 @@ int onix_api_extra(onix_req_t *req)
         return 1;
     }
 
-    /* /api/arclist?path=&dir=&password= — فهرست داخل آرشیو (ZIP/RAR) */
-    if (!strcmp(req->path, "/api/arclist")) {
-        char path[2048] = "", dir[2048] = "", pw[256] = "";
-        onix_qparam(req->query, "path", path, sizeof(path));
-        onix_qparam(req->query, "dir", dir, sizeof(dir));
-        onix_qparam(req->query, "password", pw, sizeof(pw));
-        if (bad_path(path)) { onix_send_error(req, 400, "invalid path"); return 1; }
-        const char *kind = detect_kind(path, NULL);
-        char listing[6144] = "";
-        int ok = 0;
-        if (!strcmp(kind, "zip")) ok = eng_zip_list_json(path, listing, sizeof(listing));
-        else if (!strcmp(kind, "rar")) ok = eng_rar_list_json(path, listing, sizeof(listing));
-        else if (!strcmp(kind, "exfat")) ok = eng_exfat_list_json(path, dir, listing, sizeof(listing));
-        else if (!strcmp(kind, "pkg")) ok = eng_pkg_list_json(path, listing, sizeof(listing));
-        if (!ok) {
-            onix_send_json(req, 200, "{\"ok\":false,\"error\":\"unsupported archive type\"}");
-            return 1;
-        }
-        /* خروجی موتورها خودش JSON با ok/entries است */
-        onix_send_json(req, 200, listing[0] ? listing : "{\"ok\":true,\"entries\":[]}");
-        return 1;
-    }
-
     /* /api/resumeinfo?src=&kind= — آیا کار نیمه‌تمامی برای ازسرگیری هست؟ */
     if (!strcmp(req->path, "/api/resumeinfo")) {
         onix_send_json(req, 200, "{\"ok\":true,\"can\":false}");
@@ -567,11 +544,16 @@ int onix_api_extra(onix_req_t *req)
         return 1;
     }
 
-    /* /api/staleparts — پاک‌سازی پارت‌های کهنه (.part/.tmp) در پوشه‌ی داده */
+    /* /api/staleparts?path= — فهرست پارت‌های کهنه (.part/.tmp) در پوشه‌ی path
+     * برای نمایش در GUI (فقط خواندنی؛ حذفی انجام نمی‌شود): {ok,parts:[{name,dir,size}],truncated,running} */
     if (!strcmp(req->path, "/api/staleparts")) {
-        char base[2048];
-        snprintf(base, sizeof(base), "%s", onix_data_dir());
-        int removed = 0;
+        char base[2048] = "";
+        onix_qparam(req->query, "path", base, sizeof(base));
+        if (!base[0]) snprintf(base, sizeof(base), "%s", onix_data_dir());
+        static char sb[16384];
+        size_t o = 0;
+        o += (size_t)snprintf(sb + o, sizeof(sb) - o, "{\"ok\":true,\"parts\":[");
+        int nparts = 0, truncated = 0, first = 1;
         DIR *d = opendir(base);
         if (d) {
             struct dirent *e;
@@ -580,14 +562,25 @@ int onix_api_extra(onix_req_t *req)
                 int stale = (l > 5 && !strcmp(e->d_name + l - 5, ".part")) ||
                             (l > 4 && !strcmp(e->d_name + l - 4, ".tmp"));
                 if (!stale) continue;
+                if (nparts >= 100) { truncated = 1; continue; }
                 char sub[2100];
                 snprintf(sub, sizeof(sub), "%s/%s", base, e->d_name);
-                if (unlink(sub) == 0) removed++;
+                struct stat st;
+                if (stat(sub, &st) != 0) continue;
+                char ne[600];
+                onix_json_escape(e->d_name, ne, sizeof(ne));
+                o += (size_t)snprintf(sb + o, sizeof(sb) - o, "%s{\"name\":\"%s\",\"dir\":%s,\"size\":%llu}",
+                    first ? "" : ",", ne, S_ISDIR(st.st_mode) ? "true" : "false",
+                    (unsigned long long)(S_ISDIR(st.st_mode) ? 0 : st.st_size));
+                first = 0;
+                nparts++;
+                if (o >= sizeof(sb) - 700) break;
             }
             closedir(d);
         }
-        snprintf(buf, sizeof(buf), "{\"ok\":true,\"removed\":%d}", removed);
-        onix_send_json(req, 200, buf);
+        snprintf(sb + o, sizeof(sb) - o, "],\"truncated\":%s,\"running\":%s}",
+                 truncated ? "true" : "false", onix_job_running() ? "true" : "false");
+        onix_send_json(req, 200, sb);
         return 1;
     }
 
