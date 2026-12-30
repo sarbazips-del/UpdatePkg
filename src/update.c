@@ -9,9 +9,10 @@
  * homebrew باز می‌کند و در صورت delicon=1 آیکون خانگی ONIXH0001 را
  * حذف می‌کند تا اپ واقعی باز شود.
  *
- * این بیلد TLS ندارد؛ دانلود کنسولی فقط http:// را پشتیبانی می‌کند و
- * برای https:// خطای صریح برمی‌گردد تا GUI مسیر مرورگر را امتحان کند
- * (محدودیت ثبت‌شده در گزارش). sha256 فید همیشه قبل از آماده‌سازی
+ * دانلود کنسولی: http:// با سوکت خام؛ https:// روی PS5 با SceHttp2
+ * (libSceHttp2/libSceSsl از SDK — امضاها از samples/http2_get).
+ * روی هاست https خطای صریح می‌دهد تا GUI مسیر مرورگر را امتحان کند.
+ * sha256 فید همیشه قبل از آماده‌سازی
  * (state=5) بررسی می‌شود.
  *
  * state: 0=بدون آپدیت 1=آپدیت موجود 4=در حال اعمال 5=آماده
@@ -354,14 +355,158 @@ static void upd_save_locked(void)
     fclose(f);
 }
 
-/* ---------------- دانلود http (فقط) ---------------- */
+/* ---------------- دانلود https روی PS5 (SceHttp2) ----------------
+ * امضاهای دقیق از نمونه‌ی رسمی SDK (samples/http2_get/main.c):
+ * sceNetInit → sceNetPoolCreate → sceSslInit → sceHttp2Init →
+ * CreateTemplate → CreateRequestWithURL("GET") → SendRequest →
+ * GetStatusCode → ReadData. کانتکست‌ها یک‌بار ساخته و در طول عمر
+ * پیلود نگه داشته می‌شوند؛ template/request به‌ازای هر دانلود/پرش
+ * ساخته و حذف می‌شوند. ریدایرکت 3xx (دانلود گیت‌هاب 302 است) با
+ * Location دستی دنبال می‌شود. روی سخت‌افزار تست نشده — همه‌ی گام‌ها
+ * کد بازگشتی را چک می‌کنند و در خطا پیام صادقانه برمی‌گردد. */
+#ifdef PS5_PAYLOAD
+#include <stdint.h>
+#include <strings.h>
+int sceNetInit(void);
+int sceNetPoolCreate(const char *name, int size, int flags);
+int sceSslInit(size_t size);
+int sceHttp2Init(int net_mem_id, int ssl_ctx_id, size_t size, int flag);
+int sceHttp2CreateTemplate(int http_ctx, const char *user_agent, int arg3, int arg4);
+int sceHttp2DeleteTemplate(int tmpl_id);
+int sceHttp2CreateRequestWithURL(int tmpl_id, const char *method, const char *url, uint64_t content_length);
+int sceHttp2DeleteRequest(int req_id);
+int sceHttp2SendRequest(int req_id, const void *content, size_t length);
+int sceHttp2GetStatusCode(int req_id, int *status);
+int sceHttp2ReadData(int req_id, void *buf, size_t length);
+int sceHttp2GetAllResponseHeaders(int req_id, char *buf, size_t length);
+int sceHttp2SetAutoRedirect(int tmpl_id, int enable);
+
+static int g_upd_http_ctx = -1;
+
+static int upd_https_ctx_init(void)
+{
+    if (g_upd_http_ctx >= 0) return 1;
+    sceNetInit();   /* شبکه ممکن است از قبل توسط لودر بالا باشد؛ نتیجه نادیده */
+    int net_mem = sceNetPoolCreate("onix-upd", 32 * 1024, 0);
+    if (net_mem < 0) return 0;
+    int ssl_ctx = sceSslInit(256 * 1024);
+    if (ssl_ctx < 0) return 0;
+    int http_ctx = sceHttp2Init(net_mem, ssl_ctx, 256 * 1024, 1);
+    if (http_ctx < 0) return 0;
+    g_upd_http_ctx = http_ctx;
+    return 1;
+}
+
+/* scheme://authority از روی URL جاری (برای ریدایرکت نسبی "/...") */
+static void upd_url_origin(const char *url, char *out, size_t cap)
+{
+    const char *p = strstr(url, "://");
+    if (!p) { snprintf(out, cap, "%s", url); return; }
+    const char *a = p + 3;
+    const char *slash = strchr(a, '/');
+    size_t n = slash ? (size_t)(slash - url) : strlen(url);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, url, n);
+    out[n] = 0;
+}
+
+static int https_download_ps5(const char *url_in, const char *dst_path, char *err, size_t errcap)
+{
+    if (!upd_https_ctx_init()) {
+        snprintf(err, errcap, "https init failed (SceHttp2 unavailable)");
+        return 0;
+    }
+    int tmpl = sceHttp2CreateTemplate(g_upd_http_ctx, "OnixHub-Update/1", 3, 1);
+    if (tmpl < 0) {
+        snprintf(err, errcap, "https template failed");
+        return 0;
+    }
+    sceHttp2SetAutoRedirect(tmpl, 1);   /* best-effort؛ ریدایرکت دستی هم هست */
+
+    char cur[2048];
+    snprintf(cur, sizeof(cur), "%s", url_in);
+    int ok = 0;
+    for (int hop = 0; hop < 6 && !ok; hop++) {
+        int req = sceHttp2CreateRequestWithURL(tmpl, "GET", cur, 0);
+        if (req < 0) {
+            snprintf(err, errcap, "https request create failed");
+            break;
+        }
+        if (sceHttp2SendRequest(req, NULL, 0) != 0) {
+            snprintf(err, errcap, "https send failed");
+            sceHttp2DeleteRequest(req);
+            break;
+        }
+        int status = 0;
+        sceHttp2GetStatusCode(req, &status);
+        if (status == 200) {
+            FILE *out = fopen(dst_path, "wb");
+            if (!out) {
+                snprintf(err, errcap, "cannot write staged file");
+                sceHttp2DeleteRequest(req);
+                break;
+            }
+            char buf[65536];
+            int n = 0;
+            ok = 1;
+            while ((n = sceHttp2ReadData(req, buf, sizeof(buf))) > 0) {
+                if (fwrite(buf, 1, (size_t)n, out) != (size_t)n) { ok = 0; break; }
+            }
+            if (n < 0) ok = 0;
+            fclose(out);
+            sceHttp2DeleteRequest(req);
+            if (!ok) { remove(dst_path); snprintf(err, errcap, "https download interrupted"); }
+            break;
+        }
+        if (status >= 300 && status < 400) {
+            char hdrs[8192] = "";
+            sceHttp2GetAllResponseHeaders(req, hdrs, sizeof(hdrs) - 1);
+            char *loc = NULL;
+            for (char *p = hdrs; *p; p++) {
+                if ((p == hdrs || p[-1] == '\n') && !strncasecmp(p, "location:", 9)) { loc = p + 9; break; }
+            }
+            sceHttp2DeleteRequest(req);
+            if (!loc) {
+                snprintf(err, errcap, "redirect (HTTP %d) without Location", status);
+                break;
+            }
+            while (*loc == ' ' || *loc == '\t') loc++;
+            char *eol = loc;
+            while (*eol && *eol != '\r' && *eol != '\n') eol++;
+            *eol = 0;
+            if (!strncmp(loc, "http://", 7) || !strncmp(loc, "https://", 8)) {
+                snprintf(cur, sizeof(cur), "%s", loc);
+            } else if (loc[0] == '/') {
+                char org[1024];
+                upd_url_origin(cur, org, sizeof(org));
+                snprintf(cur, sizeof(cur), "%s%s", org, loc);
+            } else {
+                snprintf(err, errcap, "unsupported redirect location");
+                break;
+            }
+            continue;
+        }
+        snprintf(err, errcap, "update server returned HTTP %d", status);
+        sceHttp2DeleteRequest(req);
+        break;
+    }
+    sceHttp2DeleteTemplate(tmpl);
+    return ok;
+}
+#endif /* PS5_PAYLOAD */
+
+/* ---------------- دانلود http ---------------- */
 
 static int http_download(const char *url, const char *dst_path, char *err, size_t errcap)
 {
-    /* فقط http:// — https نیازمند TLS است که این بیلد ندارد (صادقانه) */
     if (strncmp(url, "http://", 7)) {
+#ifdef PS5_PAYLOAD
+        return https_download_ps5(url, dst_path, err, errcap);
+#else
+        /* هاست: TLS ندارد — صادقانه خطا بده تا GUI مسیر مرورگر را برود */
         snprintf(err, errcap, "https download unavailable in this build (no TLS); use the browser upload path");
         return 0;
+#endif
     }
     char hostport[512] = "";
     const char *p = url + 7;
@@ -774,13 +919,16 @@ int onix_api_update(onix_req_t *req)
         if (!avail) { onix_send_error(req, 409, "no update available (post a feed first)"); return 1; }
         if (busy) { onix_send_error(req, 409, "update already in progress"); return 1; }
         if (!urlcopy[0]) { onix_send_error(req, 400, app_mode ? "feed has no app_url" : "feed has no url"); return 1; }
-        /* پیش‌بررسی صادقانه: دانلود کنسولی فقط http — برای https همین‌جا خطا بده
-         * تا GUI پیام را نشان دهد و مسیر مرورگر را امتحان کند */
+        /* روی هاست TLS نیست: https را همین‌جا با 501 رد کن تا GUI پیام را
+         * نشان دهد و مسیر مرورگر را امتحان کند. روی PS5 دانلود https با
+         * SceHttp2 در ورکر انجام می‌شود (خطای runtime هم صادقانه برمی‌گردد). */
+#ifndef PS5_PAYLOAD
         if (strncmp(urlcopy, "http://", 7)) {
             onix_send_error(req, 501,
                 "console download needs http (no TLS in this build); the browser upload path (/api/update/local) works");
             return 1;
         }
+#endif
         char err[256] = "";
         if (!upd_start_worker(app_mode, !strcmp(delicon, "1"), err, sizeof(err))) {
             onix_send_error(req, 500, err);

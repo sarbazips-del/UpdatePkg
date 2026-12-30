@@ -724,6 +724,33 @@ else
 fi
 check "patchcancel بدون اجرا ok است" '"ok":true' -X POST "$BASE/api/patchcancel"
 
+# ── byname اجباری در patchmap/patch ──
+echo "== patch byname (forced) =="
+mkdir -p "$TMPD/bn-img/a" "$TMPD/bn-img/z" "$TMPD/bn-patch/a"
+printf 'A' > "$TMPD/bn-img/a/f.txt"; printf 'Z' > "$TMPD/bn-img/z/f.txt"
+printf 'A2' > "$TMPD/bn-patch/a/f.txt"
+BN=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/bn-img&patch=$TMPD/bn-patch&byname=1")
+if grep -q '"by_name":true' <<<"$BN" && grep -q '"ambiguous":true' <<<"$BN" && grep -q '"matched":1' <<<"$BN"; then
+  echo "PASS  patchmap byname=1 اجباری است (by_name+ambiguous)"; PASS=$((PASS+1))
+else
+  echo "FAIL  patchmap byname — got: ${BN:0:240}"; FAIL=$((FAIL+1))
+fi
+BN2=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/bn-img&patch=$TMPD/bn-patch")
+if grep -q '"by_name":false' <<<"$BN2" && grep -q '"matched":1' <<<"$BN2"; then
+  echo "PASS  patchmap بدون byname در حالت prefix می‌ماند"; PASS=$((PASS+1))
+else
+  echo "FAIL  patchmap default — got: ${BN2:0:240}"; FAIL=$((FAIL+1))
+fi
+curl -s -m 5 -X POST "$BASE/api/patch" --data-urlencode "image=$TMPD/bn-img" \
+  --data-urlencode "patch=$TMPD/bn-patch" --data-urlencode "byname=1" \
+  --data-urlencode "force=1" --data-urlencode "dry=1" > /dev/null
+PSB=$(patch_poll)
+if grep -q '"state":"done"' <<<"$PSB" && grep -q '"replaced":1' <<<"$PSB" && grep -q 'by name' <<<"$PSB"; then
+  echo "PASS  patch با byname=1+force در dry-run جایگزینی را می‌شمارد"; PASS=$((PASS+1))
+else
+  echo "FAIL  patch byname — got: ${PSB:0:240}"; FAIL=$((FAIL+1))
+fi
+
 # ── استحکام در برابر ورودی خراب (نباید کرش کند) ──
 echo "== corruption robustness =="
 head -c 1000 "$TMPD/pt-img.exfat" > "$TMPD/trunc.exfat"

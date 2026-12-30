@@ -26,7 +26,7 @@ HOST_CFLAGS := -O2 -Wall -Wextra -std=gnu11 -DHOST_BUILD -Isrc -Ithird_party
 PS5_CC  ?= $(PS5_SDK)/bin/prospero-clang
 PS5_CFLAGS := -O2 -Wall -std=gnu11 -DPS5_PAYLOAD -Isrc -Ithird_party
 PS5_LIBS  := -lSceVideoOut -lScePad -lSceUserService -lSceSystemService -lSceAppInstUtil \
-             -lSceIpmi
+             -lSceIpmi -lSceHttp2 -lSceSsl
 
 # ---------- PS5 toolchain selection ----------
 # The normal path is the SDK's prospero-clang wrapper. That wrapper is only

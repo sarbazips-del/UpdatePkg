@@ -3,7 +3,7 @@
 **Target:** Onix Hub v18 for PS5 (title `PPSA01959`, payload `onix-hub.elf`)
 **This tree:** a from-scratch, buildable reconstruction that reproduces the
 reference server's HTTP API, its image/archive engines and its update flow,
-verified by a 175-check smoke suite on host and a structurally valid PS5 ELF.
+verified by a 178-check smoke suite on host and a structurally valid PS5 ELF.
 
 ---
 
@@ -102,10 +102,15 @@ patchstatus shapes, fs/cancel, fmgetcancel.
 - Oodle compression (`comp=oodle`, `kraken` level): validated (−4..9) and
   echoed with an explicit `note`, but not applied — Oodle SDK is proprietary.
   LZ4/ZSTD are applied for real.
-- Console-side update download is **http:// only** (this build has no TLS).
-  For https feeds `/api/update/apply` returns 501 with an explanatory
-  message so the GUI falls back to its browser-upload path, which works
-  end-to-end here (`/api/fs/upload` → `/api/update/local` with sha256 check).
+- Console-side update download: **http:// via raw sockets; https:// on
+  the PS5 build via SceHttp2** (`libSceHttp2`/`libSceSsl`, signatures
+  taken from the vendored SDK's own `samples/http2_get`, manual 3xx
+  Location following for GitHub's redirecting release URLs). The PS5
+  HTTPS path is implemented but **not verified on hardware** (none
+  available) — every step checks return codes and fails honestly.
+  The host build has no TLS: https gets an honest error and the GUI
+  falls back to its browser-upload path, which works end-to-end here
+  (`/api/fs/upload` → `/api/update/local` with sha256 check).
 - NTFS/UFS2/FFPKG readers: not reproduced (documented in-tree).
 - PKG signing profile: debug only; retail-signed output is out of scope.
 - PlayGo chunk *count* of a source is reported as 0 = unknown (GUI then uses
@@ -166,8 +171,8 @@ the multi-MB generated GUI blob must be compiled at `-O0` (zig cc segfaults
 at `-O2` on it); locale ctype macros pull `_ThreadRuneLocale` TLS — payload
 code avoids them (ASCII-only casing in `fpt_hash`).
 
-**Current PS5 artifact:** 9,138,896 B, ELF64 x86-64, OSABI FreeBSD (9),
-PIE, sha256 `401d58dc5a7bf9d3d779a7392da006e32d49263ab62f2c79883584ebc0a7a901`.
+**Current PS5 artifact:** 9,145,016 B, ELF64 x86-64, OSABI FreeBSD (9),
+PIE, sha256 `f988653865f12d5f308914407655f8b8a8271f434ef0cfbbf6c0211c71a4cd6b`.
 Reference (feed): 12,758,744 B, sha256 `a7d72676…77768` — *not obtained.*
 Hardware execution is **unproven** (no PS5 available in the sandbox);
 structural properties (headers, imports, entry) were verified with
@@ -175,7 +180,7 @@ readelf/nm.
 
 ## 9. Verification
 
-- `make host && bash tools/smoke_test.sh` → **PASS=175 FAIL=0**, covering:
+- `make host && bash tools/smoke_test.sh` → **PASS=178 FAIL=0**, covering:
   GUI byte-exact serving; pairing (incl. LAN unauth rules, notify-failure
   paths, second-instance port fallback); settings validation (chunks,
   32-char passcode); engine round-trips (exFAT/PKG/LZ4/ZSTD/ZIP/RAR, CRC
@@ -185,7 +190,8 @@ readelf/nm.
   install queue; update feed/dismiss/forced/local/console-http-apply/
   autoload; patchmap exact/prefix/exFAT; playgo mask; lz4trace counts;
   **real patch apply** (dry-run counts, no-touch guarantee, dir
-  replace+add, auto-prefix, exFAT rebuild with verify, patchcancel);
+  replace+add, auto-prefix, forced `byname` matching, exFAT rebuild
+  with verify, patchcancel);
   **corruption robustness** (truncated exFAT / garbage / broken-ZIP
   inputs get clean errors and the server stays alive); symlink-escape
   and outside-root upload rejections.
@@ -202,8 +208,9 @@ readelf/nm.
 4. The reference's proprietary frame-level delta-patch chain
    (trusted keys/format) is not reproduced; content-level patching
    (extract → classify → replace/add → rebuild → verify) is real.
-5. No TLS stack: update console-download is http-only; https gets an honest
-   error and the browser path is used.
+5. TLS exists only in the PS5 build (SceHttp2), implemented but not
+   hardware-verified; the host build is http-only and https gets an
+   honest error with the browser-upload path as fallback.
 6. NTFS reader, UFS2/FFPKG image support: not reproduced.
 7. PKG output is debug-profile only.
 8. PlayGo source chunk-count unknown (0); language mask is real.
@@ -217,5 +224,5 @@ readelf/nm.
 pip install --break-system-packages -r requirements-build.txt   # pycryptodome (GUI blob)
 pip install --break-system-packages ziglang                      # PS5 fallback toolchain
 make sdk && make ps5                                             # -> onix-hub.elf
-make host && bash tools/smoke_test.sh                            # -> PASS=175 FAIL=0
+make host && bash tools/smoke_test.sh                            # -> PASS=178 FAIL=0
 ```

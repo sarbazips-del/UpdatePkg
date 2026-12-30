@@ -1289,7 +1289,7 @@ static void patch_target_rel(const char *pp, const char *arc, int flat,
 
 static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcroot_in,
                              int flat, const char *explicit_prefix, int sample_cap,
-                             pmap_t *out)
+                             int force_byname, pmap_t *out)
 {
     memset(out, 0, sizeof(*out));
     char arc[1024];
@@ -1297,7 +1297,7 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
     int sampled = P->n < sample_cap ? P->n : sample_cap;
     out->sampled = sampled;
 
-    if (explicit_prefix) {
+    if (explicit_prefix && !force_byname) {
         snprintf(out->prefix, sizeof(out->prefix), "%s", explicit_prefix);
         out->dir_found = 1;
         for (int i = 0; i < sampled; i++) {
@@ -1325,7 +1325,7 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
     vote_t *votes = (vote_t *)calloc(256, sizeof(vote_t));
     int nvotes = 0;
     if (!votes) return;
-    for (int i = 0; i < sampled; i++) {
+    for (int i = 0; !force_byname && i < sampled; i++) {
         const char *pp = P->v[i];
         char relp[1024];
         snprintf(relp, sizeof(relp), "%s", pp);
@@ -1378,8 +1378,8 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
     if (best_votes > 0 && second_votes == best_votes) out->ambiguous = 1;
     out->dir_found = 1;
 
-    if (best_votes == 0) {
-        /* fallback: تطابق با basename در هر کجای image */
+    if (force_byname || best_votes == 0) {
+        /* تطابق با basename در هر کجای image — یا اجباری (byname=1) یا fallback */
         out->by_name = 1;
         out->sample_patch[0] = 0;
         for (int i = 0; i < sampled; i++) {
@@ -1416,11 +1416,12 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
 /* /api/patchmap?image=&patch=&flat=&arcroot= — نقشه‌ی نگاشت (فهرست‌برداری واقعی) */
 static void handle_patchmap(onix_req_t *req)
 {
-    char image[2048], patch[2048], flat[8], arcroot[1024];
+    char image[2048], patch[2048], flat[8], arcroot[1024], byname[8];
     form2(req, "image", image, sizeof(image));
     form2(req, "patch", patch, sizeof(patch));
     form2(req, "flat", flat, sizeof(flat));
     form2(req, "arcroot", arcroot, sizeof(arcroot));
+    form2(req, "byname", byname, sizeof(byname));
 
     pset_t I = {0}, P = {0};
     int img_ok = image[0] && collect_paths(image, &I);
@@ -1441,7 +1442,7 @@ static void handle_patchmap(onix_req_t *req)
     }
 
     pmap_t mp;
-    patchmap_compute(&I, &P, arcroot, truthy(flat), NULL, 128, &mp);
+    patchmap_compute(&I, &P, arcroot, truthy(flat), NULL, 128, truthy(byname), &mp);
 
     char pe[2200], spe[2200], sie[2200];
     onix_json_escape(mp.prefix, pe, sizeof(pe));
@@ -1768,7 +1769,7 @@ static void *patch_worker(void *arg)
         while (l > 0 && exppref[l - 1] == '/') exppref[--l] = 0;
     }
     pmap_t mp;
-    patchmap_compute(&I, &P, arc, a->flat, exppref[0] ? exppref : NULL, 128, &mp);
+    patchmap_compute(&I, &P, arc, a->flat, exppref[0] ? exppref : NULL, 128, a->byname, &mp);
     if (a->repack) ps_log("patch: repack ignored in this build (frame repack not reproduced)");
     if (a->lih) ps_log("patch: lih ignored in this build (inner-header patching not reproduced)");
 
