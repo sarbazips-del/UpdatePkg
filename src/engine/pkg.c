@@ -263,7 +263,15 @@ static void full_path(const pnode *n, char *out, size_t cap){
 }
 static uint32_t fpt_hash(const char *s){
     uint32_t h = 0;
-    for (const char *p = s; *p; p++) h = (uint32_t)toupper((unsigned char)*p) + (31u * h);
+    /* ASCII-only upper-casing: a hash must be locale-independent, and the
+     * FreeBSD ctype macro pulls in the _ThreadRuneLocale TLS variable which
+     * the PS5 payload runtime does not provide. Identical to toupper() in
+     * the "C" locale for every byte value. */
+    for (const char *p = s; *p; p++) {
+        uint32_t c = (uint8_t)*p;
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        h = c + (31u * h);
+    }
     return h;
 }
 
