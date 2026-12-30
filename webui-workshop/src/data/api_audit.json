@@ -1,0 +1,736 @@
+{
+ "endpoints": [
+  {
+   "path": "/api/arclist",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/autoload",
+   "status": "mock",
+   "note": "src/api_extra.c → پاسخ «بازسازی نشده»",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/build",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/cancel",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/control/quit",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": false
+  },
+  {
+   "path": "/api/convert",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/devices",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/devices/kick",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/dirs",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/dlcbuild",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fmget",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c",
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fmgetcancel",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fmgetstatus",
+   "status": "mock",
+   "note": "src/api_eng.c → پاسخ «بازسازی نشده»",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fmls",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fmop",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/archive/batch",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/archive/batch/cancel",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/cancel",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/diagnostics",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": false
+  },
+  {
+   "path": "/api/fs/dlstatus",
+   "status": "mock",
+   "note": "src/api_eng.c → پاسخ «بازسازی نشده»",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/download",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/dsz",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/imgdl",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/install-pkg",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/installs",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/job",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/ls",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/mounts",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/op",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/pkgicon",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/pkginfo",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/read",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/uninstall",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": false
+  },
+  {
+   "path": "/api/fs/upload",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/fs/view",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/hold",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/image",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/imgcache",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/imgcache/clear",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/imgcache/drop",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/imginfo",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/info",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/install",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/lang",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/logclear",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/lz4runtime",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/lz4trace",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/mkdir",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/pair",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/pair/show",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/pair/start",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/pair/status",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/patch",
+   "status": "stub",
+   "note": "src/api_eng.c → HTTP 501",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/patchcancel",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/patchmap",
+   "status": "mock",
+   "note": "src/api_extra.c → پاسخ «بازسازی نشده»",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/patchstatus",
+   "status": "mock",
+   "note": "src/api_eng.c → پاسخ «بازسازی نشده»",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/pkginfo",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/playgo",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/resumecache",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/resumecache/clear",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/resumedrop",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/resumeinfo",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/resumelatest",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/roots",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/settings",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/shutdown",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/size",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/staleparts",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_extra.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/status",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/system",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": false
+  },
+  {
+   "path": "/api/unhold",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/uninstall",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": false
+  },
+  {
+   "path": "/api/unpack",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/update",
+   "status": "mock",
+   "note": "src/api.c → پاسخ ثابت (Mock)",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/update/apply",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/update/dismiss",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/update/feed",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/update/local",
+   "status": "stub",
+   "note": "src/api.c → HTTP 501",
+   "files": [
+    "src/api.c"
+   ],
+   "in_ui": true
+  },
+  {
+   "path": "/api/xconv",
+   "status": "implemented",
+   "note": "دارای handler در C",
+   "files": [
+    "src/api_eng.c"
+   ],
+   "in_ui": true
+  }
+ ],
+ "summary": {
+  "implemented": 53,
+  "mock": 6,
+  "stub": 20
+ },
+ "total": 79,
+ "reference_visible": [
+  "/api/authz/v3/oauth/token",
+  "/api/control/quit",
+  "/api/pair",
+  "/api/shuH",
+  "/api/shutdown",
+  "/api/staH",
+  "/api/status",
+  "/api/system",
+  "api/fs/",
+  "h/api/control/quio",
+  "signin.playstation.net/api/v1/sessions/me",
+  "tools.partners.playstation.net/api/token/v1/create"
+ ]
+}
