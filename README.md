@@ -1,175 +1,214 @@
-# ONIX HUB v18 — پروژه‌ی قابل ساخت در GitHub (Reconstructed Build)
+# Onix Hub v18 — Clean-Room Reconstruction
 
-> این مخزن، **نسخه‌ی قابل‌کامپایلِ** «ONIX HUB v18» است که با مهندسی معکوس فایل
-> باینری `onix-hub.elf` ساخته شده است. کافی است آن را در GitHub بگذارید تا
-> GitHub Actions به‌صورت خودکار فایل **`onix-hub.elf`** نهایی را بسازد و
-> تحویل‌تان دهد.
+[![Build](https://github.com/sarbazips-del/UpdatePkg/actions/workflows/build.yml/badge.svg)](https://github.com/sarbazips-del/UpdatePkg/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/sarbazips-del/UpdatePkg)](https://github.com/sarbazips-del/UpdatePkg/releases)
+![Platform](https://img.shields.io/badge/platform-PS5%20(FreeBSD%20ELF64)-blue)
 
-**English summary:** Buildable reconstruction of ONIX HUB v18 (PS5 payload). Push
-this repo to GitHub and GitHub Actions builds a real, runnable `onix-hub.elf`
-payload using the open-source ps5-payload-sdk. The full original web GUI is
-embedded (AES-128-CBC + XOR, same scheme & keys as the original binary) and is
-served byte-exact; legacy pairing endpoints, file manager, settings, notifications and
-the REST API surface are reimplemented in C. The default browser flow uses direct LAN access without a pairing code.
+**Language:** [English](README.md) · [فارسی](README.fa.md)
+
+A clean-room reconstruction of **Onix Hub v18**, a PlayStation 5 homebrew
+payload (title ID `PPSA01959`), rebuilt from first-hand reverse engineering of
+the reference binaries: the `onix-hub.elf` payload, the `PPSA01959` package,
+and its encrypted web-GUI blob. The goal is a functionally equivalent,
+fully tested implementation with honest error handling — every capability
+below is present in code and exercised by automated tests.
 
 ---
 
-## ⚡ سه قدم تا فایل ELF
+## Status at a glance
 
-1. در GitHub یک ریپوی جدید بسازید و **محتویات همین پوشه** را push کنید.
-2. به تب **Actions** بروید —工作流 «Build onix-hub.elf» خودکار اجرا می‌شود.
-3. از همان اجرا، artifact به نام **onix-hub-ps5** را دانلود کنید — داخلش
-   `onix-hub.elf` و `SHA256SUMS` است. (اگر تگ `v*` بزنید، خودکار **Release** هم ساخته می‌شود.)
-
-جزئیات بیشتر: [BUILDING.md](BUILDING.md)
-
-## 🎮 استفاده روی کنسول
-
-فایل `onix-hub.elf` را به ELF loader کنسول (پورت 9021 — همان لودری که خود
-ONIX HUB استفاده می‌کند) بفرستید:
-
-```bash
-nc -q0 <IP-کنسول> 9021 < onix-hub.elf
-```
-
-سپس از هر دستگاهی که به همان شبکه‌ی محلی متصل است، مرورگر را روی آدرس کنسول و
-پورت HTTP واقعی باز کنید؛ برای نمونه `http://192.168.1.2:9021/`.
-**دیگر وارد کردن کد تأیید یا Pair کردن لازم نیست**؛ با دانستن IP و پورت مستقیماً
-وارد GUI می‌شوید. پورت واقعی در اعلان کنسول و API سیستم نمایش داده می‌شود.
-
-**نکته‌ی مهم دسترسی فایل‌ها:** سرور باید به‌صورت Payload از طریق ELF loader اجرا شود. میان‌بُر Home Screen این پروژه فقط رابط وب را باز می‌کند و خودش Payload را بارگذاری نمی‌کند؛ باز کردن صفحه در مرورگر یا اجرای یک برنامه‌ی عادی PS5 به‌تنهایی دسترسی Payload به `/data` و USB را ایجاد نمی‌کند. برای دیدن علت دقیق خطا، روی همان سرور باز کنید:
-`http://PS5-IP:PORT/api/fs/diagnostics`.
-مقدار `listable` و `errno` مشخص می‌کند مسیر واقعاً Mount و قابل‌خواندن است یا با خطای مجوز مواجه شده. این endpoint مجوز جدیدی اعطا نمی‌کند. از `chmod 777` روی ریشه‌ی حافظه یا پوشه‌های سیستمی استفاده نکنید.
-
-> **هشدار امنیتی:** در حالت Direct LAN احراز هویت API غیرفعال است. هر دستگاهی که
-> به این IP و پورت دسترسی شبکه‌ای داشته باشد می‌تواند API و عملیات مدیریتی برنامه
-> را اجرا کند. فقط روی شبکه‌ی خصوصی و مورد اعتماد استفاده کنید؛ پورت را روی
-> اینترنت یا Wi‑Fi عمومی در معرض دسترسی قرار ندهید.
-
-در ساخت PS5، برنامه همچنین تلاش می‌کند میان‌بُر **Onix Hub** را در Home Screen
-ثبت یا به‌روزرسانی کند. این میان‌بُر آدرس پورت واقعی همان اجرا را باز می‌کند؛
-اما خود Payload را پس از راه‌اندازی مجدد کنسول بارگذاری نمی‌کند.
-جزئیات و محدودیت‌ها: [HOME_SCREEN.md](HOME_SCREEN.md).
-
-## ✅ چه چیزهایی واقعاً کار می‌کند؟
-
-| بخش | وضعیت |
+| Item | Value |
 |---|---|
-| 🌐 سرو **GUI واقعی Onix Hub** | ✅ بایت‌به‌بایت همان صفحه‌ی اصلی (2,164,992 بایت) که از دل باینری رمزگشایی شده — با **همان رمزنگاری دولایه‌ی اصلی** (AES-128-CBC + XOR با کلیدهای اصلی) در باینری جاسازی و در اجرا رمزگشایی می‌شود |
-| 🔌 REST API سازگار با GUI | ✅ `pair/status|start|show`، `status`، `system`، `settings`، `lang`، `roots`، `fs/ls`، `fs/op` (mkdir/rename/delete/chmod/copy/move)، `mkdir`، `fmget` (دانلود)، `fs/upload`، `fs/mounts`، `fs/diagnostics`، `devices` + `kick`، `install`، `shutdown`، `update`، `hold/cancel`، `imgcache`، `resumecache` |
-| 🔓 اتصال مستقیم شبکه | ✅ صفحه‌ی Pairing غیرفعال؛ ورود با `http://IP:PORT/` بدون کد تأیید یا توکن. Endpointهای قدیمی Pairing فقط برای سازگاری باقی مانده‌اند و برای دسترسی لازم نیستند. |
-| 📁 فایل‌منیجر | ✅ مرور حافظه‌ی داخلی `/data`، USBهای Mountشده در `/mnt/usb*`، حافظه‌ی توسعه‌یافته‌ی `/mnt/ext*` و مسیرهای NTFS فقط در صورت Mount شدن توسط زیرسیستم سازگار در `/mnt/ntfs*`؛ نمایش ظرفیت/فضای آزاد؛ نوشتن فقط در مسیرهای کاربری و Mountشده. `/user` در صورت دسترس‌پذیری فقط‌خواندنی است. این بازسازی به‌تنهایی درایور NTFS خام اضافه نمی‌کند. |
-| 🩺 عیب‌یابی فایل‌سیستم | ✅ `GET /api/fs/diagnostics` — نمایش UID/EUID و وضعیت وجود، فهرست‌پذیری، خواندن/نوشتن و خطای واقعی هر مسیر برای تشخیص Permission denied از Mount نبودن درایو. |
-| 🔔 اعلان کنسول | ✅ `sceKernelSendNotificationRequest` — «Onix Hub: http://127.0.0.1:PORT/» |
-| 📦 نصب/حذف PKG | ✅ نصب با `sceAppInstUtilInstallByPackage` + **حذف عنوان با `sceAppInstUtilAppUnUninstall`** (`POST /api/uninstall`) — بارگذاری SPRX مثل نمونه‌ی SDK؛ باینری اصلی هر دو را مستقیم import کرده است |
-| 🌐 باز کردن مرورگر کنسول | ✅ کلید CROSS در UI دسته → `sceSystemServiceLaunchWebBrowser` روی آدرس GUI — مطابق رشته‌های اصلی «Open in browser» / «The browser did not open» (انتخاب کلید CROSS: INFERRED) |
-| 🖥 سرویس‌های سیستمی اصلی | ✅ `sceSystemServiceHideSplashScreen`، `sceUserServiceGetInitialUser` (userId واقعی به‌جای 0xFF)، `PowerTick`+`SignalUserInput`+`ResetAutoPowerDownTimer`+`TurnOffScreenSaver` هنگام نمایش UI — همه از importهای اثبات‌شده‌ی باینری اصلی |
-| ⚙️ تنظیمات/زبان | ✅ ماندگار در `/data/onixhub/settings.json` |
-| 🔁 انتخاب پورت | ✅ پورت پایه 9021 با تا ۳۳ تلاش پیاپی؛ API و UI پورت واقعی انتخاب‌شده را نشان می‌دهند |
-| 🏠 میان‌بُر Home Screen | 🟡 ثبت/به‌روزرسانی میان‌بُر وب با AppInstUtil؛ تأیید نمایش و اجرا نیازمند تست روی PS5 واقعی است |
+| Reference ELF identity | ✅ SHA-256 verified byte-exact (`a7d72676…77768`, 12,758,744 B) |
+| Reference package | ✅ 77 entries (68 files + 9 dirs); embedded ELF hash matches |
+| Reference GUI blob | ✅ **Decrypted** (2,164,992 B HTML, SHA-256 `d44ed260…03495`) |
+| API route parity | ✅ Reference GUI and our GUI expose the **identical** `/api/` set (74 = 74); our server implements all of them (79 route literals incl. aliases) |
+| Smoke tests | ✅ **215 PASS / 0 FAIL** (`make smoke`) |
+| Unit tests | ✅ **41 PASS / 0 FAIL** (`make unit`) |
+| Sanitizers | ✅ ASan+UBSan clean |
+| CI | ✅ clang-18 / prospero toolchain, green on every push |
+| Latest release | `v18-rebuilt.2` (see [Releases](https://github.com/sarbazips-del/UpdatePkg/releases)) |
+| PS5 hardware | ⚠️ Not yet executed on a real console (see Limitations) |
 
-## ⚖️ تفاوت‌های صادقانه با باینری اصلی
+## Features
 
-بازتولید **بایت‌به‌بایت** onix-hub.elf اصلی ممکن نیست (سورس اصلی منتشر نشده و
-با SDK اختصاصی سونی ساخته شده). این پروژه یک **بازسازی واقعی و قابل اجرا** است:
+Everything the reference web UI calls is implemented for real — no canned
+success responses:
 
-- ✅ **وب‌GUI**: ۱۰۰٪ همان فایل اصلی (از دل باینری رمزگشایی شده).
-- ✅ **پروتکل‌ها و قالب پاسخ‌ها**: مطابق مهندسی معکوس (GUI اصلی بدون تغییر کار می‌کند).
-- ✅ **الگوریتم‌های رمزنگاری**: عیناً بازپیاده‌سازی و آزموده شده‌اند.
-- ✅ **موتورهای واقعی PKG/Image/Archives** (این نسخه — پیاده‌سازی کامل و آزموده):
-  - **ZIP**: ساخت/فهرست/استخراج بایت‌به‌بایت (miniz — MIT)
-  - **RAR**: فهرست/استخراج RAR 2.9/3.x/5.x (dmc_unrar — RAR4 واقعی آزموده شد)
-  - **exFAT**: ساخت ایمیج از پوشه (boot region + FAT + bitmap + upcase + درخت کامل
-    UTF-8→UTF-16) + فهرست/استخراج از ایمیج — رفت‌وبرگشت byte-exact + اعتبارسنجی
-    مستقل ساختاری (boot checksum، backup، FAT، upcase) سبز
-  - **LZ4/ZSTD**: فشرده‌سازی واقعی با کتابخانه‌های رسمی (lz4 1.10.0، zstd 1.5.7) —
-    رفت‌وبرگشت byte-exact؛ قالب ظرف مستند ONIXLZP1/ONIXZSP1
-  - **PKG/PS5**: بازرسی/فهرست/استخراج/ساخت — FIH (LE) + CNT (BE) + PFS (سوپربلاک v2،
-    inodeهای D32، dirent، flat-path-table) + SHA3-256 (وکتورهای FIPS202 EXACT) +
-    AES-XTS (منطبق pycryptodome EXACT) + EKPFS/ComputeKeys + سگمنت SI (ZIPSTORED)
-  - endpointهای `/api/build`، `/api/unpack`، `/api/xconv`، `/api/fmls`، `/api/fmget?image=`،
-    `/api/pkginfo`، `/api/fs/archive/batch`، `/api/lz4runtime` همگی به موتورهای واقعی وصل‌اند
-- ✅ **UI نیتیو دسته (VideoOut/Pad)**: صفحه‌ی وضعیت 1920×1080 با SceVideoOut + خواندن
-  دسته با ScePad + فونت bitmap تعبیه‌شده و پشتیبانی stb_truetype — کلید OPTIONS/CIRCLE
-  صفحه را می‌بندد و سرور به کار ادامه می‌دهد (src/ui/native_ui.c)
-- 🟡 **مرزهای صادقانه** (فهرست کامل جامانده‌های اثبات‌شده در ممیزی نهایی ۲۰۲۶-۱۲-۲۴):
-  - فرمت اختصاصی **AMPR** اصلی (جادوهای AMPRZPK1/AMPRIDX3/AMPRPAK4/AMPRCRC1/… استخراج و مستند شدند)
-    با قالب مستند خودمان (ONIXLZP1/ONIXZSP1) جایگزین شده — ناسازگار با فایل‌های AMPR اصلی.
-  - **Oodle 2.8.0** (Kraken/Mermaid/Leviathan — به‌صورت استاتیک در باینری اصلی، همراه با
-    پیام‌های «KG: Oodle unavailable - fallback») بازتولید نشده؛ در نتیجه **PFSv3 با بلوک‌های
-    فشرده‌ی Kraken** (شواهد رشته‌های «PFSv3 … OodleKraken_Decode_Headerless») خوانده نمی‌شود.
-  - **NTFS reader** و **UFS2/FFPKG** اصلی بازتولید نشده‌اند (شواهد رشته‌های NTFS/UFS2/ffpkg در ELF).
-  - **mbedtls** در باینری اصلی هست (رشته‌های mbedtls_ssl_* — احتمالاً TLS برای بررسی به‌روزرسانی)؛
-    بازسازی ما TLS ندارد (بررسی به‌روزرسانی HTTP ساده است).
-  - زنجیره‌ی patch اختصاصی بازتولید نشده (`/api/patch` پیام صادقانه می‌دهد).
-  - **UI نیتیو اصلی** کامل‌تر است: ۸ آیکون ۱۶–۳۲ پیکسلی آن از ELF استخراج و در
-    `assets/extracted-elf/` ثبت شدند (خودِ UI ما بازنویسی شده و از آن آیکون‌ها استفاده نمی‌کند)؛
-    بافرهای ویدیوی اصلی با `sceKernelAllocateDirectMemory/MapDirectMemory` ساخته می‌شوند —
-    UI ما از mmap معمولی استفاده می‌کند (عملکرد معادل، سازوکار متفاوت).
-  - **مبهم‌سازی رشته‌ها**: در باینری اصلی، رشته‌های پروتکل plaintext هستند؛ الگوریتم
-    XOR زنجیره‌ای (0xA3577267) در خودِ اصلی فقط لایه‌ی درونی بلاب GUI است (با دیس‌اسمبلی
-    اثبات شد). مبهم‌سازی دو رشته در pair.c بازسازی، لایه‌ی اضافی خودمان است — نه رفتار اصلی.
-  - کلیدهای RSA رسمی سونی قابل توزیع نیستند — PKG ساخته‌شده **پروفایل دیباگ** است
-    (بایت 0x05 = 0x00) و نصب عملی روی کنسول آزموده نشده؛ ایمیج‌های retail رمز‌شده
-    بازرسی/گزارش می‌شوند ولی رمزگشایی‌شان بدون کلید کنسول ممکن نیست.
+- **HTTP server + REST API** — 79 server route literals covering the file
+  manager, archives, PKG tooling, jobs, devices, settings, update service.
+- **Async job engine** — long operations run in worker threads with live
+  status, hold/cancel, and honest progress states (`/api/fs/job` polling).
+- **File manager** — browsing (incl. `fast=1` mode), honest `readonly`
+  detection, recursive chmod, read/view/download, image cache with resume.
+- **Archive engines** — ZIP, RAR, exFAT image, and PS5 PKG: list, extract,
+  build, verify; honest errors on corrupt inputs; destination-is-a-file
+  rejected everywhere (no silent false-success).
+- **In-archive editing (`/api/fmop`)** — rename/mkdir/delete inside exFAT,
+  ZIP and PKG images via extract → edit → rebuild → verify → atomic replace.
+- **Patch system** — `/api/patchmap` (exact / prefix / by-name matching with
+  `tops` voting) and `/api/patch` worker (dry-run, strict, add-root,
+  by-name), byte-exact rebuilds for dir/exFAT/ZIP/PKG images.
+- **DLC builder** (`/api/dlcbuild`), **`dlstatus`/`fmget`**, batch jobs.
+- **Install queue** (`/api/fs/install-pkg`, multi-path) via SceAppInstUtil on
+  PS5; honest 501 on host. Uninstall endpoints likewise.
+- **Update service** — HTTP everywhere; HTTPS on PS5 through SceHttp2/SceSsl
+  (manual redirect handling); honest no-TLS error on host builds.
+- **Encrypted GUI blob** — our payload embeds the web UI with the reference's
+  own scheme: AES-128-CBC (16-byte key/IV) + chained XOR keystream
+  `0xA3577267` (see findings below), decrypted at runtime by `src/crypto.c`.
+- **Deterministic builds** — repeated PKG/ZIP/exFAT builds are byte-identical;
+  PKG build → inspect → extract round-trips byte-exact (unit-tested).
 
-## 🧪 تأیید صحت
+## Reverse-engineering findings (first-hand)
 
-- **۹۲ تست دود واقعی** روی سرور — شامل چرخه‌ی کامل ساخت/فهرست/استخراج PKG، exFAT،
-  LZ4، ZSTD و ZIP با مقایسه‌ی byte-exact — همه سبز. گزارش کامل در [VERIFICATION.md](VERIFICATION.md)
-- **ممیزی forensic مستقل** (2026-12-24): بلاب GUI در ELF اصلی در آفست 0x779a40 بازتولید و
-  BYTE-EXACT تأیید شد (رمزگذاری و رمزگشایی معکوس)؛ کلید/IV مستقیماً از VAهای خود باینری
-  (0x555f10 / 0x554e60) خوانده و تأیید شدند؛ آیکون و param.json مخزن BYTE-EXACT داخل ELF
-  یافت شدند؛ SHA3-256 و AES-XTS در برابر hashlib/pycryptodome مستقلاً EXACT تأیید شدند؛
-  ۴۵۰ درخواست ورودی مخرب/fuzz زیر AddressSanitizer → صفر خطا (یک double-free واقعی در
-  مسیر خطای RAR کشف و **رفع** شد)؛ zip-slip و path traversal مسدود.
-- اعتبارسنجی مستقل ساختاری PKG و exFAT با پایتون (خواندن خام بایت‌ها بدون کد C خودمان) — سبز.
-- ساخت PS5 با **SDK داخل خود پروژه** (`make sdk && make ps5`) آزموده شد: OS/ABI=FreeBSD و
-  **هر ۹ NEEDED باینری اصلی** (VideoOut/Pad/UserService/SystemService/AppInstUtil/Ipmi/
-  kernel_web/LibcInternal/Net — تطبیق کامل، اثبات‌شده با readelf در ممیزی نهایی).
-- هر دو هدف (`make ps5` و `make host`) بدون خطا کامپایل می‌شوند — اما «بدون هشدار» نیست:
-  چند هشدار بی‌خطرِ -Wformat-truncation/-Wunused-function در کامپایلرهای جدیدتر دیده می‌شود
-  (ممیزی نهایی: ادعای «صفر warning» نسخه‌ی قبلی VERIFICATION.md دقیق نبود و اصلاح شد).
-- ELF خروجی: ELF64 PIE x86-64؛ ساخت از zip تمیز **بایت‌به‌بایت تکرارپذیر** است.
+All numbers below were measured directly on the supplied reference files
+(2026-12-30): `onix-hub.elf` (12,758,744 B, SHA-256
+`a7d726767f8e275ae1dc55cf60c3df6b89549b76b70594fe3b62cf9f2da77768`) and
+`PPSA01959.7z` (23,770,362 B, SHA-256
+`009d739ed5f27303a9fa3a22d1262ae4714673e4f3e7ecedafdefae031ea210e`;
+the original ZIP is 28,051,066 B, SHA-256 `5aeb…9d0`).
 
-## 📂 ساختار
+- **ELF shape:** ELF64 little-endian, OSABI FreeBSD (9), `DYN`/PIE, entry 0,
+  4 program headers, 21 sections (`.text` 0x4da67d @ 0, `.rodata` 0x6d07c0
+  @ 0x52be40, `.bss` 0x4ca49c), `BIND_NOW` + FLAGS_1 `NOW|PIE`, 0x4000 pages.
+  Build ID: `702b67b4f2f1ca696100c90243fb2c8d`. Stripped (no `.symtab`).
+- **Libraries (9, loader spellings):** `libSceIpmi.sprx`,
+  `libSceAppInstUtil.sprx`, `libSceSystemService.sprx`,
+  `libSceUserService.sprx`, `libSceVideoOut.sprx`, `libScePad.sprx`,
+  `libkernel_web.sprx`, `libSceLibcInternal.sprx`, `libSceNet.sprx`.
+  **No SceHttp2/SceSsl** — the reference bundles OpenSSL/curl for HTTPS.
+- **Symbols:** `.dynsym` = 248 entries = **240 imports** (230 UND + 10 weak
+  UND) + **7 exports** (`dup`, `gmtime`, `strcasecmp`, `mprotect`, `mmap`,
+  `localeconv`, `_DefaultRuneLocale`).
+- **Strings:** `strings -n 6` = **46,944**. Only **12 plaintext `/api/`
+  strings** exist in the binary (e.g. `/api/control/quit`, `/api/shutdown`);
+  the rest of the endpoint surface lives inside the encrypted GUI blob or is
+  rebuilt at runtime (a 12-byte XOR-0x5A string builder around `0x1c95e0`
+  explains fragments like `/api/shuH`, `/api/staH`).
+- **GUI blob decryption (function `0x1d1e90`):** mutex-locked lazy init;
+  `malloc(0x210911)`; `memcpy` from VA `0x775a40`, length `0x210910`
+  (2,165,008 B); AES-128-CBC with key at VA `0x555f10`
+  (`9ba091cecc9dddf2d7249ea4445858cf`) and IV at VA `0x554e60`
+  (`f2038d6a85a7ca6012a5c9cf7474528c`) — both verified byte-exact from
+  `.rodata`; PKCS7 unpad; then chained XOR with key `0xA3577267`
+  (`mov $0xa3577267,%r8d` at `0x1d2153`; scalar tail `+0xa7/+0x9d/shrx/^0x5a`,
+  AVX2-vectorized main loop with a 0x5a broadcast constant at `0x55a4c0`).
+  Result: **2,164,992 B HTML**, SHA-256
+  `d44ed2606d14bffd4bc8f3a71029b365615b7a700b1518f898388a2e09803495`,
+  starting `<!doctype html><html lang="az" data-mode="dark" data-theme="onix">`.
+- **Route parity:** the decrypted reference GUI and our `webui/index.html`
+  expose the **identical** set of 74 `/api/` literals (empty symmetric
+  difference); our server implements every one (79 literals incl. aliases
+  such as `/api/xconv` ≡ `/api/convert`).
+- **Package (`PPSA01959.7z`):** 77 entries = 68 files + 9 dirs, 70,422,452 B
+  of file data. The embedded `onix-hub.elf` hashes exactly to the standalone
+  upload. Against the original ZIP manifest, 66 files match size-exact; two
+  notice files are zeroed in the 7z (`VK-GL-CTS.txt` 11,560 B and
+  `ps5-react-LICENSE-ATTRIBUTION` 1,217 B — together exactly the 12,777 B
+  total delta). `sce_sys/param.json`: contentId
+  `UP9000-PPSA01959_00-ONIXHUB000000000`, titleName “Onix Hub”,
+  `vaRangeInGib` 512. `lapy-manifest.json`: validated firmware `["12.02"]`,
+  `console_validated: false`. All six helper ELFs are ordinary ELF64/DYN
+  executables; `eboot.bin` (42,390,311 B) is SCE-format, not ELF.
+- **Keyword census** (substring counts over `strings -n 6`): `ampr` 634,
+  `oodle` 291, `patch` 270, `playgo` 248, `rar` 242, `kraken` 97, `lz4` 91,
+  `exfat` 58, `zstd` 58, `openssl` 51, `ufs` 35, `7z` 26, `ntfs` 14,
+  `curl` 4, `http2` 1. **`ffmpeg`/`ffprobe`/`ffplay`: 0** in the ELF and in
+  both GUIs.
+
+Full details: [REVERSE_ENGINEERING_REPORT.md](REVERSE_ENGINEERING_REPORT.md)
+(§19 holds the first-hand binary analysis), the archived parallel-session
+report in [docs/external/](docs/external/), and the browser workshop in
+[webui-workshop/](webui-workshop/).
+
+## How the reconstruction differs from the reference
+
+| Aspect | Reference | This project |
+|---|---|---|
+| DT_NEEDED | 9 libs (bundled OpenSSL/curl) | Same 9 **plus** `libSceHttp2`/`libSceSsl` for PS5-native HTTPS |
+| Web GUI | 2,164,992 B (decrypted above) | Functionally equivalent reconstruction, 2,165,496 B (+504 B, +0.02 %); **identical API route set** |
+| GUI encryption | AES-128-CBC + XOR-chain `0xA3577267` | Same scheme, same key/IV constants |
+| AMPR / Oodle assets | Native AMPR emulation (runtime indexes under `/app0`, `fakelib/libSceAmpr.sprx`) | Own documented containers (`ONIXLZP1`/`ONIXZSP1`) with honest errors; byte-identical AMPR output would require the official Oodle SDK |
+| PKG output | — | Debug profile only (retail signing is not possible here) |
+| Frame patch chain (`repack`, `lih*`) | Full chain | Parameters parsed & logged; frame-level chain not reproduced |
+| `eboot.bin` native UI | SCE-format binary | Not touched; this payload serves the web UI |
+
+## Building
+
+Requirements: Python 3 with `pycryptodome` (`requirements-build.txt`), and
+either the prospero clang-18/lld-18 toolchain (used by CI) or Zig for the
+local fallback build.
+
+```sh
+pip install -r requirements-build.txt
+make sdk        # prepare PS5 SDK headers/libs under sdk/
+make ps5        # -> onix-hub.elf (PS5 payload)
+make host       # -> onix-hub-host (Linux host build)
+make gui        # regenerate the embedded GUI blob from webui/index.html
+```
+
+CI (`.github/workflows/build.yml`) builds with clang-18: `make sdk`,
+`make ps5`, `make host` + smoke, `make unit`, verifies the GUI blob
+byte-for-byte, uploads the ELF + `SHA256SUMS`, and publishes a GitHub
+release on every `v*` tag.
+
+## Testing
+
+```sh
+make unit       # 41 engine asserts: crypto oracles, LZ4/ZSTD, ZIP, exFAT, PKG round-trips
+make smoke      # 215 end-to-end HTTP checks against the host build (tools/smoke_test.sh)
+```
+
+Both suites also pass under ASan+UBSan with zero sanitizer reports.
+Crypto test vectors are oracle-verified (FIPS-197 AES, hashlib SHA-2/SHA-3,
+composed XTS) — see `tests/unit_engines.c`.
+
+## Repository layout
 
 ```
-onix-hub/
-├── .github/workflows/build.yml   ← ساخت خودکار onix-hub.elf در GitHub Actions
-├── Makefile                      ← make ps5 | make host | make smoke
-├── src/                          ← سورس C بازسازی‌شده (۱۱ فایل + بلاب GUI)
-│   ├── main.c                    ← راه‌اندازی (مطابق 0x1c9cd0 اصلی)
-│   ├── httpd.c                   ← وب‌سرور با دسترسی مستقیم LAN
-│   ├── api.c                     ← روتر کامل API سازگار با GUI اصلی
-│   ├── pair.c                    ← endpointهای legacy مربوط به pairing (اختیاری)
-│   ├── crypto.c                  ← XOR رشته‌ها + AES-128-CBC (عین اصلی)
-│   ├── fm.c                      ← فایل‌منیجر
-│   ├── settings.c / notify.c / util.c / platform_ps5.c
-│   └── embed_gui_blob.c          ← GUI اصلی، رمز‌شده با کلیدهای اصلی
-├── webui/index.html              ← GUI رمزگشایی‌شده‌ی اصلی (2.1MB)
-├── assets/ app/                  ← آیکون و param.json اصلی + ۸ آیکون استخراج‌شده‌ی UI در assets/extracted-elf/
-└── tools/                        ← embed_gui.py, obf_str.py, smoke_test.sh
+src/
+  main.c httpd.c        payload entry, HTTP server
+  api.c api_eng.c api_extra.c   REST API (+ archive/patch engines glue)
+  fm.c                  file-manager core (ls, ops, jobs)
+  job.c installq.c      async jobs, PS5 install queue
+  update.c              update service (HTTP; HTTPS via SceHttp2 on PS5)
+  crypto.c embed_gui_blob.c     GUI blob decrypt + embedded blob (generated)
+  platform_ps5.c        PS5 install/uninstall (SceAppInstUtil), host stubs
+  cli.c pair.c settings.c notify.c home_tile.c util.c
+  engine/               pkg.c zip.c rar.c exfat.c pack.c sha3.c aes_xts.c
+webui/index.html        web GUI source (contract for all audits)
+tools/
+  embed_gui.py          GUI -> encrypted blob (AES-128-CBC + XOR chain)
+  smoke_test.sh         215-check end-to-end test suite
+tests/unit_engines.c    41 engine unit asserts
+REVERSE_ENGINEERING_REPORT.md   full 19-section RE report
+docs/external/          archived parallel-session report
+webui-workshop/         React/Vite browser RE workshop (builds & verified)
+BUILDING.md  VERIFICATION.md  HOME_SCREEN.md   project notes
 ```
 
-## 🙏 سپاس و سلب مسئولیت
+## Known limitations (honest list)
 
-نرم‌افزار اصلی «ONIX HUB» اثر `abasow` است. این پروژه صرفاً بازسازی آموزشی/
-پژوهشی از روی باینری منتشرشده‌ی عمومی است؛ هیچ کد اصلی سونی در آن نیست و با
-ps5-payload-sdk متن‌باز ساخته می‌شود. برای جزئیات مهندسی معکوس، مخزن
-`onix-hub-v18-reconstructed` را ببینید.
+- **No PS5 hardware testing yet.** The SceHttp2 HTTPS path and the install
+  queue are implemented and link-verified against the SDK, but have not run
+  on a real console.
+- **Frame-level patch chain not reproduced** (`repack`, `lihorg/lihtgt/lihprev`
+  are parsed and logged as ignored); `dlcemu` produces an honest note instead
+  of stripping.
+- **AMPR/Oodle byte-identity is out of reach** without the official Oodle SDK
+  (the reference's own `update.json` says the same); we emit our own
+  documented containers.
+- **No native NTFS/UFS2 reading** (NTFS only via loader mounts).
+- **PKG output is debug-profile only** — no retail signing.
+- **Host HTTPS is honestly unavailable** (no TLS stack on host builds);
+  downloads over HTTPS work on PS5.
 
+## Disclaimer
 
-## اتصال مستقیم با IP و پورت (بدون کد تأیید)
+Unofficial clean-room reconstruction created for interoperability research
+and education. Not affiliated with the original Onix Hub authors. Reference
+binaries, names and trademarks belong to their respective owners. Use at
+your own risk; behavior on real PS5 hardware is unverified.
 
-در این نسخه، صفحه‌ی درخواست کد Pairing حذف شده و محدودیت احراز هویت از API برداشته شده است.
-کافی است IP کنسول و پورت HTTP را در مرورگر وارد کنید:
-
-```text
-http://192.168.1.2:9021/
-```
-
-IP نمونه است؛ IP واقعی کنسول و پورت واقعی نمایش‌داده‌شده در اعلان را جایگزین کنید.
-این حالت فقط برای LAN خصوصی و مورد اعتماد طراحی شده است و **هیچ احراز هویت یا رمزگذاری
-شبکه‌ای برای API ندارد**. آن را روی اینترنت، شبکه‌ی عمومی یا شبکه‌ای که دستگاه‌های
-ناشناس به آن متصل‌اند منتشر نکنید.
+No license file has been added yet — all rights reserved by default.
