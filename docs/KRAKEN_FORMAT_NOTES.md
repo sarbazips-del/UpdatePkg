@@ -275,3 +275,51 @@ error (table is fully validated / prefix-critical).
    fd jumps by match lengths; pin the byte-5-bit-3 mode flag's effect
    on token interpretation. Validate by implementing the decoder and
    byte-comparing against all 12 oracle outputs.
+
+## Update 3 (2026-12-30): chunk layout, Huffman table, literal discipline
+
+- **Chunk = 131072 output bytes.** Dickens chunk 1 ≈ file[4..~47244]
+  (chunk 2 S1 starts ≈47248 with fd≈131080). Per-chunk stream layout
+  (dickens chunk 1 file offsets; groups of 3 streams: fwd, fwd, bwd):
+  header 4..11 · seed 12..19 · S-table+lengths 20..71 · S1 72..2589
+  (2518 B = stored u16 lenA @70) · S2 2590..5122 (2533 B) · S3
+  5123..7646 (2524 B, byte-reversed storage) · ??? 7647..7832 (186 B) ·
+  X1 ~7833..~10750 (sparse fwd) · X2 ~11028..~14105 (sparse fwd) ·
+  X3 ~14311..~16500 (sparse bwd) · D1 ~16977..~21600 (dense fwd) ·
+  D2 ~21642..~26300 (dense fwd) · D3 ~26314..31212 (dense bwd) ·
+  E1 31213..~31410 (fwd, short) · E2 ~31431..~39408 (bwd) ·
+  E3 ~39408..~47240 (bwd) · chunk 2 header/S1 ≈47240+.
+  Roles: S = literal symbols (proven); X/D/E = match data (TBD).
+- **Huffman table (shared by S1/S2/S3): canonical prefix code**,
+  LSB-first bit order, first-read bit = MSB of the canonical code;
+  codes assigned by (length, symbol) ascending. Dickens chunk 1: 88
+  symbols, lengths 4..11, Kraft sum = 1 exactly. Extracted by BFS
+  oracle probing at the first token (set prefix P + original suffix;
+  P is a codeword iff out[9:18] stays nominal). Full code map:
+  `docs/kraken_dickens_chunk1_huffman.txt`. Lengths by symbol:
+  len4: a e i o r s · len5: ` ` , c d l m n t u · len6: LF CR E b f g h
+  p w y · len7: ' - ; A D I N O R S T k v · len8: ( ) . B C F G H L M P
+  U W x · len9: ! " * 0 Y j · len10: 1 9 : ? K V [ ] q z ·
+  len11: # $ % / 2 3 4 5 6 7 8 < = > @ J Q X _ ~
+- **Literal discipline: rotation by literal index** (NOT output
+  position, NOT token index): literal #k in output order comes from
+  stream k mod 3 in order [S1, S3, S2]. Matches fill output bytes
+  without consuming literals. Evidence: (i) greedy simulation matches
+  first ~350 output bytes; (ii) at S2/S3 boundary 5122/5123 the
+  decoded symbol counts (S1=3843, S3-Huffman=3842, S2=3843) exactly
+  equal round-robin counts for 11529 literals; (iii) DP over
+  (output-pos, literal-count) reaches count = lens−1 per stream
+  (each S stream carries ~1 trailing padding symbol).
+- **S3 (lane B) quirk:** its bitstream is `[1 flag bit][Huffman
+  symbols…]`; the flag bit (last byte bit0) alone decides the first B
+  literal (out9: 1→`j`, 0→`Y` — adjacent len-9 codes differing only in
+  the last bit). Mechanism TBD.
+- A valid tokenization exists (DP backward walk: 28,340 tokens =
+  11,526 literals + 16,814 matches, match lengths mostly 4..13), but
+  it is one of many; the encoder's exact choices live in the D/X/E
+  streams (formats TBD). Matches are NOT signaled through the S
+  alphabet (complete literal code).
+- Still TBD: S-table transmission format (52 B region), S2/S3 length
+  fields (bytes 68/69; deltas vs lenA are 15 and 6 in some encoding),
+  X/D/E stream formats and tables (186 B region?), exact tokenization,
+  byte-5-bit-3 mode semantics, chunk-2+ header layout.
