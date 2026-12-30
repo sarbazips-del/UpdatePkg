@@ -1,0 +1,4143 @@
+{
+ "generated": "2026-12-30T14:58:04.542422Z",
+ "artifacts": [
+  {
+   "name": "onix-hub.elf",
+   "size": 12758744,
+   "sha256": "a7d726767f8e275ae1dc55cf60c3df6b89549b76b70594fe3b62cf9f2da77768",
+   "expected": "a7d726767f8e275ae1dc55cf60c3df6b89549b76b70594fe3b62cf9f2da77768",
+   "match": true
+  },
+  {
+   "name": "PPSA01959.zip",
+   "size": 28051066,
+   "sha256": "5aeb0794b714aaa91918d268b215e9611e9adbbe53e8c1cb2fd350d387a9d9d0",
+   "expected": "5aeb0794b714aaa91918d268b215e9611e9adbbe53e8c1cb2fd350d387a9d9d0",
+   "match": true
+  }
+ ],
+ "elf": {
+  "size": 12758744,
+  "sha256": "a7d726767f8e275ae1dc55cf60c3df6b89549b76b70594fe3b62cf9f2da77768",
+  "ident": {
+   "cls": "ELF64",
+   "endian": "little",
+   "abi": "FreeBSD",
+   "type": "DYN",
+   "machine": "x86-64",
+   "entry": 0,
+   "phnum": 4,
+   "shnum": 21,
+   "build_id": "702b67b4f2f1ca696100c90243fb2c8d"
+  },
+  "sections": [
+   {
+    "name": "",
+    "type": "NULL",
+    "addr": 0,
+    "offset": 0,
+    "size": 0,
+    "flags": 0,
+    "align": 0,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".text",
+    "type": "PROGBITS",
+    "addr": 0,
+    "offset": 16384,
+    "size": 5088893,
+    "flags": 6,
+    "align": 16384,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".plt",
+    "type": "PROGBITS",
+    "addr": 5088896,
+    "offset": 5105280,
+    "size": 64,
+    "flags": 6,
+    "align": 16,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".eh_frame_hdr",
+    "type": "PROGBITS",
+    "addr": 5095424,
+    "offset": 5111808,
+    "size": 46036,
+    "flags": 2,
+    "align": 16384,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".eh_frame",
+    "type": "PROGBITS",
+    "addr": 5141464,
+    "offset": 5157848,
+    "size": 221372,
+    "flags": 2,
+    "align": 8,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".data.rel.ro",
+    "type": "PROGBITS",
+    "addr": 5362848,
+    "offset": 5379232,
+    "size": 57768,
+    "flags": 3,
+    "align": 16,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".got",
+    "type": "PROGBITS",
+    "addr": 5420616,
+    "offset": 5437000,
+    "size": 1992,
+    "flags": 3,
+    "align": 8,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".got.plt",
+    "type": "PROGBITS",
+    "addr": 5422608,
+    "offset": 5438992,
+    "size": 48,
+    "flags": 3,
+    "align": 8,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".rodata",
+    "type": "PROGBITS",
+    "addr": 5422656,
+    "offset": 5439040,
+    "size": 7145408,
+    "flags": 50,
+    "align": 64,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".init_array",
+    "type": "PROGBITS",
+    "addr": 12568064,
+    "offset": 12584448,
+    "size": 0,
+    "flags": 2,
+    "align": 1,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".fini_array",
+    "type": "PROGBITS",
+    "addr": 12568064,
+    "offset": 12584448,
+    "size": 0,
+    "flags": 2,
+    "align": 1,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".dynamic",
+    "type": "DYNAMIC",
+    "addr": 12582912,
+    "offset": 12599296,
+    "size": 496,
+    "flags": 2,
+    "align": 16384,
+    "entsize": 16,
+    "link": 14,
+    "readable": true
+   },
+   {
+    "name": ".dynsym",
+    "type": "DYNSYM",
+    "addr": 12583408,
+    "offset": 12599792,
+    "size": 5952,
+    "flags": 2,
+    "align": 8,
+    "entsize": 24,
+    "link": 14,
+    "readable": true
+   },
+   {
+    "name": ".gnu.hash",
+    "type": "GNU_HASH",
+    "addr": 12589360,
+    "offset": 12605744,
+    "size": 64,
+    "flags": 2,
+    "align": 8,
+    "entsize": 0,
+    "link": 12,
+    "readable": true
+   },
+   {
+    "name": ".dynstr",
+    "type": "STRTAB",
+    "addr": 12589424,
+    "offset": 12605808,
+    "size": 2959,
+    "flags": 2,
+    "align": 1,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".rela.dyn",
+    "type": "RELA",
+    "addr": 12592384,
+    "offset": 12608768,
+    "size": 130032,
+    "flags": 2,
+    "align": 8,
+    "entsize": 24,
+    "link": 12,
+    "readable": true
+   },
+   {
+    "name": ".rela.plt",
+    "type": "RELA",
+    "addr": 12722416,
+    "offset": 12738800,
+    "size": 72,
+    "flags": 66,
+    "align": 8,
+    "entsize": 24,
+    "link": 12,
+    "readable": true
+   },
+   {
+    "name": ".note.gnu.build-id",
+    "type": "NOTE",
+    "addr": 12722488,
+    "offset": 12738872,
+    "size": 32,
+    "flags": 2,
+    "align": 4,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".data",
+    "type": "PROGBITS",
+    "addr": 12730368,
+    "offset": 12746752,
+    "size": 10456,
+    "flags": 3,
+    "align": 16384,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   },
+   {
+    "name": ".bss",
+    "type": "NOBITS",
+    "addr": 12740864,
+    "offset": 12757208,
+    "size": 5022876,
+    "flags": 3,
+    "align": 128,
+    "entsize": 0,
+    "link": 0,
+    "readable": false
+   },
+   {
+    "name": ".shstrtab",
+    "type": "STRTAB",
+    "addr": 0,
+    "offset": 12757208,
+    "size": 185,
+    "flags": 0,
+    "align": 1,
+    "entsize": 0,
+    "link": 0,
+    "readable": true
+   }
+  ],
+  "segments": [
+   {
+    "type": "LOAD",
+    "flags": "RWX",
+    "offset": 16384,
+    "vaddr": 0,
+    "filesz": 5088960,
+    "memsz": 5088960,
+    "align": 16384
+   },
+   {
+    "type": "LOAD",
+    "flags": "RW-",
+    "offset": 5111808,
+    "vaddr": 5095424,
+    "filesz": 7627096,
+    "memsz": 7627096,
+    "align": 16384
+   },
+   {
+    "type": "LOAD",
+    "flags": "RW-",
+    "offset": 12746752,
+    "vaddr": 12730368,
+    "filesz": 10456,
+    "memsz": 5033372,
+    "align": 16384
+   },
+   {
+    "type": "DYNAMIC",
+    "flags": "R--",
+    "offset": 12599296,
+    "vaddr": 12582912,
+    "filesz": 139608,
+    "memsz": 139608,
+    "align": 16384
+   }
+  ],
+  "needed": [
+   "libSceIpmi.sprx",
+   "libSceAppInstUtil.sprx",
+   "libSceSystemService.sprx",
+   "libSceUserService.sprx",
+   "libSceVideoOut.sprx",
+   "libScePad.sprx",
+   "libkernel_web.sprx",
+   "libSceLibcInternal.sprx",
+   "libSceNet.sprx"
+  ],
+  "imports": [
+   {
+    "name": "sceKernelSendNotificationRequest",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "memset",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "snprintf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "clock_gettime",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "time",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strlen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "stat",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strftime",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strrchr",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "mkdir",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__error",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strerror",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fopen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fputc",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fclose",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strcmp",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "rmdir",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strncmp",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "lstat",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "opendir",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "readdir",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "closedir",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "signal",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "open",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fchmod",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "close",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "chmod",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_create",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_detach",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fscanf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getppid",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getpid",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "kill",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "usleep",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__isthreaded",
+    "type": "OBJECT",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fileno",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fprintf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "socket",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "setsockopt",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "bind",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getsockname",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "listen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "connect",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "read",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sleep",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "poll",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "accept",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "recv",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "memchr",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strchr",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "atoi",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fseek",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "ftell",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "malloc",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fread",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "send",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "free",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "memmove",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "_exit",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "write",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "unlink",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "rename",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sysctl",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strncasecmp",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "memcpy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtok_r",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strstr",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtol",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtoull",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_once",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_key_create",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_getspecific",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_setspecific",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceKernelConvertUtcToLocaltime",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sigaltstack",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sigemptyset",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sigaction",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "raise",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "vsnprintf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_mutex_lock",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__stdoutp",
+    "type": "OBJECT",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fputs",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fflush",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fwrite",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_mutex_unlock",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strpbrk",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtoll",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strdup",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sscanf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getenv",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "atoll",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pwrite",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "calloc",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "memcmp",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pread",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strcpy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "realloc",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strndup",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "tolower",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fseeko",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "ftello",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "atol",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_attr_init",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_attr_setstacksize",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_attr_destroy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_join",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "remove",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sysconf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "utime",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fstat",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fsync",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_cond_broadcast",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "setvbuf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_mutex_init",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_cond_init",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_mutex_destroy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_cond_destroy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_cond_wait",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_cond_signal",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "atof",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "abort",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getrusage",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtoul",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "qsort",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "bsearch",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "lseek",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sprintf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "_open",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "_read",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "_close",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "gettimeofday",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "access",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "ftruncate",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "rewind",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strnlen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__stderrp",
+    "type": "OBJECT",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fdatasync",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "nanosleep",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "toupper",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fdopen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "statvfs",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sync",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "dirname",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "ferror",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "system",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "truncate",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "log2",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "realpath",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "clock",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "utimes",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "isspace",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "isalpha",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtod",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fgets",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getpeername",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "shutdown",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_mutex_timedlock",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strcat",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sendmsg",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "isxdigit",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "setenv",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strncat",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__inet_ntop",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "srand",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "rand",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strcspn",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceAppInstUtilInitialize",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceAppInstUtilInstallByPackage",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceAppInstUtilAppUnInstall",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceAppInstUtilAppInstallAll",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceSystemServiceParamGetInt",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceShellCoreUtilResetAutoPowerDownTimer",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceSystemServicePowerTick",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceShellCoreUtilSignalUserInput",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceShellCoreUtilTurnOffScreenSaver",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceShellCoreUtilIsScreenSaverOn",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "isalnum",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "posix_memalign",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "munmap",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "rewinddir",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceUserServiceInitialize",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceUserServiceGetInitialUser",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceVideoOutOpen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceVideoOutSetFlipRate",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceKernelGetDirectMemorySize",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceKernelAllocateDirectMemory",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceKernelMapDirectMemory",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceVideoOutSetBufferAttribute",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceVideoOutRegisterBuffers",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceSystemServiceHideSplashScreen",
+    "type": "FUNC",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "scePadInit",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "scePadOpen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceKernelUsleep",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "scePadReadState",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceVideoOutSubmitFlip",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceSystemServiceLaunchWebBrowser",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__inet_pton",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sendto",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "pthread_attr_setdetachstate",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "fcntl",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getsockopt",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceNetErrnoLoc",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceNetPoolCreate",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceNetResolverCreate",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceNetResolverStartAton",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceNetResolverDestroy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceNetPoolDestroy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "sceNetResolverStartNtoa",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strncpy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getifaddrs",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__inet_aton",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strlcpy",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "ioctl",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "freeifaddrs",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "dup2",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "vfprintf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "funopen",
+    "type": "NOTYPE",
+    "bind": "WEAK",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "mbtowc",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "wctype",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "vasprintf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "mbsrtowcs",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "vsscanf",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strcoll",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtof",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strtold",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "strxfrm",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "wcscoll",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "wcsxfrm",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "mbrlen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "mbrtowc",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "wcrtomb",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__mb_cur_max",
+    "type": "OBJECT",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "getcwd",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "environ",
+    "type": "OBJECT",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "wcslen",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "creat",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__udivti3",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__divti3",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "__modti3",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   },
+   {
+    "name": "puts",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 0,
+    "value": 0
+   }
+  ],
+  "exports": [
+   {
+    "name": "gmtime",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 76,
+    "value": 83808
+   },
+   {
+    "name": "mprotect",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 117,
+    "value": 2163392
+   },
+   {
+    "name": "mmap",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 228,
+    "value": 2163520
+   },
+   {
+    "name": "localeconv",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 8,
+    "value": 2379520
+   },
+   {
+    "name": "_DefaultRuneLocale",
+    "type": "OBJECT",
+    "bind": "GLOBAL",
+    "size": 4224,
+    "value": 10214480
+   },
+   {
+    "name": "strcasecmp",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 149,
+    "value": 139744
+   },
+   {
+    "name": "dup",
+    "type": "FUNC",
+    "bind": "GLOBAL",
+    "size": 14,
+    "value": 74192
+   }
+  ],
+  "string_count": 46944,
+  "imports_count": 240
+ },
+ "feature_evidence": {
+  "build_pkg": {
+   "hits": 133,
+   "keywords": [
+    "kraken",
+    "sce_sys/param.json",
+    "contentId",
+    "GP5"
+   ],
+   "samples": [
+    "Kraken (",
+    "NAPS span %u (CBI %u, stored 0x%llx, compressed 0x%x, uncompressed 0x%x) Kraken decode failed (%s).",
+    "SDK mode, Onix Kraken (PKGB_SDK_META=kraken)",
+    "Kraken thread-l"
+   ],
+   "reference_hits": 133,
+   "js_strings_total": 46611
+  },
+  "ffpkg_ufs2": {
+   "hits": 38,
+   "keywords": [
+    "ffpkg",
+    "ufs2"
+   ],
+   "samples": [
+    "not a supported image (.exfat, .ffpkg, .ffpfs, .ffpfsc)",
+    "LZ4 image format must be ffpkg, exfat or ffpfs",
+    "%s is already a folder; Unpack needs an image file (.exfat, .ffpkg, .ffpfs, .ffpfsc) or a .pkg",
+    "%s: not a folder or supported image (.exfat/.ffpkg/.ffpfs/.ffpfsc)"
+   ],
+   "reference_hits": 38,
+   "js_strings_total": 46611
+  },
+  "exfat_image": {
+   "hits": 59,
+   "keywords": [
+    "exfat",
+    "upcase"
+   ],
+   "samples": [
+    "EXFAT   H9",
+    "EXFAT   H9C",
+    "EXFAT   f",
+    "EXFAT   L"
+   ],
+   "reference_hits": 59,
+   "js_strings_total": 46611
+  },
+  "ffpfs": {
+   "hits": 400,
+   "keywords": [
+    "ffpfs",
+    "pfs"
+   ],
+   "samples": [
+    ".ffpfsc",
+    "ffpfsc shift: about %llu MB will be shifted in place (%llu changed block(s) keep their size after padding, %llu change size, %llu new block(s) appended)",
+    "not a supported image (.exfat, .ffpkg, .ffpfs, .ffpfsc)",
+    "ffpfsc mode: %s"
+   ],
+   "reference_hits": 400,
+   "js_strings_total": 46611
+  },
+  "ffpfsc": {
+   "hits": 126,
+   "keywords": [
+    "ffpfsc",
+    "pfsc"
+   ],
+   "samples": [
+    ".ffpfsc",
+    "ffpfsc shift: about %llu MB will be shifted in place (%llu changed block(s) keep their size after padding, %llu change size, %llu new block(s) appended)",
+    "not a supported image (.exfat, .ffpkg, .ffpfs, .ffpfsc)",
+    "ffpfsc mode: %s"
+   ],
+   "reference_hits": 126,
+   "js_strings_total": 46611
+  },
+  "lz4_packs": {
+   "hits": 104,
+   "keywords": [
+    "lz4",
+    "ampr_assets.index"
+   ],
+   "samples": [
+    " LZ4 unpL",
+    "lz4 summary: folder missing",
+    "lz4: argument too long",
+    "lz4-scan"
+   ],
+   "reference_hits": 104,
+   "js_strings_total": 46611
+  },
+  "zstd_packs": {
+   "hits": 61,
+   "keywords": [
+    "zstd",
+    "ampr_zstd"
+   ],
+   "samples": [
+    ":ZSTDH",
+    ":ZSTDI",
+    "%s/ampr_zstd.index",
+    "ZSTD in place: cannot create %s: %s"
+   ],
+   "reference_hits": 61,
+   "js_strings_total": 46611
+  },
+  "oodle_kraken": {
+   "hits": 335,
+   "keywords": [
+    "oodle",
+    "kraken"
+   ],
+   "samples": [
+    "Oodle (SH",
+    "Oodle init failed: %s",
+    "oodle_rt: unsupported import %s",
+    "SDK Oodle level %d"
+   ],
+   "reference_hits": 335,
+   "js_strings_total": 46611
+  },
+  "playgo": {
+   "hits": 241,
+   "keywords": [
+    "playgo"
+   ],
+   "samples": [
+    "playgo-scenario.json",
+    "playgo-languages/%02d-%s.bin",
+    "playgo-scenario.json: contains a non-object scenario entry",
+    "libsceplaygo.sprx"
+   ],
+   "reference_hits": 241,
+   "js_strings_total": 46611
+  },
+  "unpack": {
+   "hits": 64,
+   "keywords": [
+    "unpack"
+   ],
+   "samples": [
+    "Unpack failed",
+    "%s/.onix_unpack_journal",
+    "pkg apply 2/4: writing %llu replaced + %llu new file(s) over the unpacked tree",
+    "%sLZ4 pack unpacked: %llu files, %llu bytes%s"
+   ],
+   "reference_hits": 64,
+   "js_strings_total": 46611
+  },
+  "converter": {
+   "hits": 73,
+   "keywords": [
+    "convert",
+    "xconv"
+   ],
+   "samples": [
+    "convert",
+    "Converted sce_sys/%s to %s (%s)...",
+    "a .ffpfs keeps every file in one run: convert it to .exfat or .ffpkg to add files",
+    "lz4 image: convert options missing"
+   ],
+   "reference_hits": 73,
+   "js_strings_total": 46611
+  },
+  "patch": {
+   "hits": 256,
+   "keywords": [
+    "patch"
+   ],
+   "samples": [
+    "MGPATCH",
+    "unpatch",
+    " patch aH",
+    "UI: patcH"
+   ],
+   "reference_hits": 256,
+   "js_strings_total": 46611
+  },
+  "update_pkg": {
+   "hits": 28,
+   "keywords": [
+    "update pkg",
+    "previous update",
+    "updatepkg"
+   ],
+   "samples": [
+    "previous update PKG %s: %s",
+    "Update PKG holds only changed blocks (no standalone game image): open the base game PKG, or read its CNT/SI.",
+    "the update version %s must be higher than the previous update PKG version %s",
+    "previous update PKG: bad CNT magic"
+   ],
+   "reference_hits": 28,
+   "js_strings_total": 46611
+  },
+  "file_manager": {
+   "hits": 3,
+   "keywords": [
+    "file manager",
+    "fm_"
+   ],
+   "samples": [
+    "File manager",
+    "sfm_ver",
+    "buttonUpdateSfm_Click"
+   ],
+   "reference_hits": 3,
+   "js_strings_total": 46611
+  },
+  "image_manager": {
+   "hits": 0,
+   "keywords": [
+    "image manager"
+   ],
+   "samples": [],
+   "reference_hits": 0,
+   "js_strings_total": 46611
+  },
+  "game_info": {
+   "hits": 74,
+   "keywords": [
+    "cover",
+    "icon0.png",
+    "titlename"
+   ],
+   "samples": [
+    "FASTCOVER parameters incorrect",
+    "FASTCOVER_ctx_init",
+    "FASTCOVER_computeFrequency",
+    "OK    6a outer superblock ICV (offset 896, coverage 1440)"
+   ],
+   "reference_hits": 74,
+   "js_strings_total": 46611
+  },
+  "install_queue": {
+   "hits": 9,
+   "keywords": [
+    "install queue",
+    "installer"
+   ],
+   "samples": [
+    "%d PKG added to the install queue",
+    "FS: install queued",
+    "Install queue",
+    "Could not add to the install queue"
+   ],
+   "reference_hits": 9,
+   "js_strings_total": 46611
+  },
+  "resume_pause": {
+   "hits": 19,
+   "keywords": [
+    "resume",
+    "pause"
+   ],
+   "samples": [
+    "%sresume index: %llu files kept (hash verified), %llu written again",
+    "ERR: source changed while paused; the RAM state was dropped, continuing through the safe resume path",
+    "ready (resume cache + job json)",
+    "resume cache write (cc_put: CRC / mutex / disk) workers-i saxlayir"
+   ],
+   "reference_hits": 19,
+   "js_strings_total": 46611
+  },
+  "history": {
+   "hits": 3,
+   "keywords": [
+    "history"
+   ],
+   "samples": [
+    "ERROR HISTORY I_T NEXUS CLEARED",
+    "ERROR HISTORY SNAPSHOT RELEASED",
+    "id-smime-aa-mlExpandHistory"
+   ],
+   "reference_hits": 3,
+   "js_strings_total": 46611
+  },
+  "themes": {
+   "hits": 46,
+   "keywords": [
+    "theme",
+    "accent"
+   ],
+   "samples": [
+    "SHAREfactory(TM) Theme Package",
+    "System Software Theme Package",
+    "(PS4) SHAREfactory(TM) Theme",
+    "(PS4) System Software Theme"
+   ],
+   "reference_hits": 46,
+   "js_strings_total": 46611
+  },
+  "settings": {
+   "hits": 1,
+   "keywords": [
+    "settings.conf"
+   ],
+   "samples": [
+    "/data/onixhub/settings.conf"
+   ],
+   "reference_hits": 1,
+   "js_strings_total": 46611
+  },
+  "languages": {
+   "hits": 2,
+   "keywords": [
+    "az-az",
+    "tr-tr",
+    "ru-ru",
+    "ar-sa",
+    "ja-jp",
+    "zh-cn"
+   ],
+   "samples": [
+    "    \"tr-TR\": {\"titleName\": \"Onix Hub\"},",
+    "    \"ru-RU\": {\"titleName\": \"Onix Hub\"}"
+   ],
+   "reference_hits": 2,
+   "js_strings_total": 46611
+  },
+  "auto_update": {
+   "hits": 1,
+   "keywords": [
+    "update.json",
+    "new release"
+   ],
+   "samples": [
+    "https://raw.githubusercontent.com/abasow/onix-hub/main/update.json"
+   ],
+   "reference_hits": 1,
+   "js_strings_total": 46611
+  },
+  "pairing": {
+   "hits": 39,
+   "keywords": [
+    "pairing",
+    "pair"
+   ],
+   "samples": [
+    "Repairing SELF %s (%s)...",
+    "nix_pairHcu",
+    "Hub pairH",
+    "Pair code shown as a notification"
+   ],
+   "reference_hits": 39,
+   "js_strings_total": 46611
+  },
+  "browser_capture": {
+   "hits": 598,
+   "keywords": [
+    "browser-capture",
+    "ampr"
+   ],
+   "samples": [
+    "AMPRZPK1fff.",
+    "AMPRIDX3I",
+    "AMPRIDX3L",
+    "AMPRIDX3H9"
+   ],
+   "reference_hits": 598,
+   "js_strings_total": 46611
+  },
+  "archive_rar7z": {
+   "hits": 305,
+   "keywords": [
+    "rar",
+    "7z",
+    "unrar"
+   ],
+   "samples": [
+    "LIBRARY",
+    "rar.tmp.",
+    "RAR: encrypted split file without salt (old RAR 2.x encryption) is not supported",
+    "Invalid long match offset index in RAR 1.5 decoder"
+   ],
+   "reference_hits": 305,
+   "js_strings_total": 46611
+  },
+  "crypto_sha": {
+   "hits": 290,
+   "keywords": [
+    "sha256",
+    "sha3"
+   ],
+   "samples": [
+    "app_sha256",
+    "OK origruntime saved=%s had_runtime=%d has_index=%d size=%llu sha256=%s current=%d",
+    "ecdsa-with-SHA256",
+    "id-sha256"
+   ],
+   "reference_hits": 290,
+   "js_strings_total": 46611
+  },
+  "aes_xts": {
+   "hits": 21,
+   "keywords": [
+    "aes-xts",
+    "xts"
+   ],
+   "samples": [
+    "trophy texts: no trophyMetadata in %s",
+    "trophy texts: rewrite failed, UCP left unchanged",
+    "cannot copy the trophy texts into the other languages in trophy2/trophy00.ucp",
+    "trophy texts: other languages already match the source, unchanged"
+   ],
+   "reference_hits": 21,
+   "js_strings_total": 46611
+  },
+  "ntfs": {
+   "hits": 14,
+   "keywords": [
+    "ntfs"
+   ],
+   "samples": [
+    "ntfstC",
+    "NTFS    H9",
+    "[ntfs] ",
+    "only NTFS 3.x volumes can be written"
+   ],
+   "reference_hits": 14,
+   "js_strings_total": 46611
+  },
+  "notify_sound": {
+   "hits": 16,
+   "keywords": [
+    "scekernelsendnotificationrequest",
+    "chime",
+    "sound"
+   ],
+   "samples": [
+    "sceKernelSendNotificationRequest",
+    "sounds/scream/_generated/buss_config.bus",
+    "soundbank",
+    "**/sound/**"
+   ],
+   "reference_hits": 16,
+   "js_strings_total": 46611
+  },
+  "native_ui": {
+   "hits": 10,
+   "keywords": [
+    "native_ui",
+    "scepad"
+   ],
+   "samples": [
+    "/data/onixhub/native_ui_off",
+    "/data/onixhub/native_ui_on",
+    "ON (localhost only, no native_ui, no tile)",
+    "libScePad.sprx"
+   ],
+   "reference_hits": 10,
+   "js_strings_total": 46611
+  },
+  "embedded_gui": {
+   "hits": 1,
+   "keywords": [
+    "index.html",
+    "ps5-react",
+    "quickjs"
+   ],
+   "samples": [
+    "index.html"
+   ],
+   "reference_hits": 1,
+   "js_strings_total": 46611
+  },
+  "helper_elves": {
+   "hits": 0,
+   "keywords": [
+    "updater.elf",
+    "relauncher",
+    "pkg-installer",
+    "lapy"
+   ],
+   "samples": [],
+   "reference_hits": 0,
+   "js_strings_total": 46611
+  },
+  "sdk_pad": {
+   "hits": 1,
+   "keywords": [
+    "sdk_pad_on"
+   ],
+   "samples": [
+    "/data/onixhub/sdk_pad_on"
+   ],
+   "reference_hits": 1,
+   "js_strings_total": 46611
+  },
+  "sha_verify": {
+   "hits": 228,
+   "keywords": [
+    "verified",
+    "verify"
+   ],
+   "samples": [
+    "%sresume index: %llu files kept (hash verified), %llu written again",
+    "patch OK in %lld ms: replaced=%llu added=%llu unchanged=%llu missing=%llu verified=%llu%s",
+    ",\"patch_files\":%llu,\"replaced\":%llu,\"replaced_bytes\":%llu,\"unchanged\":%llu,\"missing\":%llu,\"verified\":%llu,\"strip\":%d,\"prefix\":",
+    "update: sce_sys/%s was NOT written: the base package has no such entry, or its encryption key could not be verified, or the patch file is not a valid 532-byte npbind.dat; the base copy is kept"
+   ],
+   "reference_hits": 228,
+   "js_strings_total": 46611
+  },
+  "free_space": {
+   "hits": 15,
+   "keywords": [
+    "free space",
+    "statfs"
+   ],
+   "samples": [
+    "failed to inspect destination free space",
+    "not enough free space: about %llu MB needed, %llu MB free",
+    "the changes need more free space or inodes on this UFS2 volume",
+    "not enough free space for archive extraction: need %llu bytes, available %llu bytes [NO_SPACE]"
+   ],
+   "reference_hits": 15,
+   "js_strings_total": 46611
+  },
+  "fat32": {
+   "hits": 3,
+   "keywords": [
+    "fat32"
+   ],
+   "samples": [
+    "%s is FAT32, which cannot hold a file over 4 GiB (%llu bytes needed)",
+    "%s is FAT32: the 4 lane layout writes volumes up to 16 GiB, and FAT32 cannot hold a file over 4 GiB. Use the single layout (volumes stay below 4 GiB) or an exFAT drive",
+    "the output is on FAT32, which cannot hold a file over 4 GiB: %zu file(s) stay loose and are larger (first: %s, %llu bytes). Pack to an exFAT drive instead"
+   ],
+   "reference_hits": 3,
+   "js_strings_total": 46611
+  },
+  "zip_archive": {
+   "hits": 73,
+   "keywords": [
+    "zip",
+    "unzip"
+   ],
+   "samples": [
+    "nzip: siH",
+    "%s: CRC-32 does not match the zip (damaged)",
+    "SI zip cannot be rebuilt (data descriptor / zip64?)",
+    "split ZIP not supported in this port"
+   ],
+   "reference_hits": 73,
+   "js_strings_total": 46611
+  }
+ },
+ "api_strings": [
+  "/api/authz/v3/oauth/token",
+  "/api/control/quit",
+  "/api/pair",
+  "/api/shuH",
+  "/api/shutdown",
+  "/api/staH",
+  "/api/status",
+  "/api/system",
+  "api/fs/",
+  "h/api/control/quio",
+  "signin.playstation.net/api/v1/sessions/me",
+  "tools.partners.playstation.net/api/token/v1/create"
+ ],
+ "path_strings": [
+  "/app0/",
+  "/app0/%s",
+  "/app0/ampr_assets.index",
+  "/app0/ampr_assets.index.runtime",
+  "/app0/ampr_commands.bin",
+  "/app0/ampr_emu.index",
+  "/app0/ampr_emu.index.bak",
+  "/app0/ampr_emu.index.tmp",
+  "/app0/ampr_emu.log",
+  "/app0/ampr_zstd.index",
+  "/app0/app0/ampr_emu.index/app0/ampr_assets.index/app0/ampr_commands.bin/app0/ampr_emu.logampr_assets-false",
+  "/app0/font.ttf",
+  "/app0/kraken.image",
+  "/app0/onix-hub.elf",
+  "/app0/sce_sys/param.json",
+  "/data/%s",
+  "/data/.onixhub_unz",
+  "/data/.onixhub_unz/%s",
+  "/data/ampr_cache",
+  "/data/ho",
+  "/data/hoH",
+  "/data/hoHi",
+  "/data/homebrew",
+  "/data/homebrew/",
+  "/data/homebrew/PPSA01959/sce_sys/param.json",
+  "/data/onixhub",
+  "/data/onixhub/app_mode",
+  "/data/onixhub/batch",
+  "/data/onixhub/bc7cache",
+  "/data/onixhub/cache",
+  "/data/onixhub/cache/",
+  "/data/onixhub/font.ttf",
+  "/data/onixhub/imgcache",
+  "/data/onixhub/imgcache/%016llx.png",
+  "/data/onixhub/imgcache/%s",
+  "/data/onixhub/imgmap.txt",
+  "/data/onixhub/imgmap.txt.tmp",
+  "/data/onixhub/lih_version.txt",
+  "/data/onixhub/native_ui_off",
+  "/data/onixhub/native_ui_on",
+  "/data/onixhub/ntfs_safe",
+  "/data/onixhub/onix-hub.elf",
+  "/data/onixhub/relaunch.txt",
+  "/data/onixhub/sdk_pad_on",
+  "/data/onixhub/settings.conf",
+  "/data/onixhub/update/onix-hub.elf",
+  "/data/onixhub/work",
+  "/data/onixhub/work/%s",
+  "/data/onixhub/work/x",
+  "/data/onixhub_app",
+  "/data/onixhub_app/app_mode",
+  "/data/pldmgr",
+  "/data/pldmgr/autoload.txt",
+  "/data/pldmgr/onix-hub.elf",
+  "/data/pldmgr/payloads",
+  "/data/pldmgr/payloads/autoload.txt",
+  "/data/pldmgr/payloads/onix-hub.elf",
+  "/data/ps5_autoloader",
+  "/data/ps5_autoloader/autoload.txt",
+  "/data/ps5_autoloader/onix-hub.elf",
+  "/dev/%s",
+  "/dev/null",
+  "/dev/random",
+  "/dev/urandom",
+  "/mnt/%.9s",
+  "/mnt/ntfs",
+  "/mnt/usb",
+  "/mnt/usb%ld",
+  "/system/common/lib/%s",
+  "/system/common/lib/libSceSysmodule.sprx",
+  "/system/priv/lib/%s",
+  "/system_ex/common_ex/lib/%s",
+  "/system_ex/priv_ex/lib/%s",
+  "/user/app",
+  "/user/app/",
+  "/user/app/PPSA01959",
+  "/user/app/PPSA01959/sce_sys",
+  "/user/app/PPSA01959/sce_sys/icon0.png",
+  "/user/app/PPSA01959/sce_sys/icon0.png.tmp",
+  "/user/app/PPSA01959/sce_sys/param.json",
+  "/user/app/PPSA01959/sce_sys/param.json.tmp",
+  "/user/app/PPSA99001",
+  "/user/homebrew/lib/%s"
+ ],
+ "lang_strings": [],
+ "compiler": [
+  "    <volume_type>prospero_ac</volume_type>",
+  "    <volume_type>prospero_app</volume_type>",
+  " (FEHLER, siehe Protokoll)",
+  "#Sony Interactive Entertainment Inc.",
+  "%SCE_PROSPERO_SDK_DIR%\\host_tools\\bin\\prospero-llvm-readelf.exe",
+  "%s has invalid Prospero contentId: '%s'",
+  "(online) If unintended files are included in the npconfig.zip, please contact SIE.",
+  "6Copyright (C) 2024 Sony Interactive Entertainment Inc.",
+  "??_C@_0BF@IGFGGJLH@prospero?9pub?9chk?4exe?$AA@",
+  "Aktualisieren",
+  "Approval by SIE is required if the application requests HDCP2.2 and the application supports PlayStation(R)VR",
+  "C:/dev/ps5/ampr_emu/out/Prospero_DebugHooksPackedStdio/libSceAmpr.prx",
+  "C:/dev/ps5/ampr_emu/out/Prospero_ReleaseHooksPackedStdio/libSceAmpr.prx",
+  "Copyright (C) 2024 Sony Interactive Entertainment Inc.",
+  "Impossible d'ouvrir le dossier",
+  "Le dossier est vide",
+  "Prospero magic",
+  "ProsperoH",
+  "RadToSie Failed %d",
+  "RadToSie Too Many Commands",
+  "RadToSie Zero Commands",
+  "RadToSie Zero Compressed Length CMD0",
+  "RadToSie Zero Compressed Length CMD1",
+  "SULTAT DE LA CONSTRUCTION : dossier %.2f Mio (%llu octets), PKG %.2f Mio (%llu octets)"
+ ],
+ "zip": {
+  "entries": [
+   {
+    "i": 0,
+    "name": "PPSA01959/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-12-02 21:40:20",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 1,
+    "name": "PPSA01959/browser-capture.elf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 35918,
+    "size": 128856,
+    "crc": "f8560770",
+    "date": "2026-12-02 21:40:14",
+    "magic": "ELF",
+    "nested": {
+     "path": "browser-capture.elf",
+     "size": 128856,
+     "sha256": "9d34b290e8c49fe345e987e03d243aa83ab6bb6d5f69efbd678ccd2206c6f9eb",
+     "ident": {
+      "cls": "ELF64",
+      "endian": "little",
+      "abi": "System V",
+      "type": "DYN",
+      "machine": "x86-64",
+      "entry": 16852,
+      "phnum": 4,
+      "shnum": 20,
+      "build_id": null
+     },
+     "sections": 20,
+     "segments": [
+      {
+       "type": "LOAD",
+       "flags": "RWX",
+       "offset": 16384,
+       "vaddr": 0,
+       "filesz": 51688,
+       "memsz": 51688,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 81920,
+       "vaddr": 65536,
+       "filesz": 16720,
+       "memsz": 16720,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 114688,
+       "vaddr": 98304,
+       "filesz": 36,
+       "memsz": 47448,
+       "align": 16384
+      },
+      {
+       "type": "DYNAMIC",
+       "flags": "RW-",
+       "offset": 98304,
+       "vaddr": 81920,
+       "filesz": 336,
+       "memsz": 336,
+       "align": 16384
+      }
+     ],
+     "needed": [
+      "libkernel_sys.sprx",
+      "libSceLibcInternal.sprx",
+      "libSceNet.sprx"
+     ],
+     "imports": 26,
+     "exports": 0,
+     "dyn_other": [
+      {
+       "tag": "0x6ffffffb",
+       "value": 134217728
+      },
+      {
+       "tag": "0x15",
+       "value": 0
+      },
+      {
+       "tag": "0x6ffffff9",
+       "value": 174
+      }
+     ],
+     "strings": 753
+    }
+   },
+   {
+    "i": 2,
+    "name": "PPSA01959/eboot.bin",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 12267819,
+    "size": 42390311,
+    "crc": "ec28d82d",
+    "date": "2026-12-02 21:40:14",
+    "magic": "SCE container (PS5 eboot, 0x1D3D154F)",
+    "nested": null
+   },
+   {
+    "i": 3,
+    "name": "PPSA01959/fonts/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-12-02 21:40:16",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 4,
+    "name": "PPSA01959/fonts/NotoSansArabic-Regular.ttf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 52130,
+    "size": 111624,
+    "crc": "237ef9c4",
+    "date": "2026-11-09 16:29:40",
+    "magic": "OpenType/TrueType font",
+    "nested": null
+   },
+   {
+    "i": 5,
+    "name": "PPSA01959/fonts/NotoSansJP-Regular.otf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1500859,
+    "size": 1770428,
+    "crc": "84e58574",
+    "date": "2026-11-09 16:29:38",
+    "magic": "OpenType/TrueType font",
+    "nested": null
+   },
+   {
+    "i": 6,
+    "name": "PPSA01959/fonts/NotoSansSC-Regular.otf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1440234,
+    "size": 1709752,
+    "crc": "854a10fc",
+    "date": "2026-11-09 16:29:38",
+    "magic": "OpenType/TrueType font",
+    "nested": null
+   },
+   {
+    "i": 7,
+    "name": "PPSA01959/lapy-manifest.json",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 382,
+    "size": 608,
+    "crc": "48d6eb0d",
+    "date": "2026-12-02 21:38:50",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 8,
+    "name": "PPSA01959/lapy.elf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 46105,
+    "size": 155072,
+    "crc": "eaaa0ac2",
+    "date": "2026-12-02 21:38:50",
+    "magic": "ELF",
+    "nested": {
+     "path": "lapy.elf",
+     "size": 155072,
+     "sha256": "25ce6017d1edaf4139ebf8d6622e0bcd2ae0a9596f720027ddc089af2e376fcb",
+     "ident": {
+      "cls": "ELF64",
+      "endian": "little",
+      "abi": "System V",
+      "type": "DYN",
+      "machine": "x86-64",
+      "entry": 26336,
+      "phnum": 4,
+      "shnum": 20,
+      "build_id": null
+     },
+     "sections": 20,
+     "segments": [
+      {
+       "type": "LOAD",
+       "flags": "RWX",
+       "offset": 16384,
+       "vaddr": 0,
+       "filesz": 61176,
+       "memsz": 61176,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 81920,
+       "vaddr": 65536,
+       "filesz": 33104,
+       "memsz": 33104,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 131072,
+       "vaddr": 114688,
+       "filesz": 460,
+       "memsz": 2792,
+       "align": 16384
+      },
+      {
+       "type": "DYNAMIC",
+       "flags": "RW-",
+       "offset": 114688,
+       "vaddr": 98304,
+       "filesz": 336,
+       "memsz": 336,
+       "align": 16384
+      }
+     ],
+     "needed": [
+      "libkernel_web.sprx",
+      "libSceLibcInternal.sprx",
+      "libSceNet.sprx"
+     ],
+     "imports": 39,
+     "exports": 1,
+     "dyn_other": [
+      {
+       "tag": "0x6ffffffb",
+       "value": 134217728
+      },
+      {
+       "tag": "0x15",
+       "value": 0
+      },
+      {
+       "tag": "0x6ffffff9",
+       "value": 145
+      }
+     ],
+     "strings": 1066
+    }
+   },
+   {
+    "i": 9,
+    "name": "PPSA01959/notices/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-12-02 21:40:16",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 10,
+    "name": "PPSA01959/notices/Anime4K-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 627,
+    "size": 1063,
+    "crc": "1d19f241",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 11,
+    "name": "PPSA01959/notices/archives-SOURCES.json",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 331,
+    "size": 704,
+    "crc": "9788d089",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 12,
+    "name": "PPSA01959/notices/ArtCNN-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 642,
+    "size": 1075,
+    "crc": "78b4825c",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 13,
+    "name": "PPSA01959/notices/bzip2-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 972,
+    "size": 1896,
+    "crc": "a1fd95cd",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 14,
+    "name": "PPSA01959/notices/embedded-react-engine-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 3948,
+    "size": 11357,
+    "crc": "7b5d04bc",
+    "date": "2026-10-27 00:42:06",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 15,
+    "name": "PPSA01959/notices/embedded-react-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 3948,
+    "size": 11357,
+    "crc": "7b5d04bc",
+    "date": "2026-10-27 00:42:06",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 16,
+    "name": "PPSA01959/notices/filesystem-helper-client-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 12112,
+    "size": 35149,
+    "crc": "97673d00",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 17,
+    "name": "PPSA01959/notices/harfbuzz-COPYING",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1043,
+    "size": 1971,
+    "crc": "d8909c0b",
+    "date": "2026-10-06 00:11:34",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 18,
+    "name": "PPSA01959/notices/Inter-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1939,
+    "size": 4380,
+    "crc": "b66ad2d4",
+    "date": "2026-10-27 00:42:02",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 19,
+    "name": "PPSA01959/notices/Lapy-MIT.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1009,
+    "size": 1741,
+    "crc": "f9517b71",
+    "date": "2026-10-27 00:44:48",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 20,
+    "name": "PPSA01959/notices/libarchive-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1428,
+    "size": 3086,
+    "crc": "92ece86a",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 21,
+    "name": "PPSA01959/notices/liblzma-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1374,
+    "size": 3347,
+    "crc": "eac2ea37",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 22,
+    "name": "PPSA01959/notices/material-sounds-NOTICE.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 413,
+    "size": 736,
+    "crc": "43eac875",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 23,
+    "name": "PPSA01959/notices/networking/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-10-27 00:47:10",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 24,
+    "name": "PPSA01959/notices/networking/curl-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 664,
+    "size": 1088,
+    "crc": "1d699385",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 25,
+    "name": "PPSA01959/notices/networking/libpsl-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 630,
+    "size": 1060,
+    "crc": "eb73c7cc",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 26,
+    "name": "PPSA01959/notices/networking/openssl-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 3562,
+    "size": 10175,
+    "crc": "6bc136ad",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 27,
+    "name": "PPSA01959/notices/networking/public-suffix-list-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 5310,
+    "size": 16727,
+    "crc": "33fe46b2",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 28,
+    "name": "PPSA01959/notices/networking/SOURCES.json",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 727,
+    "size": 1913,
+    "crc": "87c7fcff",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 29,
+    "name": "PPSA01959/notices/networking/zlib-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 528,
+    "size": 1002,
+    "crc": "16364c2c",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 30,
+    "name": "PPSA01959/notices/networking/zstd-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 808,
+    "size": 1549,
+    "crc": "f435c0c3",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 31,
+    "name": "PPSA01959/notices/networking-compat-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 12112,
+    "size": 35149,
+    "crc": "97673d00",
+    "date": "2026-10-27 00:44:44",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 32,
+    "name": "PPSA01959/notices/Noto-fonts-LICENSE.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 2235,
+    "size": 5169,
+    "crc": "be2710e3",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 33,
+    "name": "PPSA01959/notices/ps5-homebrew-ui-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 12112,
+    "size": 35149,
+    "crc": "97673d00",
+    "date": "2026-10-27 00:42:02",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 34,
+    "name": "PPSA01959/notices/ps5-opengl/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-10-27 00:42:24",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 35,
+    "name": "PPSA01959/notices/ps5-opengl/Dear-ImGui.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 641,
+    "size": 1083,
+    "crc": "7cd3ddc7",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 36,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-10-01 15:07:32",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 37,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/Apache-2.0",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 3790,
+    "size": 10045,
+    "crc": "02705f6c",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 38,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/BSL-1.0",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 888,
+    "size": 1649,
+    "crc": "b3106974",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 39,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/exceptions/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-10-01 15:07:32",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 40,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/exceptions/Linux-Syscall-Note",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 642,
+    "size": 1257,
+    "crc": "f98e10b5",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 41,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/GPL-1.0-or-later",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 5142,
+    "size": 13047,
+    "crc": "f577fc08",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 42,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/GPL-2.0-only",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 7026,
+    "size": 18424,
+    "crc": "f1ddfe82",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 43,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/MIT",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 772,
+    "size": 1372,
+    "crc": "507f04b0",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 44,
+    "name": "PPSA01959/notices/ps5-opengl/Mesa/SGI-B-2.0",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 981,
+    "size": 1822,
+    "crc": "56187f57",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 45,
+    "name": "PPSA01959/notices/ps5-opengl/NanoVG.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 477,
+    "size": 877,
+    "crc": "9fe292f1",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 46,
+    "name": "PPSA01959/notices/ps5-opengl/OpenGNM-PSBC.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 671,
+    "size": 1148,
+    "crc": "46b6ffa3",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 47,
+    "name": "PPSA01959/notices/ps5-opengl/OpenGNM.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 634,
+    "size": 1077,
+    "crc": "dedd8038",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 48,
+    "name": "PPSA01959/notices/ps5-opengl/SDL2.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 481,
+    "size": 878,
+    "crc": "1ab521eb",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 49,
+    "name": "PPSA01959/notices/ps5-opengl/Sokol-Samples.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 631,
+    "size": 1072,
+    "crc": "73775962",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 50,
+    "name": "PPSA01959/notices/ps5-opengl/Sokol.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 478,
+    "size": 897,
+    "crc": "3b0d2f03",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 51,
+    "name": "PPSA01959/notices/ps5-opengl/SPIRV-Headers.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 7165,
+    "size": 23503,
+    "crc": "16124b0f",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 52,
+    "name": "PPSA01959/notices/ps5-opengl/vecmath.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 655,
+    "size": 1110,
+    "crc": "63dade97",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 53,
+    "name": "PPSA01959/notices/ps5-opengl/VK-GL-CTS.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 3963,
+    "size": 11560,
+    "crc": "495fc599",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 54,
+    "name": "PPSA01959/notices/ps5-opengl/Vulkan-Headers.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 290,
+    "size": 495,
+    "crc": "e1ac470b",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 55,
+    "name": "PPSA01959/notices/ps5-opengl-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 12112,
+    "size": 35149,
+    "crc": "97673d00",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 56,
+    "name": "PPSA01959/notices/ps5-opengl-NOTICES.md",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 2632,
+    "size": 6558,
+    "crc": "56bd6be1",
+    "date": "2026-10-01 15:07:32",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 57,
+    "name": "PPSA01959/notices/ps5-react-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 12112,
+    "size": 35149,
+    "crc": "97673d00",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 58,
+    "name": "PPSA01959/notices/ps5-react-LICENSE-ATTRIBUTION",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 648,
+    "size": 1217,
+    "crc": "0c80f4d4",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 59,
+    "name": "PPSA01959/notices/ps5-react-NOTICE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 790,
+    "size": 1388,
+    "crc": "bffff6ea",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 60,
+    "name": "PPSA01959/notices/QuickJS-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 701,
+    "size": 1212,
+    "crc": "94fe343c",
+    "date": "2026-10-27 00:45:26",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 61,
+    "name": "PPSA01959/notices/SheenBidi-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 3949,
+    "size": 11358,
+    "crc": "86e2b4b4",
+    "date": "2026-01-24 14:15:42",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 62,
+    "name": "PPSA01959/notices/SOURCES.md",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 6108,
+    "size": 15027,
+    "crc": "744b6e04",
+    "date": "2026-10-27 00:41:36",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 63,
+    "name": "PPSA01959/notices/stb_image-LICENSE",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1078,
+    "size": 2592,
+    "crc": "437ace92",
+    "date": "2026-12-02 21:40:16",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 64,
+    "name": "PPSA01959/notices/unRAR-license.txt",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 909,
+    "size": 1976,
+    "crc": "9ce2a992",
+    "date": "2011-03-29 10:45:04",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 65,
+    "name": "PPSA01959/onix-hub.elf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 6831433,
+    "size": 12758744,
+    "crc": "28f456c8",
+    "date": "2026-12-02 21:40:20",
+    "magic": "ELF",
+    "nested": null
+   },
+   {
+    "i": 66,
+    "name": "PPSA01959/pkg-installer.elf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 25766,
+    "size": 110728,
+    "crc": "39b2d729",
+    "date": "2026-12-02 21:40:14",
+    "magic": "ELF",
+    "nested": {
+     "path": "pkg-installer.elf",
+     "size": 110728,
+     "sha256": "815a1f1cb67555df11bb07c48ea7ba0dc0f42766471605724f25607a9b2c7b76",
+     "ident": {
+      "cls": "ELF64",
+      "endian": "little",
+      "abi": "System V",
+      "type": "DYN",
+      "machine": "x86-64",
+      "entry": 2444,
+      "phnum": 4,
+      "shnum": 20,
+      "build_id": null
+     },
+     "sections": 20,
+     "segments": [
+      {
+       "type": "LOAD",
+       "flags": "RWX",
+       "offset": 16384,
+       "vaddr": 0,
+       "filesz": 37288,
+       "memsz": 37288,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 65536,
+       "vaddr": 49152,
+       "filesz": 16736,
+       "memsz": 16736,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 98304,
+       "vaddr": 81920,
+       "filesz": 28,
+       "memsz": 12360,
+       "align": 16384
+      },
+      {
+       "type": "DYNAMIC",
+       "flags": "RW-",
+       "offset": 81920,
+       "vaddr": 65536,
+       "filesz": 352,
+       "memsz": 352,
+       "align": 16384
+      }
+     ],
+     "needed": [
+      "libkernel_sys.sprx",
+      "libSceUserService.sprx",
+      "libSceLibcInternal.sprx",
+      "libSceNet.sprx"
+     ],
+     "imports": 13,
+     "exports": 0,
+     "dyn_other": [
+      {
+       "tag": "0x6ffffffb",
+       "value": 134217728
+      },
+      {
+       "tag": "0x15",
+       "value": 0
+      },
+      {
+       "tag": "0x6ffffff9",
+       "value": 140
+      }
+     ],
+     "strings": 620
+    }
+   },
+   {
+    "i": 67,
+    "name": "PPSA01959/rar-extract.elf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 2171951,
+    "size": 5991752,
+    "crc": "c4562b77",
+    "date": "2026-12-02 21:40:16",
+    "magic": "ELF",
+    "nested": {
+     "path": "rar-extract.elf",
+     "size": 5991752,
+     "sha256": "2174ca338aee7d498c5898c502d070b420de1df6f4ee03908722870f9e2b48af",
+     "ident": {
+      "cls": "ELF64",
+      "endian": "little",
+      "abi": "System V",
+      "type": "DYN",
+      "machine": "x86-64",
+      "entry": 3620976,
+      "phnum": 4,
+      "shnum": 20,
+      "build_id": null
+     },
+     "sections": 20,
+     "segments": [
+      {
+       "type": "LOAD",
+       "flags": "RWX",
+       "offset": 16384,
+       "vaddr": 0,
+       "filesz": 3656170,
+       "memsz": 3656170,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 3686400,
+       "vaddr": 3670016,
+       "filesz": 2277712,
+       "memsz": 2277712,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 5980160,
+       "vaddr": 5963776,
+       "filesz": 10124,
+       "memsz": 55968,
+       "align": 16384
+      },
+      {
+       "type": "DYNAMIC",
+       "flags": "RW-",
+       "offset": 5963776,
+       "vaddr": 5947392,
+       "filesz": 336,
+       "memsz": 336,
+       "align": 16384
+      }
+     ],
+     "needed": [
+      "libkernel_web.sprx",
+      "libSceLibcInternal.sprx",
+      "libSceNet.sprx"
+     ],
+     "imports": 207,
+     "exports": 373,
+     "dyn_other": [
+      {
+       "tag": "0x6ffffffb",
+       "value": 134217728
+      },
+      {
+       "tag": "0x15",
+       "value": 0
+      },
+      {
+       "tag": "0x6ffffff9",
+       "value": 25285
+      }
+     ],
+     "strings": 21182
+    }
+   },
+   {
+    "i": 68,
+    "name": "PPSA01959/relauncher.elf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 24537,
+    "size": 110408,
+    "crc": "4f9a9fd1",
+    "date": "2026-12-02 21:40:14",
+    "magic": "ELF",
+    "nested": {
+     "path": "relauncher.elf",
+     "size": 110408,
+     "sha256": "a061a3b30a0b857d5456fb64bc896a8606afab2cf1117149682bfe8618c23e41",
+     "ident": {
+      "cls": "ELF64",
+      "endian": "little",
+      "abi": "System V",
+      "type": "DYN",
+      "machine": "x86-64",
+      "entry": 872,
+      "phnum": 4,
+      "shnum": 20,
+      "build_id": null
+     },
+     "sections": 20,
+     "segments": [
+      {
+       "type": "LOAD",
+       "flags": "RWX",
+       "offset": 16384,
+       "vaddr": 0,
+       "filesz": 35704,
+       "memsz": 35704,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 65536,
+       "vaddr": 49152,
+       "filesz": 16752,
+       "memsz": 16752,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 98304,
+       "vaddr": 81920,
+       "filesz": 28,
+       "memsz": 2360,
+       "align": 16384
+      },
+      {
+       "type": "DYNAMIC",
+       "flags": "RW-",
+       "offset": 81920,
+       "vaddr": 65536,
+       "filesz": 368,
+       "memsz": 368,
+       "align": 16384
+      }
+     ],
+     "needed": [
+      "libSceUserService.sprx",
+      "libSceSystemService.sprx",
+      "libkernel_web.sprx",
+      "libSceLibcInternal.sprx",
+      "libSceNet.sprx"
+     ],
+     "imports": 9,
+     "exports": 0,
+     "dyn_other": [
+      {
+       "tag": "0x6ffffffb",
+       "value": 134217728
+      },
+      {
+       "tag": "0x15",
+       "value": 0
+      },
+      {
+       "tag": "0x6ffffff9",
+       "value": 140
+      }
+     ],
+     "strings": 585
+    }
+   },
+   {
+    "i": 69,
+    "name": "PPSA01959/sce_module/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-10-27 00:47:10",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 70,
+    "name": "PPSA01959/sce_module/libc.prx",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 53582,
+    "size": 1284674,
+    "crc": "d6d099d5",
+    "date": "2026-12-02 21:38:56",
+    "magic": "SCE container (PS5 PRX, 0xEEF51454)",
+    "nested": null
+   },
+   {
+    "i": 71,
+    "name": "PPSA01959/sce_sys/",
+    "kind": "dir",
+    "method": "stored",
+    "comp": 0,
+    "size": 0,
+    "crc": "00000000",
+    "date": "2026-10-27 00:47:10",
+    "magic": "",
+    "nested": null
+   },
+   {
+    "i": 72,
+    "name": "PPSA01959/sce_sys/icon0.png",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 36462,
+    "size": 36757,
+    "crc": "6e565931",
+    "date": "2026-11-22 17:29:04",
+    "magic": "PNG",
+    "nested": null
+   },
+   {
+    "i": 73,
+    "name": "PPSA01959/sce_sys/param.json",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 477,
+    "size": 1042,
+    "crc": "a01de119",
+    "date": "2026-12-02 21:40:16",
+    "magic": "UTF-8 text",
+    "nested": null
+   },
+   {
+    "i": 74,
+    "name": "PPSA01959/sce_sys/pic0.png",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1698350,
+    "size": 1698090,
+    "crc": "04c019d7",
+    "date": "2026-11-22 17:29:04",
+    "magic": "PNG",
+    "nested": null
+   },
+   {
+    "i": 75,
+    "name": "PPSA01959/sce_sys/pic1.png",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 1674890,
+    "size": 1674630,
+    "crc": "e1f5e861",
+    "date": "2026-11-22 17:29:04",
+    "magic": "PNG",
+    "nested": null
+   },
+   {
+    "i": 76,
+    "name": "PPSA01959/updater.elf",
+    "kind": "file",
+    "method": "deflate",
+    "comp": 29971,
+    "size": 111968,
+    "crc": "e63e000c",
+    "date": "2026-12-02 21:40:14",
+    "magic": "ELF",
+    "nested": {
+     "path": "updater.elf",
+     "size": 111968,
+     "sha256": "145a4b830448be940359c2fd26ac2f63193d8e1c7109895c4c5b8a29e18cf86b",
+     "ident": {
+      "cls": "ELF64",
+      "endian": "little",
+      "abi": "System V",
+      "type": "DYN",
+      "machine": "x86-64",
+      "entry": 7464,
+      "phnum": 4,
+      "shnum": 20,
+      "build_id": null
+     },
+     "sections": 20,
+     "segments": [
+      {
+       "type": "LOAD",
+       "flags": "RWX",
+       "offset": 16384,
+       "vaddr": 0,
+       "filesz": 42296,
+       "memsz": 42296,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 65536,
+       "vaddr": 49152,
+       "filesz": 16752,
+       "memsz": 16752,
+       "align": 16384
+      },
+      {
+       "type": "LOAD",
+       "flags": "RW-",
+       "offset": 98304,
+       "vaddr": 81920,
+       "filesz": 28,
+       "memsz": 3400,
+       "align": 16384
+      },
+      {
+       "type": "DYNAMIC",
+       "flags": "RW-",
+       "offset": 81920,
+       "vaddr": 65536,
+       "filesz": 368,
+       "memsz": 368,
+       "align": 16384
+      }
+     ],
+     "needed": [
+      "libSceUserService.sprx",
+      "libSceSystemService.sprx",
+      "libkernel_web.sprx",
+      "libSceLibcInternal.sprx",
+      "libSceNet.sprx"
+     ],
+     "imports": 43,
+     "exports": 0,
+     "dyn_other": [
+      {
+       "tag": "0x6ffffffb",
+       "value": 134217728
+      },
+      {
+       "tag": "0x15",
+       "value": 0
+      },
+      {
+       "tag": "0x6ffffff9",
+       "value": 140
+      }
+     ],
+     "strings": 722
+    }
+   }
+  ],
+  "count": 77,
+  "unsafe": [],
+  "files": 68,
+  "dirs": 9,
+  "total_uncompressed": 70435229,
+  "total_compressed": 28035706
+ },
+ "js_string_count": 46611
+}

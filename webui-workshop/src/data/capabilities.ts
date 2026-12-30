@@ -1,0 +1,340 @@
+export type Status = "verified" | "implemented" | "partial" | "stub" | "missing" | "unverified";
+
+export interface Capability {
+  id: string;
+  group: string;
+  title: string;
+  v18: string;
+  updatePkg: string;
+  status: Status;
+  evidence: string[];
+}
+
+export const STATUS_META: Record<Status, { label: string; tone: string; dot: string }> = {
+  verified: {
+    label: "تأیید‌شده (اجرا + تست)",
+    tone: "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30",
+    dot: "bg-emerald-400",
+  },
+  implemented: {
+    label: "پیاده‌سازی‌شده، تأییدنشده روی PS5",
+    tone: "bg-sky-500/10 text-sky-300 ring-sky-500/30",
+    dot: "bg-sky-400",
+  },
+  partial: {
+    label: "ناقص",
+    tone: "bg-amber-500/10 text-amber-300 ring-amber-500/30",
+    dot: "bg-amber-400",
+  },
+  stub: {
+    label: "پاسخ ثابت / Mock",
+    tone: "bg-fuchsia-500/10 text-fuchsia-300 ring-fuchsia-500/30",
+    dot: "bg-fuchsia-400",
+  },
+  missing: {
+    label: "پیاده‌سازی نشده",
+    tone: "bg-rose-500/10 text-rose-300 ring-rose-500/30",
+    dot: "bg-rose-400",
+  },
+  unverified: {
+    label: "قابل تأیید نبود",
+    tone: "bg-zinc-500/10 text-zinc-300 ring-zinc-500/30",
+    dot: "bg-zinc-400",
+  },
+};
+
+export const CAPABILITIES: Capability[] = [
+  {
+    id: "build-pkg",
+    group: "ساخت و بسته‌بندی",
+    title: "Build → PKG (فشرده‌سازی Kraken)",
+    v18: "رشته‌های OodleLZ_* و Kraken در ELF (۳۳۵ برخورد)؛ مسیر build با PlayGo و contentId.",
+    updatePkg: "pkg.c (۱۵۵۵ خط) نویسنده‌ی PKG دارد و روی host تست شده، اما کدک Kraken/Oodle وجود ندارد و kraken=99 صریحاً رد می‌شود؛ بنابراین خروجی GP5 بدون فشرده‌سازی Kraken است.",
+    status: "partial",
+    evidence: [
+      "ELF strings: OodleLZ_Compressor_*, Use one of the modern Oodle codecs (Kraken, Mermaid, Leviathan…)",
+      "smoke_test.sh: PASS «CLI build خروجی PKG داد» / «پیام GP5 OK با شمارنده»",
+      "smoke_test.sh: PASS «CLI kraken=99 رد می‌شود»",
+    ],
+  },
+  {
+    id: "build-ffpkg",
+    group: "ساخت و بسته‌بندی",
+    title: "Build → FFPKG (UFS2)",
+    v18: "۳۸ برخورد رشته‌ای برای ffpkg/ufs2؛ ساخت image با UFS2.",
+    updatePkg: "هیچ کد C‌ای برای ffpkg/UFS2 وجود ندارد؛ فقط رشته‌های UI در webui/index.html (۳۱۴ ارجاع) — یعنی دکمه هست، موتور نیست.",
+    status: "missing",
+    evidence: [
+      "grep -ril ffpkg src/*.c src/engine/*.c → 0 فایل",
+      "grep -oi ffpkg webui/index.html → 314",
+      "ELF strings: «%s.ffpkg»",
+    ],
+  },
+  {
+    id: "build-exfat",
+    group: "ساخت و بسته‌بندی",
+    title: "Build → exFAT",
+    v18: "۵۹ برخورد exfat/upcase؛ تولید و بازخوانی volume.",
+    updatePkg: "src/engine/exfat.c (۸۴۵ خط) + exfat_upcase.h؛ روی host واقعاً image می‌سازد و تست round-trip دارد.",
+    status: "implemented",
+    evidence: [
+      "src/engine/exfat.c: 845 خط",
+      "smoke_test.sh: PASSهای unpack/convert روی exfat",
+    ],
+  },
+  {
+    id: "build-ffpfs",
+    group: "ساخت و بسته‌بندی",
+    title: "Build → FFPFS (PFS)",
+    v18: "۴۰۰ برخورد ffpfs/pfs؛ container PFS.",
+    updatePkg: "کد C ندارد (۰ فایل)؛ ۷۵۴ ارجاع در UI. تنها pkg.c می‌تواند PFS داخل PKG را بخواند، نه بسازد.",
+    status: "missing",
+    evidence: ["grep -ril ffpfs src → 0", "grep -oi ffpfs webui/index.html → 754", "ELF strings: «%s.ffpfs»"],
+  },
+  {
+    id: "build-ffpfsc",
+    group: "ساخت و بسته‌بندی",
+    title: "Build → FFPFSC (PFS فشرده، سطح ۰–۹)",
+    v18: "۱۲۶ برخورد ffpfsc/pfsc؛ خطاهای «PFSC Kraken group … decode failed» در ELF.",
+    updatePkg: "کد C ندارد (۰ فایل)؛ ۴۴۱ ارجاع در UI.",
+    status: "missing",
+    evidence: ["grep -ril ffpfsc src → 0", "ELF strings: PFSC Kraken group at block %llu decode failed"],
+  },
+  {
+    id: "packs-lz4-zstd",
+    group: "ساخت و بسته‌بندی",
+    title: "LZ4 / ZSTD packs (ampr_assets / ampr_zstd)",
+    v18: "۱۰۴ برخورد lz4، ۶۱ برخورد zstd، ampr_assets.index و ampr_zstd-%03u.pak.",
+    updatePkg: "src/engine/pack.c (۳۵۷ خط) + third_party lz4/lz4hc/zstd؛ تست‌های pack zstd و unpack pack در smoke سبز است؛ انتخاب volume layout/لِین‌ها ساده‌تر از مرجع است.",
+    status: "implemented",
+    evidence: ["smoke_test.sh: PASS «build pack از پوشه‌ی دارای sce_sys»", "smoke_test.sh: PASS «unpack پکِ دارای sce_sys»"],
+  },
+  {
+    id: "oodle",
+    group: "موتور فشرده‌سازی",
+    title: "کدک Oodle / Kraken و خروجی byte-for-byte",
+    v18: "کتابخانه‌ی Oodle داخل ELF لینک شده (OodleLZ_*، OodleCore_Plugins_SetJobSystem)؛ خروجی Kraken قابل مقایسه بیت‌به‌بیت.",
+    updatePkg: "هیچ پیاده‌سازی یا SDK‌ای وجود ندارد. بدون Oodle SDK، تولید خروجی بیت‌به‌بیت یکسان با مرجع ممکن نیست؛ نزدیک‌ترین جایگزین، واردکردن قانونی SDK است.",
+    status: "missing",
+    evidence: [
+      "ELF strings: Call OodleCore_Plugins_SetJobSystem to set up a job system first.",
+      "ELF strings: Check OodleLZ_Compressor_IsNewLZFamily.",
+      "grep -ri oodle src/*.c src/engine/*.c → ۲ فایل، فقط رشته/خطا",
+      "یادداشت v18 در update.json: «Now produces byte-for-byte identical results to the official Oodle SDK»",
+    ],
+  },
+  {
+    id: "playgo",
+    group: "موتور فشرده‌سازی",
+    title: "PlayGo (playgo-chunk.dat / scenario، انتخاب زبان)",
+    v18: "۲۴۱ برخورد playgo؛ تولید و اعتبارسنجی chunk/scenario و coalesce.",
+    updatePkg: "/api/playgo فقط اطلاعات PlayGo را از PKG می‌خواند؛ تولید/به‌روزرسانی scenario و chunk وجود ندارد.",
+    status: "partial",
+    evidence: ["src/api_extra.c:493 «/api/playgo?path= — اطلاعات PlayGo از PKG»", "ELF strings: «%s: invalid PS5 playgo-chunk.dat header»"],
+  },
+  {
+    id: "unpack",
+    group: "ابزارها",
+    title: "Unpack (تشخیص فرمت از محتوا)",
+    v18: "۶۴ برخورد unpack؛ پشتیبانی PKG/FFPKG/exFAT/FFPFS/FFPFSC و بازگرداندن runtime اصلی.",
+    updatePkg: "برای PKG/exFAT/LZ4/ZSTD/ZIP واقعی و تست‌شده؛ برای FFPKG/FFPFS/FFPFSC موتور وجود ندارد.",
+    status: "partial",
+    evidence: ["smoke_test.sh: PASS «unpack verify+sync»", "grep -ril ffpkg src → 0"],
+  },
+  {
+    id: "converter",
+    group: "ابزارها",
+    title: "Converter (image → image)",
+    v18: "۷۳ برخورد convert/xconv؛ تبدیل مستقیم میان ۵ فرمت + pack‌ها.",
+    updatePkg: "/api/convert و /api/xconv فقط روی pkg/exfat/lz4/zstd کار می‌کنند؛ FFPKG/FFPFS/FFPFSC پشتیبانی نمی‌شوند.",
+    status: "partial",
+    evidence: ["smoke_test.sh: PASS «convert level+verify+traces → verified»", "src/api_extra.c: format ها = pkg/exfat/lz4/zstd"],
+  },
+  {
+    id: "patch",
+    group: "ابزارها",
+    title: "Patch / Update روی image و PKG",
+    v18: "۲۵۶ برخورد patch؛ نوشتن patch داخل ffpkg/ffpfs/ffpfsc/exfat/pkg با تطبیق نام فایل و افزودن فایل جدید.",
+    updatePkg: "/api/patch صریحاً خطا می‌دهد: «delta patch application needs the original patch-chain keys»؛ /api/patchmap → «patch map needs the original patch-chain engine (not reconstructed)»؛ /api/patchstatus هم 501.",
+    status: "missing",
+    evidence: ["src/api_eng.c:824-827", "src/api_extra.c:508-510"],
+  },
+  {
+    id: "updatepkg",
+    group: "ابزارها",
+    title: "ساخت Update PKG (دلتا از PKG پایه + پوشه‌ی patch)",
+    v18: "۲۸ برخورد «update PKG»/«previous update»؛ نسخه‌گذاری خودکار/دستی و ادامه از update قبلی.",
+    updatePkg: "وجود ندارد؛ /api/update/apply و /api/update/local و /api/update/feed همگی 501.",
+    status: "missing",
+    evidence: ["src/api.c:397 «update service is not implemented in this build»"],
+  },
+  {
+    id: "fm",
+    group: "سیستم و رابط کاربری",
+    title: "File manager (مرور، ساخت، تغییر نام، حذف، کپی، zip، ویرایش متن)",
+    v18: "در GUI جاسازی‌شده (بلاب رمز‌شده) + مسیرهای /data/onixhub، /mnt، NTFS.",
+    updatePkg: "src/fm.c (۶۷۱ خط) + /api/fs/*؛ زنجیره‌ی mkdir→rename→upload→download→delete در smoke سبز است؛ محدودسازی مسیر و ضد symlink-escape اضافه شده. دسترسی روی سخت‌افزار PS5 تأیید نشده.",
+    status: "implemented",
+    evidence: ["smoke_test.sh: PASS «mkdir → rename → upload → download → delete»", "src/fm.c: 671 خط"],
+  },
+  {
+    id: "image-manager",
+    group: "سیستم و رابط کاربری",
+    title: "Image manager (مرور/افزودن/حذف داخل image)",
+    v18: "در GUI جاسازی‌شده؛ image را بدون unpack باز می‌کند.",
+    updatePkg: "فقط PKG را می‌خواند/لیست می‌کند (eng_pkg_inspect/eng_pkg_list_json). نوشتن داخل image و فرمت‌های ffp* پشتیبانی نمی‌شوند.",
+    status: "partial",
+    evidence: ["src/engine/pkg.c: eng_pkg_inspect, eng_pkg_list_json", "README.md خودِ مخزن: «pkg فقط خواندنی است»"],
+  },
+  {
+    id: "game-info",
+    group: "سیستم و رابط کاربری",
+    title: "کارت اطلاعات بازی (کاور، عنوان، Region ID، نسخه، SDK، زبان‌ها)",
+    v18: "۷۴ برخورد cover/icon0.png/titleName؛ imgcache و imgmap.txt در /data/onixhub.",
+    updatePkg: "/api/pkginfo و /api/info بخشی از متادیتا را می‌دهند؛ اما /api/imgcache، /api/imgcache/clear، /api/imgcache/drop همه 501 هستند، پس کاور/کش تصویر ساخته نمی‌شود.",
+    status: "partial",
+    evidence: ["src/api.c: 501 برای imgcache", "ELF strings: /data/onixhub/imgcache, imgmap.txt"],
+  },
+  {
+    id: "install-queue",
+    group: "سیستم و رابط کاربری",
+    title: "Install queue (نصب از طریق صف)",
+    v18: "۹ برخورد install queue/installer + elf مستقل pkg-installer.elf در بسته‌ی برنامه.",
+    updatePkg: "/api/fs/installs → 501 «endpoint is not implemented in this build». هیچ صف نصبی وجود ندارد.",
+    status: "missing",
+    evidence: ["src/api.c: 501 list شامل /api/fs/installs", "ZIP: PPSA01959/pkg-installer.elf (110,728 بایت)"],
+  },
+  {
+    id: "resume",
+    group: "سیستم و رابط کاربری",
+    title: "Resume / Pause (ادامه از بلوک‌های فشرده‌شده)",
+    v18: "۱۹ برخورد resume/pause؛ داده‌ی resume در /data/onixhub/cache و دکمه‌ی Pause.",
+    updatePkg: "/api/resumeinfo، /api/resumelatest، /api/resumecache، /api/cancel، /api/hold هر پنج 501 هستند.",
+    status: "missing",
+    evidence: ["src/api.c: 501 list", "ELF strings: /data/onixhub/cache"],
+  },
+  {
+    id: "history",
+    group: "سیستم و رابط کاربری",
+    title: "History (کارهای تمام‌شده با کاور، مدت، نتیجه/خطا)",
+    v18: "۳ برخورد history + صفحه‌ی History در GUI.",
+    updatePkg: "نه endpoint‌ای دارد و نه در src رشته/پیاده‌سازی‌ای («history» در src → ۰ نتیجه)؛ در webui فقط متن UI است.",
+    status: "missing",
+    evidence: ["grep -rn history src/*.c → 0", "ELF strings: history"],
+  },
+  {
+    id: "settings",
+    group: "سیستم و رابط کاربری",
+    title: "Settings / Theme / Language",
+    v18: "۴۶ برخورد theme/accent، settings.conf، چند زبان UI.",
+    updatePkg: "src/settings.c + /api/settings، /api/lang، /api/theme؛ ذخیره‌ی settings sdk=5 در smoke تأیید شده. تم/رنگ accent فقط سمت UI است و تست خودکار ندارد.",
+    status: "implemented",
+    evidence: ["smoke_test.sh: PASS «CLI settings sdk=5 ذخیره شد»", "src/settings.c: 76 خط"],
+  },
+  {
+    id: "autoupdate",
+    group: "سیستم و رابط کاربری",
+    title: "Auto-update (اعلان نسخه‌ی جدید)",
+    v18: "فید واقعی در رشته‌های ELF: https://raw.githubusercontent.com/abasow/onix-hub/main/update.json ، https://api.github.com/repos/abasow/onix-hub/releases/latest و …/releases/latest/download/onix-hub.elf ؛ فایل update.json مخزن مرجع: version=18، sha256=a7d72676…77768، size=12.2، یادداشت نسخه به ۴ زبان.",
+    updatePkg: "/api/update پاسخ ثابت {\"ok\":true,\"new\":false} برمی‌گرداند (بدون هیچ بررسی‌ای)؛ apply/local/feed → 501. این یک Mock است.",
+    status: "stub",
+    evidence: [
+      "src/api.c:385-399 → پاسخ ثابت {\"ok\":true,\"new\":false}",
+      "ELF strings: https://api.github.com/repos/abasow/onix-hub/releases/latest",
+      "ELF strings: https://github.com/abasow/onix-hub/releases/latest/download/onix-hub.elf",
+      "repos/onix-hub/update.json → version 18, sha256 …77768, size 12.2, notes[az/tr/ru/en]",
+    ],
+  },
+  {
+    id: "pairing",
+    group: "شبکه و API",
+    title: "کد Pairing برای دسترسی مرورگر",
+    v18: "۳۹ برخورد pairing/pair؛ /api/pair و اعلان کد روی صفحه‌ی PS5.",
+    updatePkg: "src/pair.c (۲۹۳ خط)؛ شش تست واقعی در smoke: تولید کد شش‌رقمی، محدودیت ۳۰ ثانیه‌ای، عدم افشا برای درخواست غیرمحلی، رد کد غلط، صدور توکن.",
+    status: "implemented",
+    evidence: ["smoke_test.sh: PASS «pair/start کد شش‌رقمی (437212)»", "smoke_test.sh: PASS «pair با کد درست توکن می‌دهد»"],
+  },
+  {
+    id: "api-surface",
+    group: "شبکه و API",
+    title: "سطح API (تعداد endpoint)",
+    v18: "در ELF فقط ۶ مسیر آشکار است (/api/status، /api/system، /api/pair، /api/shutdown، /api/shuH، /api/staH) + رشته‌ی «api/fs/»؛ بقیه داخل بلاب رمز‌شده‌ی GUI هستند و بدون رمزگشایی قابل استخراج نیستند.",
+    updatePkg: "۷۹ مسیر /api/* در کد و UI؛ ممیزی خودکار (tools/api_audit.py): ۵۳ مسیر handler واقعی، ۲۰ مسیر HTTP 501 و ۶ مسیر پاسخ ثابت/بازسازی‌نشده.",
+    status: "unverified",
+    evidence: [
+      "استخراج مستقیم strings: 6 مسیر /api/",
+      "grep -rhoE '\"/api/[a-z/-]+\"' src webui | sort -u → 79 مسیر",
+      "src/api.c: 501 برای ۲۰+ مسیر",
+    ],
+  },
+  {
+    id: "embedded-gui",
+    group: "رابط کاربری",
+    title: "وب‌GUI جاسازی‌شده (ps5-react / QuickJS)",
+    v18: "کلید AES در 0x559f10، IV در 0x558e60 و ثابت XOR در 0x1d6155 باینری اصلی واقعاً وجود دارند؛ اما هیچ بلوک رمز‌شده‌ای در تراز ۱۶ بایتی با این طرح به HTML/JS رمزگشایی نشد (اسکن ۸-بایتی، هر دو ترتیب لایه‌ها هم بی‌نتیجه). محل/طول واقعی بلاب بازیابی نشد.",
+    updatePkg: "webui/index.html (۶۶۸۴ خط) + embed_gui_blob.c با همان طرح AES-128-CBC/XOR؛ تست host تأیید می‌کند صفحه‌ی سرو‌شده با همان فایل یکسان است، ولی «تطابق بایت‌به‌بایت با باینری اصلی» در این محیط اثبات نشد.",
+    status: "unverified",
+    evidence: [
+      "Python scan: 446,587 آفست تراز-۱۶ در .rodata → ۰ نتیجه",
+      "Python scan: کل فایل تراز-۴ → ۰ نتیجه",
+      "AES key @0x559f10 (VA 0x555f10)، IV @0x558e60 (VA 0x554e60)، XOR key @0x1d6155 → موجود و منطبق با آدرس‌های مستند مخزن مقصد",
+      "objdump 0x1c9650: xor %dl,%r8b ; xor $0x5a,%r8b — همان تابع XOR زنجیره‌ای ادعاشده",
+      "اسکن بلاب با مَجیک‌های HTML/JS/gzip/zstd/xz/lz4/bzip2/ZIP در ترازهای ۴/۸/۱۶ → ۰ نتیجه",
+    ],
+  },
+  {
+    id: "native-ui",
+    group: "رابط کاربری",
+    title: "رابط Native روی PS5 با دسته (ScePad / VideoOut)",
+    v18: "۱۰ برخورد native_ui/scePad + libScePad/libSceVideoOut در NEEDED.",
+    updatePkg: "src/ui/native_ui.c (۳۲۰ خط) و platform_ps5.c؛ ساخت PS5 در این محیط ممکن نشد، پس هیچ تأیید اجرایی ندارد.",
+    status: "unverified",
+    evidence: ["src/ui/native_ui.c: 320 خط", "Makefile: make ps5 نیازمند prospero-clang از SDK"],
+  },
+  {
+    id: "helpers",
+    group: "رابط کاربری",
+    title: "بسته‌ی برنامه‌ی PS5 (PPSA01959) و ELFهای کمکی",
+    v18: "ZIP شامل ۷۷ ورودی: onix-hub.elf، eboot.bin (۴۲ MB، SCE)، libc.prx، updater.elf، relauncher.elf، pkg-installer.elf، rar-extract.elf (۵.۹ MB)، lapy.elf، browser-capture.elf، ۳ فونت Noto، آیکون‌ها، notices.",
+    updatePkg: "فقط app/param.json و assets/app_icon_512.png وجود دارد؛ هیچ‌یک از ELFهای کمکی و خط لوله‌ی بسته‌بندی PPSA01959 بازسازی نشده است.",
+    status: "missing",
+    evidence: ["ZIP manifest: 77 ورودی، ۶ ELF + ۲ SCE container", "repos/UpdatePkg: app/param.json تنها فایل بسته"],
+  },
+  {
+    id: "rar-zip",
+    group: "ابزارها",
+    title: "آرشیوها (ZIP / RAR / 7z)",
+    v18: "۳۰۵ برخورد rar/7z/unrar + notices/dmc_unrar و miniz و libarchive در بسته.",
+    updatePkg: "zip.c (۲۱۷ خط) + rar.c (۹۲ خط) با third_party/dmc_unrar + miniz؛ 7z هیچ پیاده‌سازی‌ای ندارد (grep 7z در C → ۰).",
+    status: "partial",
+    evidence: ["src/engine/rar.c: 92 خط", "grep -n '7z' src/engine/rar.c src/api*.c → 0"],
+  },
+  {
+    id: "crypto",
+    group: "موتور فشرده‌سازی",
+    title: "رمزنگاری و هش (SHA-256، SHA-3، AES-XTS/CBC، CRC32)",
+    v18: "۲۹۰ برخورد sha256/sha3، ۲۱ برخورد aes-xts.",
+    updatePkg: "src/engine/sha3.c (۸۰ خط)، aes_xts.c (۵۶ خط)، و SHA-256/HMAC-SHA256/AES-128-CBC/CRC32 داخل pkg.c؛ در مسیرهای PKG/CDT استفاده می‌شوند و تست smoke دارند.",
+    status: "implemented",
+    evidence: ["src/engine/sha3.c, aes_xts.c", "src/engine/pkg.c: s256_block, hmac_sha256, aes128_cbc_decrypt"],
+  },
+  {
+    id: "ps5-build",
+    group: "Build و CI",
+    title: "ساخت هدف PS5 و انتشار",
+    v18: "ELF64 PIE، OS/ABI=FreeBSD، ۹ کتابخانه‌ی SCE، Build ID 702b67b4f2f1ca696100c90243fb2c8d (prospero-clang).",
+    updatePkg: "Makefile هدف ps5 با prospero-clang دارد ولی SDK در این محیط قابل استفاده نبود؛ فقط make host اجرا شد و موفق بود. خروجی نهایی PS5 و Release تأییدنشده باقی می‌ماند.",
+    status: "unverified",
+    evidence: ["make host → onix-hub-host (3,343,744 بایت) ساخته شد", "smoke_test.sh → PASS=112 FAIL=0"],
+  },
+];
+
+export const GROUPS = [...new Set(CAPABILITIES.map((c) => c.group))];
+
+export const STATUS_COUNTS = CAPABILITIES.reduce<Record<Status, number>>(
+  (acc, c) => {
+    acc[c.status] += 1;
+    return acc;
+  },
+  { verified: 0, implemented: 0, partial: 0, stub: 0, missing: 0, unverified: 0 }
+);
