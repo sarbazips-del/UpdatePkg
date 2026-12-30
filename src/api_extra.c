@@ -151,15 +151,15 @@ static int copy_bytes_local(const char *src, const char *dst)
     return ok;
 }
 
-static int pkg_extract_icon(const char *pkg_path, char *out, size_t outcap)
+static int pkg_extract_icon(const char *pkg_path, int pic, char *out, size_t outcap)
 {
     char tmp[2048], err[256];
     snprintf(tmp, sizeof(tmp), "%s/.pkicon_%d", onix_data_dir(), (int)getpid());
     onix_mkdirs(onix_data_dir());
 
-    /* کش آیکون: اگر قبلاً استخراج شده، کپی موقت از کش بساز (فراخوان unlink می‌کند) */
+    /* کش آیکون: اگر قبلاً استخراج شده، کپی موقت از کش بساز (فراخوان unlink می‌کند) — فقط pic=0 */
     char cached[2200];
-    if (onix_imgcache_find(pkg_path, cached, sizeof(cached))) {
+    if (!pic && onix_imgcache_find(pkg_path, cached, sizeof(cached))) {
         const char *dot = strrchr(cached, '.');
         const char *ext = (dot && dot[1]) ? dot : ".img";
         snprintf(out, outcap, "%s/icon%s", tmp, ext);
@@ -168,15 +168,17 @@ static int pkg_extract_icon(const char *pkg_path, char *out, size_t outcap)
     }
 
     if (!eng_pkg_extract(pkg_path, tmp, "", NULL, NULL, err, sizeof(err))) return 0;
-    static const char *cands[] = { "sce_sys/icon0.png", "sce_sys/icon0.dds", NULL };
+    static const char *cands_icon[] = { "sce_sys/icon0.png", "sce_sys/icon0.dds", NULL };
+    static const char *cands_pic[] = { "sce_sys/pic0.png", "sce_sys/pic0.dds", NULL };
+    const char **cands = pic ? cands_pic : cands_icon;
     int found = 0;
     for (int i = 0; cands[i]; i++) {
         snprintf(out, outcap, "%s/%s", tmp, cands[i]);
         struct stat st;
         if (stat(out, &st) == 0) { found = 1; break; }
     }
-    /* در کش ذخیره کن تا دفعات بعد استخراج کامل لازم نباشد */
-    if (found) onix_imgcache_store(pkg_path, out);
+    /* در کش ذخیره کن تا دفعات بعد استخراج کامل لازم نباشد (فقط آیکون) */
+    if (found && !pic) onix_imgcache_store(pkg_path, out);
     return found;   /* فایل موقت توسط فراخوان بعد از سرو پاک می‌شود */
 }
 
@@ -276,7 +278,7 @@ int onix_api_extra(onix_req_t *req)
             /* شاید آیکون داخل PKG باشد */
             if (!strcmp(detect_kind(path, NULL), "pkg")) {
                 char icon[2048];
-                if (pkg_extract_icon(path, icon, sizeof(icon))) {
+                if (pkg_extract_icon(path, 0, icon, sizeof(icon))) {
                     send_inline(req, icon, mime_of(icon));
                     unlink(icon);
                     return 1;
@@ -375,12 +377,14 @@ int onix_api_extra(onix_req_t *req)
 
     /* /api/fs/pkgicon?path= — آیکون داخل PKG */
     if (!strcmp(req->path, "/api/fs/pkgicon")) {
-        char path[2048] = "";
+        char path[2048] = "", picv[8] = "";
         onix_qparam(req->query, "path", path, sizeof(path));
+        onix_qparam(req->query, "pic", picv, sizeof(picv));   /* pic=1 → pic0 (پس‌زمینه)، pic=0/absent → icon0 */
         if (bad_path(path)) { onix_send_error(req, 400, "invalid path"); return 1; }
         char icon[2048];
-        if (!pkg_extract_icon(path, icon, sizeof(icon))) {
-            onix_send_error(req, 404, "no icon");
+        int pic = (picv[0] == '1');
+        if (!pkg_extract_icon(path, pic, icon, sizeof(icon))) {
+            onix_send_error(req, 404, pic ? "no pic" : "no icon");
             return 1;
         }
         send_inline(req, icon, mime_of(icon));

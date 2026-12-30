@@ -17,6 +17,7 @@
 #include "engine/engine.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -223,7 +224,7 @@ static void fs_error_json(char *buf, size_t cap, const char *operation,
              escaped, errnum);
 }
 
-int onix_fs_ls_json(const char *path, char *buf, size_t cap)
+int onix_fs_ls_json(const char *path, int fast, char *buf, size_t cap)
 {
     if (!onix_fs_path_allowed(path)) {
         snprintf(buf, cap, "{\"ok\":false,\"error\":\"invalid path\"}");
@@ -246,14 +247,30 @@ int onix_fs_ls_json(const char *path, char *buf, size_t cap)
         char full[4096];
         snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", de->d_name);
         struct stat st;
-        if (lstat(full, &st) != 0) continue;
+        int isdir;
+        unsigned long long sz = 0;
+        long mt = 0;
+        unsigned long md = 0;
+        if (fast) {
+            /* مسیر سریع GUI: نوع از d_type، بدون stat (اندازه/زمان/مد نامعلوم=۰) */
+            unsigned char dt = de->d_type;
+            if (dt == DT_DIR) isdir = 1;
+            else if (dt == DT_REG || dt == DT_LNK) isdir = 0;
+            else if (lstat(full, &st) == 0) isdir = S_ISDIR(st.st_mode);
+            else continue;
+        } else {
+            if (lstat(full, &st) != 0) continue;
+            isdir = S_ISDIR(st.st_mode);
+            sz = isdir ? 0 : (unsigned long long)st.st_size;
+            mt = (long)st.st_mtime;
+            md = (unsigned long)(st.st_mode & 07777);
+        }
         char ne[600];
         onix_json_escape(de->d_name, ne, sizeof(ne));
         o += (size_t)snprintf(buf + o, cap - o, "%s{\"n\":\"%s\",\"d\":%s,\"s\":%llu,\"t\":%ld,\"m\":%lu}",
             first ? "" : ",", ne,
-            S_ISDIR(st.st_mode) ? "true" : "false",
-            (unsigned long long)(S_ISDIR(st.st_mode) ? 0 : st.st_size),
-            (long)st.st_mtime, (unsigned long)(st.st_mode & 07777));
+            isdir ? "true" : "false",
+            sz, mt, md);
         first = 0;
     }
     closedir(d);
@@ -475,15 +492,38 @@ static void *fsjob_worker(void *arg)
     return NULL;
 }
 
+static int chmod_rf(const char *path, mode_t m)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) return -1;
+    if (chmod(path, m) != 0) return -1;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (!d) return -1;
+        struct dirent *de;
+        int rc = 0;
+        while ((de = readdir(d)) != NULL) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            char full[4096];
+            snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", de->d_name);
+            if (chmod_rf(full, m) != 0) rc = -1;
+        }
+        closedir(d);
+        return rc;
+    }
+    return 0;
+}
+
 static int onix_fs_op_inner(const char *body, char *err, size_t errcap)
 {
-    char op[32] = "", path[2048] = "", to[2048] = "", dir[2048] = "", names[2048] = "", mode[32] = "";
+    char op[32] = "", path[2048] = "", to[2048] = "", dir[2048] = "", names[2048] = "", mode[32] = "", rec[16] = "";
     onix_form_param(body, "op", op, sizeof(op));
     onix_form_param(body, "path", path, sizeof(path));
     onix_form_param(body, "to", to, sizeof(to));
     onix_form_param(body, "dir", dir, sizeof(dir));
     onix_form_param(body, "names", names, sizeof(names));
     onix_form_param(body, "mode", mode, sizeof(mode));
+    onix_form_param(body, "rec", rec, sizeof(rec));
 
     if (!strcmp(op, "mkdir")) {
         if (!onix_fs_path_writable(path)) { snprintf(err, errcap, "mkdir target is outside writable user storage"); return 0; }
@@ -523,7 +563,9 @@ static int onix_fs_op_inner(const char *body, char *err, size_t errcap)
     if (!strcmp(op, "chmod")) {
         if (!onix_fs_path_writable(path) || is_ps5_storage_root(path)) { snprintf(err, errcap, "chmod is limited to writable user-storage files"); return 0; }
         long m = strtol(mode, NULL, 8);
-        if (chmod(path, (mode_t)m) != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
+        int recok = (rec[0] == '1' || !strcasecmp(rec, "true"));
+        int rcr = recok ? chmod_rf(path, (mode_t)m) : (chmod(path, (mode_t)m) == 0 ? 0 : -1);
+        if (rcr != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
     if (!strcmp(op, "copy") || !strcmp(op, "move")) {

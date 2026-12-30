@@ -267,9 +267,10 @@ void onix_api_dispatch(onix_req_t *req)
 
     /* ---------- فایل‌منیجر ---------- */
     if (!strcmp(req->path, "/api/fs/ls")) {
-        char path[2048] = "/";
+        char path[2048] = "/", fv[8] = "";
         onix_qparam(req->query, "path", path, sizeof(path));
-        onix_fs_ls_json(path, buf, sizeof(buf));
+        onix_qparam(req->query, "fast", fv, sizeof(fv));   /* fast=1: بدون stat هر رکورد (GUI) */
+        onix_fs_ls_json(path, fv[0] == '1', buf, sizeof(buf));
         onix_send_json(req, 200, buf);
         return;
     }
@@ -361,10 +362,6 @@ void onix_api_dispatch(onix_req_t *req)
             return;
         }
         onix_send_file(req, path);
-        return;
-    }
-    if (!strcmp(req->path, "/api/fmop")) {
-        onix_send_error(req, 400, "use /api/fmls for listing and /api/fmget for extraction");
         return;
     }
 

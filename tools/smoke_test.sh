@@ -665,7 +665,7 @@ patch_poll() {
   local st=""
   for _ in $(seq 1 60); do
     st=$(curl -s -m 5 "$BASE/api/patchstatus")
-    case "$st" in '"state":"running"'*) sleep 0.2 ;; *) break ;; esac
+    case "$st" in *'"state":"running"'*) sleep 0.2 ;; *) break ;; esac
   done
   echo "$st"
 }
@@ -724,31 +724,139 @@ else
 fi
 check "patchcancel بدون اجرا ok است" '"ok":true' -X POST "$BASE/api/patchcancel"
 
-# ── byname اجباری در patchmap/patch ──
-echo "== patch byname (forced) =="
-mkdir -p "$TMPD/bn-img/a" "$TMPD/bn-img/z" "$TMPD/bn-patch/a"
+# ── byname = fallback تطابق نامی؛ prefix صریح همیشه مقدم است ──
+echo "== patch byname fallback / explicit prefix =="
+mkdir -p "$TMPD/bn-img/a" "$TMPD/bn-img/z" "$TMPD/bn-patch/deep"
 printf 'A' > "$TMPD/bn-img/a/f.txt"; printf 'Z' > "$TMPD/bn-img/z/f.txt"
-printf 'A2' > "$TMPD/bn-patch/a/f.txt"
-BN=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/bn-img&patch=$TMPD/bn-patch&byname=1")
+printf 'A2' > "$TMPD/bn-patch/deep/f.txt"
+BN=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/bn-img&patch=$TMPD/bn-patch")
 if grep -q '"by_name":true' <<<"$BN" && grep -q '"ambiguous":true' <<<"$BN" && grep -q '"matched":1' <<<"$BN"; then
-  echo "PASS  patchmap byname=1 اجباری است (by_name+ambiguous)"; PASS=$((PASS+1))
+  echo "PASS  patchmap وقتی prefix رأی نمی‌آورد به تطابق نامی fallback می‌کند"; PASS=$((PASS+1))
 else
-  echo "FAIL  patchmap byname — got: ${BN:0:240}"; FAIL=$((FAIL+1))
+  echo "FAIL  patchmap by-name fallback — got: ${BN:0:240}"; FAIL=$((FAIL+1))
 fi
-BN2=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/bn-img&patch=$TMPD/bn-patch")
-if grep -q '"by_name":false' <<<"$BN2" && grep -q '"matched":1' <<<"$BN2"; then
-  echo "PASS  patchmap بدون byname در حالت prefix می‌ماند"; PASS=$((PASS+1))
+BN0=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/bn-img&patch=$TMPD/bn-patch&byname=0")
+if grep -q '"by_name":false' <<<"$BN0" && grep -q '"matched":0' <<<"$BN0"; then
+  echo "PASS  patchmap با byname=0 فالبک نامی خاموش است"; PASS=$((PASS+1))
 else
-  echo "FAIL  patchmap default — got: ${BN2:0:240}"; FAIL=$((FAIL+1))
+  echo "FAIL  patchmap byname=0 — got: ${BN0:0:240}"; FAIL=$((FAIL+1))
 fi
 curl -s -m 5 -X POST "$BASE/api/patch" --data-urlencode "image=$TMPD/bn-img" \
   --data-urlencode "patch=$TMPD/bn-patch" --data-urlencode "byname=1" \
   --data-urlencode "force=1" --data-urlencode "dry=1" > /dev/null
 PSB=$(patch_poll)
 if grep -q '"state":"done"' <<<"$PSB" && grep -q '"replaced":1' <<<"$PSB" && grep -q 'by name' <<<"$PSB"; then
-  echo "PASS  patch با byname=1+force در dry-run جایگزینی را می‌شمارد"; PASS=$((PASS+1))
+  echo "PASS  patch با byname=1+force در dry-run جایگزینی نامی را می‌شمارد"; PASS=$((PASS+1))
 else
-  echo "FAIL  patch byname — got: ${PSB:0:240}"; FAIL=$((FAIL+1))
+  echo "FAIL  patch by-name fallback — got: ${PSB:0:240}"; FAIL=$((FAIL+1))
+fi
+mkdir -p "$TMPD/bn2-img/sub" "$TMPD/bn2-img/other" "$TMPD/bn2-patch"
+printf 'B' > "$TMPD/bn2-img/sub/b.txt"; printf 'O' > "$TMPD/bn2-img/other/b.txt"
+printf 'B9' > "$TMPD/bn2-patch/b.txt"
+curl -s -m 5 -X POST "$BASE/api/patch" --data-urlencode "image=$TMPD/bn2-img" \
+  --data-urlencode "patch=$TMPD/bn2-patch" --data-urlencode "prefix=sub" \
+  --data-urlencode "byname=1" --data-urlencode "force=1" --data-urlencode "addroot=1" \
+  --data-urlencode "dry=0" --data-urlencode "out=$TMPD/bn2-out" > /dev/null
+PSX=$(patch_poll)
+if grep -q '"replaced":1' <<<"$PSX" && [ "$(cat "$TMPD/bn2-out/sub/b.txt" 2>/dev/null)" = "B9" ] && \
+   [ "$(cat "$TMPD/bn2-out/other/b.txt" 2>/dev/null)" = "O" ]; then
+  echo "PASS  prefix صریح بر byname مقدم است (sub زدیم نه other)"; PASS=$((PASS+1))
+else
+  echo "FAIL  patch explicit prefix — got: ${PSX:0:240} sub=$(cat "$TMPD/bn2-out/sub/b.txt" 2>/dev/null) other=$(cat "$TMPD/bn2-out/other/b.txt" 2>/dev/null)"; FAIL=$((FAIL+1))
+fi
+PMT=$(curl -s -m 10 "$BASE/api/patchmap?image=$TMPD/pt-img&patch=$TMPD/pt-patch")
+if grep -q '"files":3' <<<"$PMT" && grep -q '"n":"sub","d":true,"c":1' <<<"$PMT" && grep -q '"n":"a.txt","d":false' <<<"$PMT"; then
+  echo "PASS  patchmap فیلدهای tops/files برای پیش‌نمایش زنده GUI"; PASS=$((PASS+1))
+else
+  echo "FAIL  patchmap tops — got: ${PMT:0:300}"; FAIL=$((FAIL+1))
+fi
+
+# ── fmop: ویرایش rename/delete/mkdir داخل ایمیج ──
+echo "== fmop inside image =="
+cp "$TMPD/pt-img.exfat" "$TMPD/fm.exfat"
+FM=$(curl -s -m 15 -X POST "$BASE/api/fmop" --data-urlencode "image=$TMPD/fm.exfat" \
+  --data-urlencode "op=rename" --data-urlencode "path=sub/b.txt" --data-urlencode "to=sub/b2.txt")
+FML=$(curl -s -m 15 -X POST "$BASE/api/fmls" -d "image=$TMPD/fm.exfat&path=sub")
+if grep -q '"ok":true' <<<"$FM" && grep -q 'b2.txt' <<<"$FML" && ! grep -q '"n":"b.txt"' <<<"$FML"; then
+  echo "PASS  fmop rename داخل exFAT (fmls تأیید می‌کند)"; PASS=$((PASS+1))
+else
+  echo "FAIL  fmop rename exfat — FM=$FM FML=${FML:0:200}"; FAIL=$((FAIL+1))
+fi
+curl -s -m 15 -X POST "$BASE/api/fmop" --data-urlencode "image=$TMPD/fm.exfat" \
+  --data-urlencode "op=mkdir" --data-urlencode "path=newdir" > /dev/null
+curl -s -m 15 -X POST "$BASE/api/fmop" --data-urlencode "image=$TMPD/fm.exfat" \
+  --data-urlencode "op=delete" --data-urlencode "path=a.txt" > /dev/null
+FML2=$(curl -s -m 15 -X POST "$BASE/api/fmls" -d "image=$TMPD/fm.exfat&path=")
+if grep -q 'newdir' <<<"$FML2" && ! grep -q '"n":"a.txt"' <<<"$FML2"; then
+  echo "PASS  fmop mkdir+delete داخل exFAT"; PASS=$((PASS+1))
+else
+  echo "FAIL  fmop mkdir/delete — got: ${FML2:0:240}"; FAIL=$((FAIL+1))
+fi
+FME=$(curl -s -m 15 -X POST "$BASE/api/fmop" --data-urlencode "image=$TMPD/fm.exfat" \
+  --data-urlencode "op=rename" --data-urlencode "path=../escape" --data-urlencode "to=x")
+if grep -q '"ok":false' <<<"$FME"; then
+  echo "PASS  fmop مسیر فراری ../ را رد می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  fmop escape — got: ${FME:0:160}"; FAIL=$((FAIL+1))
+fi
+curl -s -m 15 -X POST "$BASE/api/build" --data-urlencode "source=$TMPD/pt-img" \
+  --data-urlencode "out=$TMPD/fm.zip" --data-urlencode "format=zip" > /dev/null
+FMZ=$(curl -s -m 15 -X POST "$BASE/api/fmop" --data-urlencode "image=$TMPD/fm.zip" \
+  --data-urlencode "op=rename" --data-urlencode "path=a.txt" --data-urlencode "to=a2.txt")
+FMLZ=$(curl -s -m 15 -X POST "$BASE/api/fmls" -d "image=$TMPD/fm.zip")
+if grep -q '"ok":true' <<<"$FMZ" && grep -q 'a2.txt' <<<"$FMLZ"; then
+  echo "PASS  fmop rename داخل ZIP"; PASS=$((PASS+1))
+else
+  echo "FAIL  fmop zip — FMZ=$FMZ FMLZ=${FMLZ:0:200}"; FAIL=$((FAIL+1))
+fi
+
+# ── fs/ls سریع (fast=1 بدون stat) و chmod بازگشتی ──
+echo "== fs fast ls / chmod rec =="
+FL1=$(curl -s -m 10 "$BASE/api/fs/ls?path=$TMPD/pt-img&fast=1")
+FL2=$(curl -s -m 10 "$BASE/api/fs/ls?path=$TMPD/pt-img")
+if grep -q '"n":"a.txt","d":false,"s":0' <<<"$FL1" && grep -q '"n":"a.txt","d":false,"s":1' <<<"$FL2"; then
+  echo "PASS  fs/ls fast=1 بدون stat (s=0)؛ حالت عادی اندازه واقعی"; PASS=$((PASS+1))
+else
+  echo "FAIL  fs/ls fast — FL1=${FL1:0:200} FL2=${FL2:0:200}"; FAIL=$((FAIL+1))
+fi
+mkdir -p "$TMPD/chm/sub"
+printf 'x' > "$TMPD/chm/sub/file.txt"; printf 'y' > "$TMPD/chm/top.txt"
+chmod 644 "$TMPD/chm/sub/file.txt" "$TMPD/chm/top.txt" "$TMPD/chm/sub"
+curl -s -m 10 -X POST "$BASE/api/fs/op" -d "op=chmod&path=$TMPD/chm&mode=700&rec=1" > /dev/null
+if [ "$(stat -c %a "$TMPD/chm/sub/file.txt")" = "700" ] && [ "$(stat -c %a "$TMPD/chm/top.txt")" = "700" ]; then
+  echo "PASS  fs/op chmod با rec=1 بازگشتی است"; PASS=$((PASS+1))
+else
+  echo "FAIL  chmod rec — sub=$(stat -c %a "$TMPD/chm/sub/file.txt") top=$(stat -c %a "$TMPD/chm/top.txt")"; FAIL=$((FAIL+1))
+fi
+
+# ── pkgicon با pic=0/pic=1 و fmop روی PKG + note برای dlcemu ──
+echo "== pkgicon pic / fmop pkg / dlcemu note =="
+mkdir -p "$TMPD/pic-tree/sce_sys"
+printf 'eboot-bytes' > "$TMPD/pic-tree/eboot.bin"
+printf '{"titleName":"Pic App","contentVersion":"01.000.000"}' > "$TMPD/pic-tree/sce_sys/param.json"
+printf '\211PNG\r\n\032\nICONBYTES' > "$TMPD/pic-tree/sce_sys/icon0.png"
+printf '\211PNG\r\n\032\nPICBYTES!' > "$TMPD/pic-tree/sce_sys/pic0.png"
+curl -s -m 15 -X POST "$BASE/api/build" -d "src=$TMPD/pic-tree&out=$TMPD/pic.pkg&format=pkg" > /dev/null
+curl -s -m 10 "$BASE/api/fs/pkgicon?path=$TMPD/pic.pkg&pic=0" -o "$TMPD/icon-out.bin"
+curl -s -m 10 "$BASE/api/fs/pkgicon?path=$TMPD/pic.pkg&pic=1" -o "$TMPD/pic-out.bin"
+if cmp -s "$TMPD/icon-out.bin" "$TMPD/pic-tree/sce_sys/icon0.png" && cmp -s "$TMPD/pic-out.bin" "$TMPD/pic-tree/sce_sys/pic0.png"; then
+  echo "PASS  pkgicon pic=0 آیکون و pic=1 پس‌زمینه برمی‌گرداند"; PASS=$((PASS+1))
+else
+  echo "FAIL  pkgicon pic — icon=$(xxd -p -l 16 "$TMPD/icon-out.bin" 2>/dev/null) pic=$(xxd -p -l 16 "$TMPD/pic-out.bin" 2>/dev/null)"; FAIL=$((FAIL+1))
+fi
+FMP=$(curl -s -m 15 -X POST "$BASE/api/fmop" --data-urlencode "image=$TMPD/pic.pkg" \
+  --data-urlencode "op=rename" --data-urlencode "path=eboot.bin" --data-urlencode "to=eboot2.bin")
+FMLP=$(curl -s -m 15 -X POST "$BASE/api/fmls" -d "image=$TMPD/pic.pkg")
+if grep -q '"ok":true' <<<"$FMP" && grep -q 'eboot2.bin' <<<"$FMLP"; then
+  echo "PASS  fmop rename داخل PKG (بازسازی + تأیید)"; PASS=$((PASS+1))
+else
+  echo "FAIL  fmop pkg — FMP=$FMP FMLP=${FMLP:0:200}"; FAIL=$((FAIL+1))
+fi
+DNR=$(curl -s -m 15 -X POST "$BASE/api/build" -d "src=$TMPD/pic-tree&out=$TMPD/dlcemu.pkg&format=pkg&dlcemu=0")
+if grep -q 'dlcemu=0 accepted' <<<"$DNR"; then
+  echo "PASS  dlcemu صریحاً در پاسخ build انعکاس (note صادقانه)"; PASS=$((PASS+1))
+else
+  echo "FAIL  dlcemu note — got: ${DNR:0:240}"; FAIL=$((FAIL+1))
 fi
 
 # ── استحکام در برابر ورودی خراب (نباید کرش کند) ──

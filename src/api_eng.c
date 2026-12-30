@@ -213,7 +213,7 @@ static void handle_build(onix_req_t *req)
     /* پارامترهای GUI که دور ۲ «نادیده» بودند — حالا اثر واقعی یا انعکاس صادقانه */
     char comp[16], level[8], verify[8], keeppartial[8], traces[8], precheck[8];
     char halffilter[8], legacyfast[8], ccache[8], inner[8];
-    char lz4level[8], lz4lanes[8], lz4into[8], lz4profile[8];
+    char lz4level[8], lz4lanes[8], lz4into[8], lz4profile[8], dlcemu[16];
     form2(req, "comp", comp, sizeof(comp));
     form2(req, "level", level, sizeof(level));
     form2(req, "verify", verify, sizeof(verify));
@@ -228,6 +228,7 @@ static void handle_build(onix_req_t *req)
     form2(req, "lz4lanes", lz4lanes, sizeof(lz4lanes));
     form2(req, "lz4into", lz4into, sizeof(lz4into));
     form2(req, "lz4profile", lz4profile, sizeof(lz4profile));
+    form2(req, "dlcemu", dlcemu, sizeof(dlcemu));   /* GUI: حذف DLC-emulator از PKG بازی (بازنشتده — فقط note) */
     /* GUI همیشه out=پوشه و name=نام فایل می‌فرستد → مسیر نهایی out/name */
     if (name[0]) {
         if (!out[0]) snprintf(out, sizeof(out), "/data");
@@ -489,11 +490,19 @@ static void handle_build(onix_req_t *req)
             }
             bextra_fill(&e, comp, kraken, halffilter, legacyfast, ccache, precheck, inner,
                         level, lz4level, lz4lanes, lz4into, lz4profile, keeppartial, traces);
-            if (kraken[0]) e.note = "kraken level accepted but ignored (Oodle not reconstructed)";
-            else if (!strcmp(comp, "oodle") || !strcmp(comp, "kraken")) {
-                static char nb[200];
-                snprintf(nb, sizeof(nb), "comp=%s accepted but ignored (Oodle not reconstructed)", comp);
-                e.note = nb;
+            {
+                static char noteb[512];
+                noteb[0] = 0;
+                if (kraken[0]) snprintf(noteb, sizeof(noteb), "kraken level accepted but ignored (Oodle not reconstructed)");
+                else if (!strcmp(comp, "oodle") || !strcmp(comp, "kraken"))
+                    snprintf(noteb, sizeof(noteb), "comp=%s accepted but ignored (Oodle not reconstructed)", comp);
+                if (dlcemu[0]) {
+                    char nb2[384];
+                    snprintf(nb2, sizeof(nb2), "%sdlcemu=%s accepted; DLC-emulator stripping from the game PKG is not reproduced in this build",
+                             noteb[0] ? "; " : "", dlcemu);
+                    snprintf(noteb, sizeof(noteb), "%s", nb2);
+                }
+                if (noteb[0]) e.note = noteb;
             }
             char extra[3072];
             build_extra(extra, sizeof(extra), &e);
@@ -791,6 +800,152 @@ static void handle_fmls(onix_req_t *req)
     }
     (void)err;
     onix_send_error(req, 400, "unknown image/archive type");
+}
+
+
+static const char *patch_sniff(const char *path);
+static void rm_tree_local(const char *path);
+
+/* ── /api/fmop: ویرایش داخل ایمیج (rename/delete/mkdir) ──
+ * GUI فایل‌منیجر ایمیج با fmOp این سه عمل را روی مسیر داخل ایمیج صدا می‌زند.
+ * روی پوشه‌ی ساده مستقیم روی درخت؛ روی exfat/zip/pkg با استخراج کامل،
+ * عمل روی درخت موقت و بازسازی در فایل موقت کنار ایمیج و rename اتمیک.
+ * rar فقط‌خواندنی است (خطای صادقانه). قبلاً این مسیر همیشه 400 می‌داد. */
+static int fmop_clean_inner(const char *in, char *out, size_t cap)
+{
+    char tmp[2048];
+    snprintf(tmp, sizeof(tmp), "%s", in ? in : "");
+    out[0] = 0;
+    char *save = NULL;
+    for (char *tok = strtok_r(tmp, "/", &save); tok; tok = strtok_r(NULL, "/", &save)) {
+        if (!strcmp(tok, ".")) continue;
+        if (!strcmp(tok, "..")) return 0;
+        size_t ol = strlen(out);
+        if (ol + 1 + strlen(tok) >= cap) return 0;
+        snprintf(out + ol, cap - ol, "%s%s", ol ? "/" : "", tok);
+    }
+    return out[0] != 0;
+}
+
+static void handle_fmop(onix_req_t *req)
+{
+    char image[2048], op[32], path[2048], to[2048];
+    form2(req, "image", image, sizeof(image));
+    form2(req, "op", op, sizeof(op));
+    form2(req, "path", path, sizeof(path));
+    form2(req, "to", to, sizeof(to));
+    if (!image[0] || !file_exists(image)) { onix_send_error(req, 404, "image not found"); return; }
+    if (strcmp(op, "rename") && strcmp(op, "delete") && strcmp(op, "mkdir")) {
+        onix_send_error(req, 400, "unsupported fmop operation"); return;
+    }
+    char inner[2048], inner_to[2048] = "";
+    if (!fmop_clean_inner(path, inner, sizeof(inner))) {
+        onix_send_error(req, 400, "invalid path"); return;
+    }
+    if (!strcmp(op, "rename") && (!to[0] || !fmop_clean_inner(to, inner_to, sizeof(inner_to)))) {
+        onix_send_error(req, 400, "invalid destination"); return;
+    }
+    const char *kind = patch_sniff(image);
+    if (!kind) { onix_send_error(req, 400, "unknown image/archive type"); return; }
+    if (!strcmp(kind, "rar")) {
+        onix_send_error(req, 400, "image editing is not supported for RAR archives"); return;
+    }
+    char err[512] = "";
+    struct stat st;
+    char full[4096], full2[4096];
+
+    if (!strcmp(kind, "dir")) {
+        snprintf(full, sizeof(full), "%s/%s", image, inner);
+        if (!strcmp(op, "mkdir")) {
+            if (onix_mkdirs(full) != 0) { onix_send_error(req, 400, "mkdir failed"); return; }
+        } else if (!strcmp(op, "delete")) {
+            if (lstat(full, &st) != 0) { onix_send_error(req, 404, "not found in image"); return; }
+            rm_tree_local(full);
+        } else {
+            if (lstat(full, &st) != 0) { onix_send_error(req, 404, "not found in image"); return; }
+            snprintf(full2, sizeof(full2), "%s/%s", image, inner_to);
+            if (lstat(full2, &st) == 0) { onix_send_error(req, 400, "destination already exists"); return; }
+            char parent[4096]; snprintf(parent, sizeof(parent), "%s", full2);
+            char *sl = strrchr(parent, '/'); if (sl) *sl = 0;
+            onix_mkdirs(parent);
+            if (rename(full, full2) != 0) { onix_send_error(req, 400, "rename failed"); return; }
+        }
+        onix_send_json(req, 200, "{\"ok\":true}");
+        return;
+    }
+
+    char base[2400], work[2500], tree[2600];
+    onix_data_path(base, sizeof(base), "fmop-tmp");
+    snprintf(work, sizeof(work), "%s/img-%d", base, (int)getpid());
+    rm_tree_local(work);
+    onix_mkdirs(work);
+    snprintf(tree, sizeof(tree), "%s/tree", work);
+    onix_mkdirs(tree);
+    int ok = 0;
+    if (!strcmp(kind, "exfat"))
+        ok = eng_exfat_extract_tree(image, tree, NULL, NULL, err, sizeof(err));
+    else if (!strcmp(kind, "zip"))
+        ok = eng_zip_extract_cb(image, tree, NULL, NULL, err, sizeof(err));
+    else
+        ok = eng_pkg_extract(image, tree, g_settings.passcode[0] ? g_settings.passcode : "",
+                             NULL, NULL, err, sizeof(err));
+    if (!ok) {
+        rm_tree_local(work);
+        onix_send_error(req, 400, err[0] ? err : "cannot extract image");
+        return;
+    }
+
+    snprintf(full, sizeof(full), "%s/%s", tree, inner);
+    if (!strcmp(op, "mkdir")) {
+        if (onix_mkdirs(full) != 0) { rm_tree_local(work); onix_send_error(req, 400, "mkdir failed"); return; }
+    } else if (!strcmp(op, "delete")) {
+        if (lstat(full, &st) != 0) { rm_tree_local(work); onix_send_error(req, 404, "not found in image"); return; }
+        rm_tree_local(full);
+    } else {
+        if (lstat(full, &st) != 0) { rm_tree_local(work); onix_send_error(req, 404, "not found in image"); return; }
+        snprintf(full2, sizeof(full2), "%s/%s", tree, inner_to);
+        if (lstat(full2, &st) == 0) { rm_tree_local(work); onix_send_error(req, 400, "destination already exists"); return; }
+        char parent[4096]; snprintf(parent, sizeof(parent), "%s", full2);
+        char *sl = strrchr(parent, '/'); if (sl) *sl = 0;
+        onix_mkdirs(parent);
+        if (rename(full, full2) != 0) { rm_tree_local(work); onix_send_error(req, 400, "rename failed"); return; }
+    }
+
+    char tmpout[2200];
+    snprintf(tmpout, sizeof(tmpout), "%s.fmop-new", image);
+    remove(tmpout);
+    ok = 0;
+    if (!strcmp(kind, "exfat")) {
+        ok = eng_exfat_build(tree, tmpout, "ONIX", NULL, NULL, err, sizeof(err));
+        if (ok && !eng_exfat_probe(tmpout)) { snprintf(err, sizeof(err), "verification failed"); ok = 0; }
+    } else if (!strcmp(kind, "zip")) {
+        ok = eng_zip_create_lvl_cb(tree, tmpout, -1, NULL, NULL, err, sizeof(err));
+        if (ok && !eng_zip_verify(tmpout, err, sizeof(err))) ok = 0;
+    } else {
+        eng_pkg_info pi; char e2[256] = "";
+        const char *cid = NULL; static char cidbuf[64];
+        if (eng_pkg_inspect(image, &pi, e2, sizeof(e2)) && pi.content_id[0] == 'U') {
+            snprintf(cidbuf, sizeof(cidbuf), "%s", pi.content_id); cid = cidbuf;
+        }
+        ok = eng_pkg_build(tree, tmpout, cid,
+                           g_settings.passcode[0] ? g_settings.passcode : NULL,
+                           NULL, NULL, err, sizeof(err));
+        if (ok && !eng_pkg_inspect(tmpout, &pi, e2, sizeof(e2))) {
+            snprintf(err, sizeof(err), "verification failed: %s", e2); ok = 0;
+        }
+    }
+    if (!ok) {
+        remove(tmpout); rm_tree_local(work);
+        onix_send_error(req, 400, err[0] ? err : "rebuild failed");
+        return;
+    }
+    if (rename(tmpout, image) != 0) {
+        remove(tmpout); rm_tree_local(work);
+        onix_send_error(req, 400, "cannot replace image");
+        return;
+    }
+    rm_tree_local(work);
+    onix_send_json(req, 200, "{\"ok\":true}");
 }
 
 /* /api/pkginfo : بازرسی PKG */
@@ -1289,7 +1444,7 @@ static void patch_target_rel(const char *pp, const char *arc, int flat,
 
 static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcroot_in,
                              int flat, const char *explicit_prefix, int sample_cap,
-                             int force_byname, pmap_t *out)
+                             int allow_byname, pmap_t *out)
 {
     memset(out, 0, sizeof(*out));
     char arc[1024];
@@ -1297,7 +1452,7 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
     int sampled = P->n < sample_cap ? P->n : sample_cap;
     out->sampled = sampled;
 
-    if (explicit_prefix && !force_byname) {
+    if (explicit_prefix) {
         snprintf(out->prefix, sizeof(out->prefix), "%s", explicit_prefix);
         out->dir_found = 1;
         for (int i = 0; i < sampled; i++) {
@@ -1325,7 +1480,7 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
     vote_t *votes = (vote_t *)calloc(256, sizeof(vote_t));
     int nvotes = 0;
     if (!votes) return;
-    for (int i = 0; !force_byname && i < sampled; i++) {
+    for (int i = 0; i < sampled; i++) {
         const char *pp = P->v[i];
         char relp[1024];
         snprintf(relp, sizeof(relp), "%s", pp);
@@ -1376,9 +1531,9 @@ static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcro
     }
     free(votes);
     if (best_votes > 0 && second_votes == best_votes) out->ambiguous = 1;
-    out->dir_found = 1;
+    if (best_votes > 0) out->dir_found = 1;
 
-    if (force_byname || best_votes == 0) {
+    if (best_votes == 0 && allow_byname) {
         /* تطابق با basename در هر کجای image — یا اجباری (byname=1) یا fallback */
         out->by_name = 1;
         out->sample_patch[0] = 0;
@@ -1442,19 +1597,55 @@ static void handle_patchmap(onix_req_t *req)
     }
 
     pmap_t mp;
-    patchmap_compute(&I, &P, arcroot, truthy(flat), NULL, 128, truthy(byname), &mp);
+    patchmap_compute(&I, &P, arcroot, truthy(flat), NULL, 128, byname[0] ? truthy(byname) : 1, &mp);
 
+    /* tops/files/tops_more: پیش‌نمایش زنده‌ی محتوای patch در GUI (ptLiveRender) */
+    char tops[2048] = "";
+    int tops_more = 0;
+    {
+        char seen[64][256]; int scnt[64], sisdir[64]; int nseen = 0;
+        for (int i = 0; i < P.n; i++) {
+            const char *p = P.v[i];
+            const char *sl = strchr(p, '/');
+            size_t tl = sl ? (size_t)(sl - p) : strlen(p);
+            if (tl >= sizeof(seen[0])) tl = sizeof(seen[0]) - 1;
+            char top[256];
+            memcpy(top, p, tl); top[tl] = 0;
+            int k;
+            for (k = 0; k < nseen; k++) if (!strcmp(seen[k], top)) break;
+            if (k == nseen) {
+                if (nseen >= 64) { tops_more = 1; continue; }
+                snprintf(seen[nseen], sizeof(seen[0]), "%s", top);
+                scnt[nseen] = 0; sisdir[nseen] = 0;
+                k = nseen++;
+            }
+            scnt[k]++;
+            if (sl) sisdir[k] = 1;
+        }
+        if (nseen > 24) tops_more = 1;
+        int lim = nseen < 24 ? nseen : 24;
+        size_t o = 0;
+        for (int k = 0; k < lim; k++) {
+            char ne[600];
+            onix_json_escape(seen[k], ne, sizeof(ne));
+            o += (size_t)snprintf(tops + o, sizeof(tops) - o, "%s{\"n\":\"%s\",\"d\":%s,\"c\":%d}",
+                                  k ? "," : "", ne, sisdir[k] ? "true" : "false", scnt[k]);
+            if (o >= sizeof(tops) - 64) break;
+        }
+    }
     char pe[2200], spe[2200], sie[2200];
     onix_json_escape(mp.prefix, pe, sizeof(pe));
     onix_json_escape(mp.sample_patch, spe, sizeof(spe));
     onix_json_escape(mp.sample_image, sie, sizeof(sie));
-    char jb[5200];
+    char jb[8192];
     snprintf(jb, sizeof(jb),
         "{\"ok\":true,\"listed\":true,\"prefix\":\"%s\",\"by_name\":%s,"
         "\"dir_found\":%s,\"matched\":%d,\"sampled\":%d,"
-        "\"sample_patch\":\"%s\",\"sample_image\":\"%s\",\"ambiguous\":%s}",
+        "\"sample_patch\":\"%s\",\"sample_image\":\"%s\",\"ambiguous\":%s,"
+        "\"files\":%d,\"tops\":[%s],\"tops_more\":%s}",
         pe, mp.by_name ? "true" : "false", mp.dir_found ? "true" : "false",
-        mp.matched, mp.sampled, spe, sie, mp.ambiguous ? "true" : "false");
+        mp.matched, mp.sampled, spe, sie, mp.ambiguous ? "true" : "false",
+        P.n, tops, tops_more ? "true" : "false");
     onix_send_json(req, 200, jb);
     pset_free(&I);
     pset_free(&P);
@@ -1706,6 +1897,7 @@ typedef struct {
     char image[2048], patch[2048], out[2048], prefix[1024], arcroot[1024];
     int dry, strict, force, addroot, exact, flat, byname, noverify;
     int repack, lih;
+    char lihorg[1024], lihtgt[1024], lihprev[2048];
 } patch_args_t;
 
 static void patch_finish_locked(int ok, const char *error)
@@ -1772,6 +1964,8 @@ static void *patch_worker(void *arg)
     patchmap_compute(&I, &P, arc, a->flat, exppref[0] ? exppref : NULL, 128, a->byname, &mp);
     if (a->repack) ps_log("patch: repack ignored in this build (frame repack not reproduced)");
     if (a->lih) ps_log("patch: lih ignored in this build (inner-header patching not reproduced)");
+    if (a->lihorg[0] || a->lihtgt[0] || a->lihprev[0])
+        ps_log("patch: lihorg/lihtgt/lihprev ignored in this build (frame-level LIH chain not reproduced)");
 
     if (a->exact && !exppref[0] && mp.matched == 0) {
         snprintf(err, sizeof(err), "no patch mapping found (exact mode)");
@@ -1983,6 +2177,9 @@ static void handle_patch(onix_req_t *req)
     PV("repack", a->repack);
     PV("lih", a->lih);
     #undef PV
+    form2(req, "lihorg", a->lihorg, sizeof(a->lihorg));
+    form2(req, "lihtgt", a->lihtgt, sizeof(a->lihtgt));
+    form2(req, "lihprev", a->lihprev, sizeof(a->lihprev));
 
     if (!a->image[0] || !a->patch[0]) {
         free(a);
@@ -2158,6 +2355,7 @@ int onix_api_engine(onix_req_t *req)
     }
     if (!strcmp(req->path, "/api/unpack")) { handle_unpack(req); return 1; }
     if (!strcmp(req->path, "/api/fmls")) { handle_fmls(req); return 1; }
+    if (!strcmp(req->path, "/api/fmop")) { handle_fmop(req); return 1; }
     if (!strcmp(req->path, "/api/pkginfo")) { handle_pkginfo(req); return 1; }
     if (!strcmp(req->path, "/api/fmget")) {
         char image[2048], inner[2048];

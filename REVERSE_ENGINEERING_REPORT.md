@@ -3,7 +3,7 @@
 **Target:** Onix Hub v18 for PS5 (title `PPSA01959`, payload `onix-hub.elf`)
 **This tree:** a from-scratch, buildable reconstruction that reproduces the
 reference server's HTTP API, its image/archive engines and its update flow,
-verified by a 178-check smoke suite on host and a structurally valid PS5 ELF.
+verified by a 189-check smoke suite on host and a structurally valid PS5 ELF.
 
 ---
 
@@ -171,8 +171,8 @@ the multi-MB generated GUI blob must be compiled at `-O0` (zig cc segfaults
 at `-O2` on it); locale ctype macros pull `_ThreadRuneLocale` TLS — payload
 code avoids them (ASCII-only casing in `fpt_hash`).
 
-**Current PS5 artifact:** 9,145,024 B, ELF64 x86-64, OSABI FreeBSD (9),
-PIE, sha256 `ce33e063be9a86315caa9f92075ae8be0f3a0ee89a3f6b59f185cf2d9af004db`.
+**Current PS5 artifact:** 9,157,928 B, ELF64 x86-64, OSABI FreeBSD (9),
+PIE, sha256 `30b45944f0ed0f0d7d7ba967e098fe428c4685350d97e37647523a9bb9476cd8`.
 Reference (feed): 12,758,744 B, sha256 `a7d72676…77768` — *not obtained.*
 Hardware execution is **unproven** (no PS5 available in the sandbox);
 structural properties (headers, imports, entry) were verified with
@@ -180,7 +180,7 @@ readelf/nm.
 
 ## 9. Verification
 
-- `make host && bash tools/smoke_test.sh` → **PASS=178 FAIL=0**, covering:
+- `make host && bash tools/smoke_test.sh` → **PASS=189 FAIL=0**, covering:
   GUI byte-exact serving; pairing (incl. LAN unauth rules, notify-failure
   paths, second-instance port fallback); settings validation (chunks,
   32-char passcode); engine round-trips (exFAT/PKG/LZ4/ZSTD/ZIP/RAR, CRC
@@ -190,15 +190,20 @@ readelf/nm.
   install queue; update feed/dismiss/forced/local/console-http-apply/
   autoload; patchmap exact/prefix/exFAT; playgo mask; lz4trace counts;
   **real patch apply** (dry-run counts, no-touch guarantee, dir
-  replace+add, auto-prefix, forced `byname` matching, exFAT rebuild
-  with verify, patchcancel);
+  replace+add, auto-prefix, by-name fallback with explicit-prefix
+  precedence, patchmap `tops`/`files` live-preview fields, exFAT
+  rebuild with verify, patchcancel);
+  **fmop inside images** (rename/mkdir/delete in exFAT/ZIP/PKG via
+  extract → edit → rebuild → atomic replace; `..` escape rejected);
+  fs/ls `fast=1` no-stat listing; recursive chmod (`rec=1`); pkgicon
+  `pic=0`/`pic=1` (icon0/pic0); `dlcemu` accepted with an honest note;
   **corruption robustness** (truncated exFAT / garbage / broken-ZIP
   inputs get clean errors and the server stays alive); symlink-escape
   and outside-root upload rejections.
 - Crypto vectors: `sha256("abc")=ba7816bf…20015ad`,
 - **AddressSanitizer + UBSan** full-suite run (`-fsanitize=address,undefined
   -fno-sanitize-recover=all`, leak detection off for the long-running
-  server): **PASS=178 FAIL=0**, zero sanitizer reports. It caught one
+  server): **PASS=189 FAIL=0**, zero sanitizer reports. It caught one
   real bug the release build tolerated: `qsort(NULL, 0, …)` on empty
   PFS directories in `scan_dir` (pkg.c) — now guarded.
 - **Endpoint audit against the GUI source** (`webui/index.html`): all
@@ -227,6 +232,9 @@ readelf/nm.
 9. Autoload directory constants are inferred (env-overridable).
 10. No PS5 hardware test; PS5 ELF verified structurally only.
 11. No native-UI rewrite (reference UI is the embedded web GUI, kept).
+12. `dlcemu=0` game-PKG DLC-emulator stripping is accepted and noted in
+    the build response, not reproduced (the exact exclusion set lives
+    in the unavailable reference binary).
 
 ## 11. Reproduce
 
@@ -234,5 +242,5 @@ readelf/nm.
 pip install --break-system-packages -r requirements-build.txt   # pycryptodome (GUI blob)
 pip install --break-system-packages ziglang                      # PS5 fallback toolchain
 make sdk && make ps5                                             # -> onix-hub.elf
-make host && bash tools/smoke_test.sh                            # -> PASS=178 FAIL=0
+make host && bash tools/smoke_test.sh                            # -> PASS=189 FAIL=0
 ```
