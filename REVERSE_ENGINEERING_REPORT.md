@@ -171,8 +171,8 @@ the multi-MB generated GUI blob must be compiled at `-O0` (zig cc segfaults
 at `-O2` on it); locale ctype macros pull `_ThreadRuneLocale` TLS — payload
 code avoids them (ASCII-only casing in `fpt_hash`).
 
-**Current PS5 artifact:** 9,145,016 B, ELF64 x86-64, OSABI FreeBSD (9),
-PIE, sha256 `f988653865f12d5f308914407655f8b8a8271f434ef0cfbbf6c0211c71a4cd6b`.
+**Current PS5 artifact:** 9,145,024 B, ELF64 x86-64, OSABI FreeBSD (9),
+PIE, sha256 `ce33e063be9a86315caa9f92075ae8be0f3a0ee89a3f6b59f185cf2d9af004db`.
 Reference (feed): 12,758,744 B, sha256 `a7d72676…77768` — *not obtained.*
 Hardware execution is **unproven** (no PS5 available in the sandbox);
 structural properties (headers, imports, entry) were verified with
@@ -196,6 +196,16 @@ readelf/nm.
   inputs get clean errors and the server stays alive); symlink-escape
   and outside-root upload rejections.
 - Crypto vectors: `sha256("abc")=ba7816bf…20015ad`,
+- **AddressSanitizer + UBSan** full-suite run (`-fsanitize=address,undefined
+  -fno-sanitize-recover=all`, leak detection off for the long-running
+  server): **PASS=178 FAIL=0**, zero sanitizer reports. It caught one
+  real bug the release build tolerated: `qsort(NULL, 0, …)` on empty
+  PFS directories in `scan_dir` (pkg.c) — now guarded.
+- **Endpoint audit against the GUI source** (`webui/index.html`): all
+  73 distinct `/api/...` paths the GUI calls are implemented
+  server-side (0 missing). Server-only extras: `/api/system`,
+  `/api/fs/diagnostics`, `/api/uninstall`, `/api/fs/uninstall`,
+  `/api/control/quit`.
   `sha256("")=e3b0c442…f4c8595`, `sha3-256("abc")=3a985da7…11431532`.
 
 ## 10. Known gaps (explicit)

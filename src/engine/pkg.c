@@ -246,7 +246,7 @@ static void scan_dir(pnode *node, const char *base, const char *rel, cntsrc_list
         }
     }
     closedir(d);
-    qsort(node->ch, (size_t)node->nch, sizeof(pnode*), pn_cmp);
+    if (node->nch > 1) qsort(node->ch, (size_t)node->nch, sizeof(pnode*), pn_cmp);  /* ch==NULL وقتی خالی است؛ مرتب‌سازی ۰/۱ عضوی بی‌اثر */
 }
 
 static void full_path(const pnode *n, char *out, size_t cap){
