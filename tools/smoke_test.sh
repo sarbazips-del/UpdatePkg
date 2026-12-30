@@ -935,6 +935,57 @@ else
   echo "FAIL  patchstatus phase — PS1=${PS1:0:200}"; FAIL=$((FAIL+1))
 fi
 
+
+# ── ایتراسیون ۳: robustness روی ورودی‌های خراب (§11B) ──
+echo "== corruption robustness (§11B) =="
+head -c 100 "$TMPD/smoke.pkg" > "$TMPD/c100.pkg"
+head -c 4096 "$TMPD/smoke.pkg" > "$TMPD/c4k.pkg"
+cp "$TMPD/smoke.pkg" "$TMPD/cbad.pkg"; printf 'XXXX' | dd of="$TMPD/cbad.pkg" bs=1 seek=0 count=4 conv=notrunc 2>/dev/null
+: > "$TMPD/cempty.pkg"; printf 'garbage-not-a-pkg' > "$TMPD/cgarbage.pkg"
+CORR=1
+for f in c100 c4k cbad cempty cgarbage; do
+  R=$(curl -s -m 10 -X POST "$BASE/api/pkginfo" -d "path=$TMPD/$f.pkg")
+  grep -q '"ok":false' <<<"$R" || { CORR=0; echo "  pkginfo $f -> ${R:0:140}"; }
+done
+R=$(curl -s -m 10 -X POST "$BASE/api/pkginfo" -d "path=$TMPD/smoke.pkg")
+grep -q '"ok":true' <<<"$R" || CORR=0
+if [ $CORR = 1 ]; then
+  echo "PASS  pkginfo روی PKG بریده/مجیک‌خراب/خالی خطای صادقانه می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  pkginfo corruption"; FAIL=$((FAIL+1))
+fi
+ZIPSZ=$(stat -c%s "$TMPD/fm.zip"); head -c $((ZIPSZ/2)) "$TMPD/fm.zip" > "$TMPD/chalf.zip"
+printf 'not a zip at all........' > "$TMPD/cgarbage.zip"
+CORR=1
+for f in chalf cgarbage; do
+  R=$(curl -s -m 10 -X POST "$BASE/api/fmls" -d "image=$TMPD/$f.zip")
+  grep -q '"ok":false' <<<"$R" || { CORR=0; echo "  fmls $f -> ${R:0:140}"; }
+done
+R=$(curl -s -m 10 -X POST "$BASE/api/unpack" -d "src=$TMPD/cgarbage.zip&dst=$TMPD/cout")
+grep -q '"ok":false' <<<"$R" || { CORR=0; echo "  unpack garbage -> ${R:0:140}"; }
+if [ $CORR = 1 ]; then
+  echo "PASS  ZIP بریده/زباله‌ای در fmls و unpack رد می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  zip corruption"; FAIL=$((FAIL+1))
+fi
+IMGSZ=$(stat -c%s "$TMPD/fm.exfat"); head -c $((IMGSZ/2)) "$TMPD/fm.exfat" > "$TMPD/chalf.img"
+cp "$TMPD/fm.exfat" "$TMPD/cbad.img"; printf 'XXXX' | dd of="$TMPD/cbad.img" bs=1 seek=3 count=4 conv=notrunc 2>/dev/null
+printf 'Rar!garbagegarbage' > "$TMPD/cgarbage.rar"
+CORR=1
+R=$(curl -s -m 10 -X POST "$BASE/api/fmls" -d "image=$TMPD/chalf.img")
+grep -q '"ok":true' <<<"$R" && grep -q '"n":' <<<"$R" || { CORR=0; echo "  fmls chalf.img -> ${R:0:160}"; }
+R=$(curl -s -m 10 -X POST "$BASE/api/fmls" -d "image=$TMPD/cbad.img")
+grep -q '"ok":false' <<<"$R" || { CORR=0; echo "  fmls cbad.img -> ${R:0:140}"; }
+R=$(curl -s -m 10 -X POST "$BASE/api/fmls" -d "image=$TMPD/cgarbage.rar")
+grep -q '"ok":false' <<<"$R" || { CORR=0; echo "  fmls garbage.rar -> ${R:0:140}"; }
+CODE=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "$BASE/api/fs/ls?path=$TMPD")
+[ "$CODE" = 200 ] || { CORR=0; echo "  server alive check -> HTTP $CODE"; }
+if [ $CORR = 1 ]; then
+  echo "PASS  exFAT بریده متادیتای سالم می‌دهد، هدر خراب و RAR زباله‌ای رد می‌شوند و سرور زنده می‌ماند"; PASS=$((PASS+1))
+else
+  echo "FAIL  exfat/rar corruption"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

@@ -819,7 +819,7 @@ int eng_pkg_inspect(const char *pkg_path, eng_pkg_info *out, char *err, size_t e
     uint8_t *d = read_whole(pkg_path, &len);
     if (!d) { snprintf(err, errcap, "cannot read file"); return 0; }
     pkg_layout L;
-    if (!pkg_detect(d, len, &L)) { free(d); snprintf(err, errcap, "not a PS5 PKG (no \\x7FFIH / \\x7FCNT / PFS superblock)"); return 0; }
+    if (!pkg_detect(d, len, &L)) { free(d); snprintf(err, errcap, "not a PS5 PKG (bad magic)"); return 0; }
     out->valid = 1;
     out->pfs_off = L.pfs_off; out->pfs_size = L.pfs_size;
     out->cnt_off = L.cnt_off; out->cnt_size = L.cnt_size;
