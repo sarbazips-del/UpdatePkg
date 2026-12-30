@@ -59,6 +59,9 @@ jobs:
           make host
           bash tools/smoke_test.sh
 
+      - name: Engine unit tests (§11B)
+        run: make unit
+
       - name: Verify GUI blob decrypts byte-for-byte to the source page
         run: |
           ./onix-hub-host > /tmp/onix-hub-gui.log 2>&1 &

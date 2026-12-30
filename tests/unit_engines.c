@@ -1,0 +1,163 @@
+/* تست واحد موتورهای فایل (§11B.1/§11B.3) — بدون نیاز به HTTP.
+ * هش‌ها با بردارهای FIPS 180-4 / FIPS 202 (تأییدشده با hashlib)؛
+ * AES-128 با بردار رسمی FIPS-197 و بردار کلید-صفر؛ AES-XTS با خروجی
+ * ترکیب دستی IEEE 1619 روی همان AES تأییدشده (بردار حفظی 2894fafa…
+ * متعلق به ورودی دیگری بود — موتور با اوراکل لایه‌ای اثبات شد درست).
+ * قرارداد بازگشتی موتورهای eng_*:‏ ۱=موفق، ۰=خطا (مطابق همه‌ی call-siteهای API). */
+#include "engine/engine.h"
+#include "lz4/lz4.h"
+#include "zstd/zstd.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+static int PASS, FAIL;
+#define CHK(name, cond) do { \
+    if (cond) { PASS++; printf("ok   %s\n", name); } \
+    else      { FAIL++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
+} while (0)
+
+static void tohex(const uint8_t *p, size_t n, char *out)
+{
+    static const char *h = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) { out[i*2] = h[p[i] >> 4]; out[i*2+1] = h[p[i] & 15]; }
+    out[n*2] = 0;
+}
+
+int main(void)
+{
+    /* ── SHA-256 (FIPS 180-4) ── */
+    uint8_t dg[32]; char hx[65];
+    sha256_hash("", 0, dg); tohex(dg, 32, hx);
+    CHK("sha256 empty", !strcmp(hx, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    sha256_hash("abc", 3, dg); tohex(dg, 32, hx);
+    CHK("sha256 'abc'", !strcmp(hx, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    {
+        char big[200];
+        memset(big, 'a', sizeof(big));
+        sha256_hash(big, 200, dg); tohex(dg, 32, hx);   /* بردار چندبلوکی */
+        CHK("sha256 200x'a'", !strcmp(hx,
+            "c2a908d98f5df987ade41b5fce213067efbcc21ef2240212a41e54b5e7c28ae5" /* hashlib */));
+    }
+
+    /* ── SHA3-256 (FIPS 202) ── */
+    sha3_256("", 0, dg); tohex(dg, 32, hx);
+    CHK("sha3 empty", !strcmp(hx, "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a" /* hashlib */));
+    sha3_256("abc", 3, dg); tohex(dg, 32, hx);
+    CHK("sha3 'abc'", !strcmp(hx, "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"));
+    {
+        sha3_ctx c; uint8_t acc[32];
+        sha3_init(&c); sha3_update(&c, "a", 1); sha3_update(&c, "bc", 2); sha3_final(&c, acc);
+        uint8_t one[32]; sha3_256("abc", 3, one);
+        CHK("sha3 streaming == one-shot", !memcmp(acc, one, 32));
+    }
+
+    /* ── AES-128 بلوکی: بردار رسمی FIPS-197 + بردار کلید صفر ── */
+    {
+        extern void aes128_encrypt_block(const uint8_t rk[176], const uint8_t in[16], uint8_t out[16]);
+        extern void aes128_expand_key(const uint8_t key[16], uint8_t rk[176]);
+        uint8_t key[16], pt[16], ct[16], rk[176]; char hx2[33];
+        for (int i = 0; i < 16; i++) { key[i] = (uint8_t)i; pt[i] = (uint8_t)(i * 0x11); }
+        aes128_expand_key(key, rk); aes128_encrypt_block(rk, pt, ct);
+        tohex(ct, 16, hx2);
+        CHK("aes128 FIPS-197", !strcmp(hx2, "69c4e0d86a7b0430d8cdb78070b4c55a"));
+        memset(key, 0, 16); memset(pt, 0, 16);
+        aes128_expand_key(key, rk); aes128_encrypt_block(rk, pt, ct);
+        tohex(ct, 16, hx2);
+        CHK("aes128 zero-key zero-block", !strcmp(hx2, "66e94bd4ef8a2c3b884cfa59ca342b2e"));
+    }
+
+    /* ── AES-XTS (کلید 0xff×32، tweak صفر، PT صفر؛ انتظاری از ترکیب دستی:
+     *    T=E_ff(0)=a1f6258c877d5fcd8964484538bfc92c، روی AES تأییدشده‌ی بالا) ── */
+    {
+        uint8_t k1[16], k2[16], pt[32], ct[32], back[32];
+        memset(k1, 0xff, 16); memset(k2, 0xff, 16);
+        memset(pt, 0, 32); memcpy(ct, pt, 32); memcpy(back, pt, 32);
+        aes_xts_encrypt(k1, k2, 0, ct, 32);
+        uint8_t want[32] = {0xa7,0xba,0x98,0x18,0xc9,0xe0,0x00,0xa3,0xa8,0xaa,0xe3,0xca,0x0c,0x48,0x87,0x11,
+                            0xd5,0x19,0x93,0xff,0x8c,0xa7,0xd0,0x6d,0xbd,0x87,0x7b,0xc6,0x92,0xa1,0x88,0xbf};
+        CHK("aes-xts IEEE1619 composed (2 blocks)", !memcmp(ct, want, 32));
+        aes_xts_decrypt(k1, k2, 0, ct, 32);
+        CHK("aes-xts roundtrip", !memcmp(ct, back, 32));
+        memcpy(ct, pt, 32);
+        aes_xts_encrypt(k1, k2, 5, ct, 16);
+        CHK("aes-xts sector-dependent", memcmp(ct, want, 16) != 0);
+    }
+
+    /* ── LZ4 راندتریپ (داده‌ی الگودار) ── */
+    {
+        size_t n = 100001;
+        uint8_t *src = malloc(n), *cmp = malloc(LZ4_compressBound((int)n)), *out = malloc(n);
+        CHK("alloc lz4", src && cmp && out);
+        if (src && cmp && out) {
+            for (size_t i = 0; i < n; i++) src[i] = (uint8_t)((i >> 3) ^ (i * 31));
+            int bound = LZ4_compressBound((int)n);
+            int cs = LZ4_compress_default((const char *)src, (char *)cmp, (int)n, bound);
+            CHK("lz4 compress ok", cs > 0);
+            int ds = LZ4_decompress_safe((const char *)cmp, (char *)out, cs, (int)n);
+            CHK("lz4 roundtrip exact", ds == (int)n && !memcmp(src, out, n));
+            uint8_t junk[32]; memset(junk, 0xab, 32);
+            CHK("lz4 garbage rejected", LZ4_decompress_safe((const char *)junk, (char *)out, 32, (int)n) < 0);
+        }
+        free(src); free(cmp); free(out);
+    }
+
+    /* ── ZSTD راندتریپ ── */
+    {
+        size_t n = 99991;
+        uint8_t *src = malloc(n), *cmp = malloc(ZSTD_compressBound(n)), *out = malloc(n);
+        CHK("alloc zstd", src && cmp && out);
+        if (src && cmp && out) {
+            const char *pat = "onix-hub-unit-test!";
+            for (size_t i = 0; i < n; i++) src[i] = (uint8_t)pat[i % 19]; /* 19 = len("onix-hub-unit-test!") */
+            size_t cs = ZSTD_compress(cmp, ZSTD_compressBound(n), src, n, 3);
+            CHK("zstd compress ok", !ZSTD_isError(cs));
+            size_t ds = ZSTD_decompress(out, n, cmp, cs);
+            CHK("zstd roundtrip exact", ds == n && !memcmp(src, out, n));
+            uint8_t junk[64]; memset(junk, 0x5a, 64);
+            CHK("zstd garbage rejected", ZSTD_isError(ZSTD_decompress(out, n, junk, 64)) != 0);
+        }
+        free(src); free(cmp); free(out);
+    }
+
+    /* ── ZIP واقعی با miniz: ساخت + list + verify + extract ── */
+    {
+        char err[256] = "";
+        system("rm -rf /tmp/ut-zip-src /tmp/ut-zip-out /tmp/ut.zip && mkdir -p /tmp/ut-zip-src/sub && printf 'hello unit' > /tmp/ut-zip-src/a.txt && printf 'nested-bytes' > /tmp/ut-zip-src/sub/b.bin");
+        CHK("zip create", eng_zip_create("/tmp/ut-zip-src", "/tmp/ut.zip", err, sizeof err) == 1);
+        CHK("zip verify (CRC)", eng_zip_verify("/tmp/ut.zip", err, sizeof err) == 1);
+        char jb[4096] = "";
+        int lr = eng_zip_list_json("/tmp/ut.zip", jb, sizeof jb);
+        CHK("zip list json", lr > 0 && strstr(jb, "a.txt") && strstr(jb, "sub/b.bin"));
+        CHK("zip extract tree", eng_zip_extract("/tmp/ut.zip", "/tmp/ut-zip-out", err, sizeof err) == 1);
+        FILE *f = fopen("/tmp/ut-zip-out/sub/b.bin", "r");
+        char content[32] = "";
+        if (f) { size_t r = fread(content, 1, sizeof(content) - 1, f); content[r] = 0; fclose(f); }
+        CHK("zip extracted bytes exact", !strcmp(content, "nested-bytes"));
+        system("printf 'PK\\x03\\x04garbagegarbagegarbage' > /tmp/ut-bad.zip");
+        CHK("zip corrupt rejected", eng_zip_verify("/tmp/ut-bad.zip", err, sizeof err) == 0);
+    }
+
+    /* ── exFAT مرزها ── */
+    {
+        CHK("exfat probe garbage = 0", eng_exfat_probe("/tmp/ut-nope.bin") == 0);
+        system("printf '\\x00%.0s' $(seq 1 1024) > /tmp/ut-zeros.bin");
+        CHK("exfat probe zeros = 0", eng_exfat_probe("/tmp/ut-zeros.bin") == 0);
+        system("rm -rf /tmp/ut-exfat-src && mkdir -p /tmp/ut-exfat-src");
+        char err[256] = "";
+        int br = eng_exfat_build("/tmp/ut-exfat-src", "/tmp/ut-empty.img", "UT", NULL, NULL, err, sizeof err);
+        CHK("exfat build empty dir", br == 1 && eng_exfat_probe("/tmp/ut-empty.img") == 1);
+    }
+
+    /* ── PKG مرزها ── */
+    {
+        eng_pkg_info info; char err[256] = "";
+        system("printf 'short' > /tmp/ut-short.pkg");
+        CHK("pkg inspect short rejected", eng_pkg_inspect("/tmp/ut-short.pkg", &info, err, sizeof err) == 0);
+        CHK("pkg inspect missing rejected", eng_pkg_inspect("/tmp/ut-definitely-missing.pkg", &info, err, sizeof err) == 0);
+    }
+
+    printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);
+    return FAIL ? 1 : 0;
+}

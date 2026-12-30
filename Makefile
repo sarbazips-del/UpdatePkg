@@ -55,7 +55,7 @@ PS5_ZIG_LDFLAGS := -m elf_x86_64 -pie -T $(PS5_SDK)/ldscripts/elf_x86_64.x \
 PS5_ZIG_LIBS    := -L$(PS5_SDK)/target/lib -L$(PS5_SDK)/target/user/homebrew/lib \
                    -lc -lSceLibcInternal -lSceNet -lkernel_web $(PS5_LIBS)
 
-.PHONY: all ps5 host clean gui smoke sdk
+.PHONY: all ps5 host clean gui smoke sdk unit
 
 # ---------- بازکردن SDK داخل پروژه (sdk/ps5-payload-sdk-v0.50.zip) ----------
 sdk:
@@ -108,6 +108,11 @@ gui:
 # ---------- تست دود روی host ----------
 smoke: host
 	bash tools/smoke_test.sh
+
+# ---------- تست واحد موتورها (بدون HTTP) ----------
+unit:
+	$(HOST_CC) $(HOST_CFLAGS) tests/unit_engines.c $(ENG_SRCS) src/crypto.c src/util.c src/embed_gui_blob.c $(TP_SRCS) -o /tmp/onix_unit_engines -lpthread
+	/tmp/onix_unit_engines
 
 clean:
 	rm -f $(APP).elf $(APP)-host
