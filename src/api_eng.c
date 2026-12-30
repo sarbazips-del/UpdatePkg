@@ -38,6 +38,26 @@ static int trace_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
     return 1;
 }
 
+/* ---------- ادغام ردیابی (traces=1) و وضعیت job زنده ---------- */
+typedef struct { trace_t *tc; } dual_u_t;
+static int dual_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
+{
+    trace_t *tc = ((dual_u_t *)u)->tc;
+    if (tc) trace_add(tc, stage);
+    return onix_job_progress(d, tot, stage);
+}
+static int job_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
+{
+    (void)u;
+    return onix_job_progress(d, tot, stage);
+}
+static void job_name_of(const char *body, char *out, size_t cap)
+{
+    char v[512] = "";
+    onix_form_param(body, "name", v, sizeof(v));
+    snprintf(out, cap, "%s", v);
+}
+
 /* شمارش فایل‌های زیر یک درخت (برای verify خروجی unpack) */
 static uint64_t walk_files(const char *path)
 {
@@ -56,6 +76,26 @@ static uint64_t walk_files(const char *path)
     }
     closedir(d);
     return n;
+}
+
+/* مجموع بایت یک درخت (برای پیشرفت dlcbuild) */
+static uint64_t tree_bytes(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return (uint64_t)st.st_size;
+    uint64_t tot = 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char c[2048];
+        snprintf(c, sizeof(c), "%s/%s", path, de->d_name);
+        tot += tree_bytes(c);
+    }
+    closedir(d);
+    return tot;
 }
 
 /* نزدیک‌ترین والدِ موجودِ مسیر خروج باید قابل نوشتن باشد (precheck) */
@@ -249,6 +289,22 @@ static void handle_build(onix_req_t *req)
         return;
     }
 
+    /* وضعیت زنده‌ی job (/api/status) + ژورنال resume وقتی ccache=1 */
+    char outp[2048];
+    snprintf(outp, sizeof(outp), "%s", out[0] ? out : "<default>");
+    char jn[512];
+    job_name_of(req->body, jn, sizeof(jn));
+    int usekind_lz4 = (!strcmp(fmt, "lz4") || !strcmp(fmt, "zstd")) ? 1 : 0;
+    const char *reskind = "";
+    if (truthy(ccache))
+        reskind = usekind_lz4 ? "lz4" : "build";
+    int job_started = (onix_job_begin(fmt, reskind, src, outp,
+                                      truthy(ccache) ? req->body : NULL, jn) == 0);
+    if (onix_job_running() && !job_started) {
+        onix_send_errc(req, 409, 60, "", "another job is already running");
+        return;
+    }
+
     /* traces=1 → گام‌های واقعی در پاسخ */
     char tbuf[1024];
     trace_t tc = { tbuf, 0, sizeof(tbuf) };
@@ -261,9 +317,13 @@ static void handle_build(onix_req_t *req)
     if (!strcmp(fmt, "exfat")) {
         if (!out[0]) snprintf(out, sizeof(out), "%s.exfat", src);
         int istr = truthy(traces);
+        dual_u_t du = { istr ? &tc : NULL };
+        eng_progress_cb cb = job_started ? (istr ? dual_cb : job_cb) : (istr ? trace_cb : NULL);
+        void *cu = job_started ? (istr ? (void *)&du : NULL) : (istr ? &tc : NULL);
         if (!eng_exfat_build(src, out, label[0] ? label : "ONIX",
-                             istr ? trace_cb : NULL, istr ? &tc : NULL, err, sizeof(err))) {
+                             cb, cu, err, sizeof(err))) {
             if (!truthy(keeppartial)) remove(out);
+            if (job_started) onix_job_finish(0, err, "", 51);
             onix_send_error(req, 500, err);
             return;
         }
@@ -273,6 +333,7 @@ static void handle_build(onix_req_t *req)
         if (truthy(verify)) {
             if (!eng_exfat_probe(out)) {
                 if (!truthy(keeppartial)) remove(out);
+                if (job_started) onix_job_finish(0, "verification failed: exFAT probe", "", 51);
                 onix_send_errc(req, 500, 51, out, "verification failed: exFAT probe");
                 return;
             }
@@ -290,6 +351,7 @@ static void handle_build(onix_req_t *req)
         char extra[3072];
         build_extra(extra, sizeof(extra), &e);
         char jb[3600];
+        if (job_started) onix_job_finish(1, "build done", out, 0);
         snprintf(jb, sizeof(jb), "{\"ok\":true,\"engine\":\"exfat\"%s}", extra);
         onix_send_json(req, 200, jb);
         return;
@@ -305,9 +367,12 @@ static void handle_build(onix_req_t *req)
         if (k == ENG_PACK_LZ4 && lvl > 12) lvl = 12;
         if (k == ENG_PACK_ZSTD && lvl > 22) lvl = 22;
         int istr = truthy(traces);
-        if (!eng_pack_dir(src, out, k, lvl, istr ? trace_cb : NULL, istr ? &tc : NULL,
-                          err, sizeof(err))) {
+        dual_u_t du = { istr ? &tc : NULL };
+        eng_progress_cb cb = job_started ? (istr ? dual_cb : job_cb) : (istr ? trace_cb : NULL);
+        void *cu = job_started ? (istr ? (void *)&du : NULL) : (istr ? &tc : NULL);
+        if (!eng_pack_dir(src, out, k, lvl, cb, cu, err, sizeof(err))) {
             /* خروجی پک پوشه است — partial پاک نمی‌شود [صادقانه، ثبت در گزارش] */
+            if (job_started) onix_job_finish(0, err, "", 51);
             onix_send_error(req, 500, err);
             return;
         }
@@ -316,6 +381,7 @@ static void handle_build(onix_req_t *req)
         e.precheck = truthy(precheck);
         if (truthy(verify)) {
             if (!eng_pack_verify(out, err, sizeof(err))) {
+                if (job_started) onix_job_finish(0, err[0] ? err : "verification failed", "", 51);
                 onix_send_errc(req, 500, 51, out, err);
                 return;
             }
@@ -327,6 +393,7 @@ static void handle_build(onix_req_t *req)
         char extra[3072];
         build_extra(extra, sizeof(extra), &e);
         char jb[3600];
+        if (job_started) onix_job_finish(1, "build done", out, 0);
         snprintf(jb, sizeof(jb), "{\"ok\":true,\"engine\":\"pack\"%s}", extra);
         onix_send_json(req, 200, jb);
         return;
@@ -336,8 +403,12 @@ static void handle_build(onix_req_t *req)
         int lvl = -1;                       /* MZ_DEFAULT */
         if (level[0]) { lvl = atoi(level); if (lvl < 0 || lvl > 9) lvl = -1; }
         int istr = truthy(traces);
-        if (!eng_zip_create_lvl(src, out, lvl, err, sizeof(err))) {
+        dual_u_t du = { istr ? &tc : NULL };
+        eng_progress_cb cb = job_started ? (istr ? dual_cb : job_cb) : (istr ? trace_cb : NULL);
+        void *cu = job_started ? (istr ? (void *)&du : NULL) : (istr ? &tc : NULL);
+        if (!eng_zip_create_lvl_cb(src, out, lvl, cb, cu, err, sizeof(err))) {
             if (!truthy(keeppartial)) remove(out);
+            if (job_started) onix_job_finish(0, err, "", 51);
             onix_send_error(req, 500, err);
             return;
         }
@@ -347,6 +418,7 @@ static void handle_build(onix_req_t *req)
         if (truthy(verify)) {
             if (!eng_zip_verify(out, err, sizeof(err))) {
                 if (!truthy(keeppartial)) remove(out);
+                if (job_started) onix_job_finish(0, err[0] ? err : "verification failed", "", 51);
                 onix_send_errc(req, 500, 51, out, err);
                 return;
             }
@@ -358,6 +430,7 @@ static void handle_build(onix_req_t *req)
         char extra[3072];
         build_extra(extra, sizeof(extra), &e);
         char jb[3600];
+        if (job_started) onix_job_finish(1, "build done", out, 0);
         snprintf(jb, sizeof(jb), "{\"ok\":true,\"engine\":\"zip\"%s}", extra);
         onix_send_json(req, 200, jb);
         return;
@@ -369,6 +442,7 @@ static void handle_build(onix_req_t *req)
         if (access(out, F_OK) == 0) {
             char m[2100];
             snprintf(m, sizeof(m), "output already exists: %s", out);
+            if (job_started) onix_job_finish(0, m, "", 31);
             onix_send_errc(req, 400, 31, out, m);
             return;
         }
@@ -380,14 +454,18 @@ static void handle_build(onix_req_t *req)
             if (stat(pj, &pst) != 0) {
                 char m[2100];
                 snprintf(m, sizeof(m), "sce_sys/param.json missing in %s", src);
+                if (job_started) onix_job_finish(0, m, "", 32);
                 onix_send_errc(req, 400, 32, src, m);
                 return;
             }
         }
         if (!pass[0] && g_settings.passcode[0]) snprintf(pass, sizeof(pass), "%s", g_settings.passcode);
         int istr = truthy(traces);
+        dual_u_t du = { istr ? &tc : NULL };
+        eng_progress_cb cb = job_started ? (istr ? dual_cb : job_cb) : (istr ? trace_cb : NULL);
+        void *cu = job_started ? (istr ? (void *)&du : NULL) : (istr ? &tc : NULL);
         if (eng_pkg_build(src, out, cid[0] ? cid : NULL, pass[0] ? pass : NULL,
-                          istr ? trace_cb : NULL, istr ? &tc : NULL, err, sizeof(err))) {
+                          cb, cu, err, sizeof(err))) {
             bextra_t e = {0};
             e.tc = &tc; e.did_traces = istr;
             e.precheck = truthy(precheck);
@@ -395,6 +473,7 @@ static void handle_build(onix_req_t *req)
                 eng_pkg_info vi;
                 if (!eng_pkg_inspect(out, &vi, err, sizeof(err))) {
                     if (!truthy(keeppartial)) remove(out);
+                    if (job_started) onix_job_finish(0, err, "", 51);
                     onix_send_errc(req, 500, 51, out, err);
                     return;
                 }
@@ -411,6 +490,7 @@ static void handle_build(onix_req_t *req)
             }
             char extra[3072];
             build_extra(extra, sizeof(extra), &e);
+            if (job_started) onix_job_finish(1, "build done", out, 0);
             char esc[2100], jb[3600];
             onix_json_escape(out, esc, sizeof(esc));
             snprintf(jb, sizeof(jb), "{\"ok\":true,\"engine\":\"pkg\",\"out\":\"%s\"%s}",
@@ -418,14 +498,134 @@ static void handle_build(onix_req_t *req)
             onix_send_json(req, 200, jb);
         } else if (!strncmp(err, "keep-keystone needs", 19)) {
             if (!truthy(keeppartial)) remove(out);
+            if (job_started) onix_job_finish(0, err, "", 33);
             onix_send_errc(req, 500, 33, out, err);              /* ERR 33 KEYSTONE */
         } else {
             if (!truthy(keeppartial)) remove(out);
+            if (job_started) onix_job_finish(0, err, "", 51);
             onix_send_errc(req, 500, 51, "", err);               /* ERR 51 PKG_BUILD */
         }
         return;
     }
+    if (job_started) onix_job_finish(0, "unknown format", "", 22);
     onix_send_errc(req, 400, 22, fmt, "unknown format — use pkg | exfat | lz4 | zstd | zip");
+}
+
+/* ── /api/dlcbuild: ساخت PKG جدا برای هر DLC شناسایی‌شده (قرارداد GUI) ──
+ * بدنه: {source, out}. نتیجه در status.result می‌رود:
+ *   "DLC packages: N built, M failed[, K skipped]"
+ *   "DLC OK <id> <bytes>" | "DLC FAIL <id>: <err>" | "DLC SKIP <id>: already exists"
+ * GUI اگر failed==0 باشد زنجیره‌ای بیلد بازی را شروع می‌کند. */
+typedef struct { uint64_t base, sz, total; } dlc_prog_t;
+static int dlc_scaled_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
+{
+    dlc_prog_t *p = (dlc_prog_t *)u;
+    uint64_t gdone = p->base;
+    if (tot > 0) {
+        if (tot <= 100) gdone += (d * p->sz) / 100;
+        else gdone += (d * p->sz) / tot;
+    }
+    return onix_job_progress(gdone, p->total, stage);
+}
+
+static void handle_dlcbuild(onix_req_t *req)
+{
+    char source[2048], out[2048];
+    form2(req, "source", source, sizeof(source));
+    if (!source[0]) form2(req, "src", source, sizeof(source));
+    if (!source[0]) form2(req, "path", source, sizeof(source));
+    form2(req, "out", out, sizeof(out));
+    if (!out[0]) form2(req, "dst", out, sizeof(out));
+    if (!source[0] || source[0] != '/') { onix_send_errc(req, 400, 22, "", "source folder path required"); return; }
+    if (!dir_exists(source)) { onix_send_errc(req, 404, 30, source, "source folder not found"); return; }
+    if (!out[0]) snprintf(out, sizeof(out), "%s.dlc", source);
+    onix_mkdirs(out);
+
+    static char dpaths[32][2048], dids[32][160];
+    static int ddatas[32];
+    int n = onix_dlc_list(source, dpaths, dids, ddatas, 32);
+
+    uint64_t sizes[32] = {0};
+    uint64_t total_all = 0;
+    for (int i = 0; i < n; i++) { sizes[i] = tree_bytes(dpaths[i]); total_all += sizes[i]; }
+
+    int job_started = (onix_job_begin("dlcbuild", "", source, out, NULL, "") == 0);
+    if (onix_job_running() && !job_started) {
+        onix_send_errc(req, 409, 60, "", "another job is already running");
+        return;
+    }
+
+    char pass[64] = "";
+    if (g_settings.passcode[0]) snprintf(pass, sizeof(pass), "%s", g_settings.passcode);
+
+    static char lines[16384];
+    lines[0] = 0;
+    int built = 0, failed = 0, skipped = 0;
+    uint64_t base = 0;
+    for (int i = 0; i < n; i++) {
+        const char *dir = dpaths[i];
+        const char *id = dids[i][0] ? dids[i] : dir;
+        const char *bn = strrchr(dir, '/');
+        bn = bn ? bn + 1 : dir;
+        char outpkg[2100];
+        snprintf(outpkg, sizeof(outpkg), "%s/%s.pkg", out, bn);
+        char idline[300];
+        onix_json_escape(id, idline, sizeof(idline));
+        char ln[1200];
+        if (access(outpkg, F_OK) == 0) {
+            skipped++;
+            snprintf(ln, sizeof(ln), "DLC SKIP %s: already exists\n", id);
+            strncat(lines, ln, sizeof(lines) - strlen(lines) - 1);
+            base += sizes[i];
+            continue;
+        }
+        char err[512] = "";
+        dlc_prog_t pc = { base, sizes[i], total_all ? total_all : 1 };
+        const char *cid = (strlen(dids[i]) == 36) ? dids[i] : NULL;
+        int ok = eng_pkg_build(dir, outpkg, cid, pass[0] ? pass : NULL,
+                               job_started ? dlc_scaled_cb : NULL,
+                               job_started ? &pc : NULL, err, sizeof(err));
+        base += sizes[i];
+        if (ok) {
+            struct stat st;
+            uint64_t sz = stat(outpkg, &st) == 0 ? (uint64_t)st.st_size : 0;
+            built++;
+            snprintf(ln, sizeof(ln), "DLC OK %s %llu\n", id, (unsigned long long)sz);
+        } else {
+            remove(outpkg);
+            if (!strcmp(err, "cancelled")) {
+                /* سرخط + خطوط تا اینجا در نتیجه می‌ماند */
+                char result[17408];
+                snprintf(result, sizeof(result),
+                         "DLC packages: %d built, %d failed, %d skipped\n%s%s",
+                         built, failed + 1, skipped,
+                         "", lines);
+                if (job_started) onix_job_finish(0, result, out, 60);
+                onix_send_error(req, 500, "cancelled");
+                return;
+            }
+            failed++;
+            snprintf(ln, sizeof(ln), "DLC FAIL %s: %s\n", id, err);
+        }
+        strncat(lines, ln, sizeof(lines) - strlen(lines) - 1);
+    }
+
+    char result[17408];
+    if (skipped > 0)
+        snprintf(result, sizeof(result), "DLC packages: %d built, %d failed, %d skipped\n%s",
+                 built, failed, skipped, lines);
+    else
+        snprintf(result, sizeof(result), "DLC packages: %d built, %d failed\n%s",
+                 built, failed, lines);
+    if (job_started) onix_job_finish(failed == 0, result, out, 51);
+
+    char re[17408];
+    onix_json_escape(result, re, sizeof(re));
+    char jb[18000];
+    snprintf(jb, sizeof(jb),
+             "{\"ok\":%s,\"built\":%d,\"failed\":%d,\"skipped\":%d,\"result\":\"%s\"}",
+             failed == 0 ? "true" : "true", built, failed, skipped, re);
+    onix_send_json(req, 200, jb);
 }
 
 /* /api/unpack : تشخیص خودکار و استخراج + verify/sync/lz4 (قرارداد GUI) */
@@ -452,6 +652,25 @@ static void handle_unpack(onix_req_t *req)
     form2(req, "sync", sync, sizeof(sync));
     form2(req, "lz4", lz4, sizeof(lz4));
     if (!src[0] || src[0] != '/') { onix_send_errc(req, 400, 22, "", "src path required"); return; }
+
+    /* وضعیت زنده‌ی job + ژورنال resume (kind=unpack وقتی ccache=1؛ GUI post-unpack journal را stagger می‌کند) */
+    char dstp[2048];
+    snprintf(dstp, sizeof(dstp), "%s", dst[0] ? dst : "<default>");
+    char jn[512];
+    job_name_of(req->body, jn, sizeof(jn));
+    char ccache[8] = "";
+    form2(req, "ccache", ccache, sizeof(ccache));
+    {
+        char ck[8] = "";
+        form2(req, "cache", ck, sizeof(ck));
+        if (ck[0]) snprintf(ccache, sizeof(ccache), "%s", ck);
+    }
+    int job_started = (onix_job_begin("unpack", truthy(ccache) ? "unpack" : "", src, dstp,
+                                      truthy(ccache) ? req->body : NULL, jn) == 0);
+    if (onix_job_running() && !job_started) {
+        onix_send_errc(req, 409, 60, "", "another job is already running");
+        return;
+    }
     char err[512] = "";
     if (!dst[0]) snprintf(dst, sizeof(dst), "%s.unpacked", src);
 
@@ -462,17 +681,20 @@ static void handle_unpack(onix_req_t *req)
         int det = eng_pack_detect(src);
         /* lz4=1 → فقط پک‌های LZ4 پذیرفته می‌شوند [اثر واقعی] */
         if (truthy(lz4) && det == 2) {
+            if (job_started) onix_job_finish(0, "source is not an LZ4 pack", "", 22);
             onix_send_errc(req, 400, 22, "zstd", "source is not an LZ4 pack");
             return;
         }
         if (det) {
-            ok = eng_unpack_dir(src, dst, NULL, NULL, err, sizeof(err));
+            ok = eng_unpack_dir(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "pack");
         } else {
+            if (job_started) onix_job_finish(0, "source is a folder but not a ONIXLZP1/ONIXZSP1 pack", "", 22);
             onix_send_error(req, 400, "source is a folder but not a ONIXLZP1/ONIXZSP1 pack");
             return;
         }
     } else if (!file_exists(src)) {
+        if (job_started) onix_job_finish(0, "source not found", "", 30);
         onix_send_error(req, 404, "source not found");
         return;
     } else {
@@ -480,24 +702,29 @@ static void handle_unpack(onix_req_t *req)
         unsigned char m[16] = {0};
         if (f) { size_t n = fread(m, 1, 16, f); (void)n; fclose(f); }
         if (m[0]=='P' && m[1]=='K') {
-            ok = eng_zip_extract(src, dst, err, sizeof(err));
+            ok = eng_zip_extract_cb(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "zip");
         } else if (m[0]=='R' && m[1]=='a' && m[2]=='!' ) {
-            ok = eng_rar_extract(src, dst, err, sizeof(err));
+            ok = eng_rar_extract_cb(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "rar");
         } else if (m[0]==0x7F && (m[1]=='F' || m[1]=='C' || m[1]==0)) {
             if (!pass[0] && g_settings.passcode[0]) snprintf(pass, sizeof(pass), "%s", g_settings.passcode);
-            ok = eng_pkg_extract(src, dst, pass[0] ? pass : NULL, NULL, NULL, err, sizeof(err));
+            ok = eng_pkg_extract(src, dst, pass[0] ? pass : NULL, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "pkg");
         } else if (eng_exfat_probe(src)) {
             ok = eng_exfat_extract(src, "", dst, err, sizeof(err)) >= 0;
             snprintf(engine, sizeof(engine), "exfat");
         } else {
+            if (job_started) onix_job_finish(0, "unknown archive/image type", "", 22);
             onix_send_error(req, 400, "unknown archive/image type (supported: ZIP, RAR, PKG, PFS, exFAT, ONIX pack)");
             return;
         }
     }
-    if (!ok) { onix_send_error(req, 500, err); return; }
+    if (!ok) {
+        if (job_started) onix_job_finish(0, err, "", 51);
+        onix_send_error(req, 500, err);
+        return;
+    }
 
     /* verify: خروجی باید فایل داشته باشد؛ برای zip علاوه بر آن CRC آرشیو هم چک می‌شود */
     char vmode[24] = "";
@@ -510,6 +737,7 @@ static void handle_unpack(onix_req_t *req)
             else good = 0;
         }
         if (!good) {
+            if (job_started) onix_job_finish(0, "verification failed: no files extracted", "", 51);
             onix_send_errc(req, 500, 51, dst, "verification failed: no files extracted");
             return;
         }
@@ -524,6 +752,7 @@ static void handle_unpack(onix_req_t *req)
     if (vmode[0]) xadd(extra, sizeof(extra), &xn, ",\"verified\":true,\"verify_mode\":\"%s\"", vmode);
     if (did_sync) xadd(extra, sizeof(extra), &xn, ",\"synced\":true");
     char jb[600];
+    if (job_started) onix_job_finish(1, "unpack done", dst, 0);
     snprintf(jb, sizeof(jb), "{\"ok\":true,\"engine\":\"%s\"%s}", engine, extra);
     onix_send_json(req, 200, jb);
 }
@@ -614,26 +843,42 @@ static void handle_fmget_image(onix_req_t *req, const char *image, const char *i
 typedef struct {
     pthread_mutex_t mx;
     int running;
+    int cancel_req;
+    long finished_ms;
+    char cur_src[2100];
+    uint64_t cur_done, cur_total;
     int count, next, ok, fail;
     char items[8192];          /* آرایه‌ی JSON آیتم‌های تکمیل‌شده (باز) */
     char last_err[512];
     char srcs[16384], dsts[16384], password[256];
 } batch_t;
-static batch_t B = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, "", "", "", "", "" };
+static batch_t B = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, "", "", "", "", "" };
+
+/* کالبک پیشرفت batch: لغو و درصد آیتم جاری را به وضعیت زنده وصل می‌کند */
+static int batch_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
+{
+    (void)stage; (void)u;
+    pthread_mutex_lock(&B.mx);
+    B.cur_done = d;
+    B.cur_total = tot;
+    int cancel = B.cancel_req;
+    pthread_mutex_unlock(&B.mx);
+    return cancel ? 0 : 1;
+}
 
 static int batch_extract_one(const char *src, const char *dst, const char *password,
                              char *e2, size_t e2cap)
 {
-    if (dir_exists(src)) return eng_unpack_dir(src, dst, NULL, NULL, e2, e2cap);
+    if (dir_exists(src)) return eng_unpack_dir(src, dst, batch_cb, NULL, e2, e2cap);
     if (file_exists(src)) {
         unsigned char m[4] = {0};
         FILE *f = fopen(src, "rb");
         if (f) { size_t n = fread(m, 1, 4, f); (void)n; fclose(f); }
         int ok;
-        if (m[0]=='P' && m[1]=='K') ok = eng_zip_extract(src, dst, e2, e2cap);
-        else if (m[0]=='R' && m[1]=='a') ok = eng_rar_extract(src, dst, e2, e2cap);
+        if (m[0]=='P' && m[1]=='K') ok = eng_zip_extract_cb(src, dst, batch_cb, NULL, e2, e2cap);
+        else if (m[0]=='R' && m[1]=='a') ok = eng_rar_extract_cb(src, dst, batch_cb, NULL, e2, e2cap);
         else if (m[0]==0x7F) ok = eng_pkg_extract(src, dst,
-                g_settings.passcode[0] ? g_settings.passcode : NULL, NULL, NULL, e2, e2cap);
+                g_settings.passcode[0] ? g_settings.passcode : NULL, batch_cb, NULL, e2, e2cap);
         else if (eng_exfat_probe(src)) ok = eng_exfat_extract(src, "", dst, e2, e2cap) >= 0;
         else { snprintf(e2, e2cap, "unrecognised archive format"); ok = 0; }
         /* password: موتورها رابطه‌ی رمز ندارند — شکستِ مرتبط با رمز را صادقانه توضیح بده */
@@ -678,7 +923,23 @@ static void *batch_worker(void *arg)
         if (!dst[0]) { snprintf(dst, sizeof(dst), "%s.unpacked", tok); }
 
         pthread_mutex_lock(&B.mx);
+        if (B.cancel_req) {
+            /* لغو بین آیتم‌ها: بقیه cancelled می‌شوند */
+            char pe[600];
+            onix_json_escape(tok, pe, sizeof(pe));
+            size_t l = strlen(B.items);
+            snprintf(B.items + l, sizeof(B.items) - l,
+                     "%s{\"state\":\"cancelled\",\"path\":\"%s\",\"name\":\"%s\",\"source\":\"%s\",\"error\":\"cancelled\"}",
+                     (l > 1) ? "," : "", pe, pe, pe);
+            B.next = idx + 1;
+            pthread_mutex_unlock(&B.mx);
+            idx++;
+            continue;
+        }
         B.next = idx;
+        snprintf(B.cur_src, sizeof(B.cur_src), "%s", tok);
+        B.cur_done = 0;
+        B.cur_total = 0;
         pthread_mutex_unlock(&B.mx);
 
         char e2[256] = "";
@@ -690,8 +951,8 @@ static void *batch_worker(void *arg)
         pthread_mutex_lock(&B.mx);
         size_t l = strlen(B.items);
         snprintf(B.items + l, sizeof(B.items) - l,
-                 "%s{\"state\":\"%s\",\"path\":\"%s\",\"name\":\"%s\",\"error\":\"%s\"}",
-                 (l > 1) ? "," : "", ok ? "done" : "error", pe, pe, je);
+                 "%s{\"state\":\"%s\",\"path\":\"%s\",\"name\":\"%s\",\"source\":\"%s\",\"error\":\"%s\"}",
+                 (l > 1) ? "," : "", ok ? "done" : (!strcmp(e2, "cancelled") ? "cancelled" : "error"), pe, pe, pe, je);
         if (ok) B.ok++;
         else {
             B.fail++;
@@ -703,33 +964,138 @@ static void *batch_worker(void *arg)
     pthread_mutex_lock(&B.mx);
     B.running = 0;
     B.next = B.count;
+    B.cur_src[0] = 0;
+    B.finished_ms = onix_now_ms();
     pthread_mutex_unlock(&B.mx);
     return NULL;
+}
+
+int onix_batch_running(void)
+{
+    pthread_mutex_lock(&B.mx);
+    int r = B.running;
+    pthread_mutex_unlock(&B.mx);
+    return r;
+}
+
+long onix_batch_last_ms(void)
+{
+    /* زمان آخرین batch تمام‌شده (0 یعنی هیچ‌وقت) — در onix_batch_job_json/state نگه داشته می‌شود */
+    pthread_mutex_lock(&B.mx);
+    long r = B.finished_ms;
+    pthread_mutex_unlock(&B.mx);
+    return r;
+}
+
+void onix_batch_cancel(void)
+{
+    pthread_mutex_lock(&B.mx);
+    if (B.running) B.cancel_req = 1;
+    pthread_mutex_unlock(&B.mx);
 }
 
 /* JSON وضعیت job — توسط /api/fs/job (api.c) و GET summary استفاده می‌شود */
 int onix_batch_job_json(char *out, size_t cap)
 {
     pthread_mutex_lock(&B.mx);
-    const char *state = B.running ? "running" : (B.count ? "done" : "idle");
+    const char *state = B.running ? "running"
+                      : (B.cancel_req ? "cancelled" : (B.count ? "done" : "idle"));
     char le[600];
     onix_json_escape(B.last_err, le, sizeof(le));
     snprintf(out, cap,
              "{\"ok\":true,\"state\":\"%s\",\"count\":%d,\"next\":%d,\"succeeded\":%d,"
-             "\"failed\":%d,\"errno\":0,\"last_error\":\"%s\",\"items\":%s%s}",
+             "\"failed\":%d,\"errno\":0,\"last_error\":\"%s\",\"items\":%s%s,"
+             "\"done\":%llu,\"total\":%llu,\"cur_source\":\"%s\"}",
              state, B.count, B.next, B.ok, B.fail,
              B.last_err[0] ? le : "",
              B.items[0] ? B.items : "[]",
-             (B.items[0] && B.items[strlen(B.items) - 1] != ']') ? "]" : "");
+             (B.items[0] && B.items[strlen(B.items) - 1] != ']') ? "]" : "",
+             (unsigned long long)B.cur_done, (unsigned long long)B.cur_total,
+             B.cur_src);
     pthread_mutex_unlock(&B.mx);
+    return 1;
+}
+
+/* ---------- وضعیت patch و fmget (نخ دانلود فعال نیست؛ پاسخ صادقانه‌ی idle) ---------- */
+static struct {
+    pthread_mutex_t mx;
+    int patch_cancel_req;
+    long patch_started_ms;
+    int fmget_cancel_req;
+    uint64_t fm_done, fm_total;
+    long fm_started_ms;
+} PX = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, 0 };
+
+void onix_patch_request_cancel(void)
+{
+    pthread_mutex_lock(&PX.mx);
+    PX.patch_cancel_req = 1;
+    pthread_mutex_unlock(&PX.mx);
+}
+
+void onix_fmget_request_cancel(void)
+{
+    pthread_mutex_lock(&PX.mx);
+    PX.fmget_cancel_req = 1;
+    pthread_mutex_unlock(&PX.mx);
+}
+
+void onix_fmget_set_progress(uint64_t done, uint64_t total)
+{
+    pthread_mutex_lock(&PX.mx);
+    if (!PX.fm_started_ms) PX.fm_started_ms = onix_now_ms();
+    PX.fm_done = done;
+    PX.fm_total = total;
+    pthread_mutex_unlock(&PX.mx);
+}
+
+int onix_fmget_progress_cb(uint64_t done, uint64_t total, const char *stage, void *u)
+{
+    (void)stage; (void)u;
+    onix_fmget_set_progress(done, total);
+    pthread_mutex_lock(&PX.mx);
+    int c = PX.fmget_cancel_req;
+    pthread_mutex_unlock(&PX.mx);
+    return c ? 0 : 1;
+}
+
+int onix_fmget_status_json(char *out, size_t cap)
+{
+    pthread_mutex_lock(&PX.mx);
+    long el = PX.fm_started_ms ? (onix_now_ms() - PX.fm_started_ms) : 0;
+    char st[16];
+    snprintf(st, sizeof(st), "%s", PX.fmget_cancel_req ? "cancelled" : "idle");
+    int n = snprintf(out, cap,
+        "{\"ok\":true,\"state\":\"%s\",\"done\":%llu,\"total\":%llu,\"elapsed_ms\":%ld,\"error\":\"\",\"log\":[],\"log_ts\":0}",
+        st, (unsigned long long)PX.fm_done, (unsigned long long)PX.fm_total, el);
+    pthread_mutex_unlock(&PX.mx);
+    return n > 0;
+}
+
+int onix_patch_status_json(char *out, size_t cap)
+{
+    /* patch واقعی هنوز در دست نیست (زنجیره‌ی اختصاصی) — وضعیت صادقانه‌ی idle/error */
+    pthread_mutex_lock(&PX.mx);
+    int cancelled = PX.patch_cancel_req;
+    pthread_mutex_unlock(&PX.mx);
+    if (cancelled)
+        snprintf(out, cap,
+            "{\"ok\":true,\"state\":\"error\",\"done\":0,\"total\":0,\"error\":\"cancelled\",\"log\":[],\"log_ts\":0}");
+    else
+        snprintf(out, cap,
+            "{\"ok\":true,\"state\":\"idle\",\"done\":0,\"total\":0,\"error\":\"\",\"log\":[],\"log_ts\":0}");
     return 1;
 }
 
 /* نقطه‌ی ورودی: 1 یعنی پاسخ داده شد */
 int onix_api_engine(onix_req_t *req)
 {
+    if (!strcmp(req->path, "/api/dlcbuild")) {
+        handle_dlcbuild(req);
+        return 1;
+    }
     if (!strcmp(req->path, "/api/build") || !strcmp(req->path, "/api/xconv") ||
-        !strcmp(req->path, "/api/convert") || !strcmp(req->path, "/api/dlcbuild")) {
+        !strcmp(req->path, "/api/convert")) {
         handle_build(req);
         return 1;
     }
@@ -780,6 +1146,10 @@ int onix_api_engine(onix_req_t *req)
                 return 1;
             }
             B.running = 1;
+            B.cancel_req = 0;
+            B.finished_ms = 0;
+            B.cur_src[0] = 0;
+            B.cur_done = B.cur_total = 0;
             B.count = count;
             B.next = 0;
             B.ok = 0;
@@ -811,15 +1181,33 @@ int onix_api_engine(onix_req_t *req)
         onix_send_json(req, 200, jb);
         return 1;
     }
+    if (!strcmp(req->path, "/api/fs/archive/batch/cancel")) {
+        onix_batch_cancel();
+        onix_send_json(req, 200, "{\"ok\":true}");
+        return 1;
+    }
     if (!strcmp(req->path, "/api/lz4runtime") || !strcmp(req->path, "/api/lz4trace")) {
         onix_send_json(req, 200,
             "{\"ok\":true,\"engine\":\"lz4+zstd real implementation\",\"lz4\":\"1.10.0\",\"zstd\":\"1.5.7\","
             "\"formats\":[\"ONIXLZP1\",\"ONIXZSP1\"],\"ready\":true}");
         return 1;
     }
-    if (!strcmp(req->path, "/api/fs/dlstatus") || !strcmp(req->path, "/api/fmgetstatus") ||
-        !strcmp(req->path, "/api/patchstatus")) {
-        onix_send_json(req, 200, "{\"ok\":true,\"state\":\"idle\",\"progress\":0}");
+    if (!strcmp(req->path, "/api/fmgetstatus")) {
+        static char pb[4096];
+        onix_fmget_status_json(pb, sizeof(pb));
+        onix_send_json(req, 200, pb);
+        return 1;
+    }
+    if (!strcmp(req->path, "/api/patchstatus")) {
+        static char pb[4096];
+        onix_patch_status_json(pb, sizeof(pb));
+        onix_send_json(req, 200, pb);
+        return 1;
+    }
+    if (!strcmp(req->path, "/api/fs/dlstatus")) {
+        static char pb[4096];
+        onix_dl_status_json(pb, sizeof(pb));
+        onix_send_json(req, 200, pb);
         return 1;
     }
     if (!strcmp(req->path, "/api/patch")) {

@@ -169,9 +169,9 @@ void onix_api_dispatch(onix_req_t *req)
 
     /* ---------- وضعیت موتور ---------- */
     if (!strcmp(req->path, "/api/status")) {
-        onix_send_json(req, 200,
-            "{\"ok\":true,\"state\":\"idle\",\"percent\":0,\"stage\":\"\","
-            "\"kind\":\"\",\"result\":\"\",\"pkg\":\"\",\"elapsed_ms\":0}");
+        static char sbuf[65536];
+        onix_job_status_json(sbuf, sizeof(sbuf));
+        onix_send_json(req, 200, sbuf);
         return;
     }
 
@@ -296,13 +296,47 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/fs/job")) {
-        /* وضعیت زنده‌ی batch ناهمگام (دور ۳) — idle اگر کاری نبوده */
-        char jb[9400];
-        onix_batch_job_json(jb, sizeof(jb));
-        onix_send_json(req, 200, jb);
+        /* وضعیت زنده: عملیات فایل‌منیجر اولویت دارد، بعد batch، بعد job موتور */
+        static char jb[65536];
+        if (onix_fsjob_running()) {
+            if (onix_fsjob_json(jb, sizeof(jb))) { onix_send_json(req, 200, jb); return; }
+        }
+        if (onix_batch_running()) {
+            onix_batch_job_json(jb, sizeof(jb));
+            onix_send_json(req, 200, jb);
+            return;
+        }
+        if (onix_job_running()) {
+            static char sj[65536];
+            onix_job_status_json(sj, sizeof(sj));
+            onix_send_json(req, 200, sj);
+            return;
+        }
+        /* جدیدترین فعالیت تمام‌شده برنده است (batch بعد از unzip نباید
+         * توسط fsjob قدیمی سایه شود و برعکس) */
+        {
+            long f_fin = onix_fsjob_last_ms();
+            long b_fin = onix_batch_last_ms();
+            if (f_fin > 0 && f_fin >= b_fin) {
+                if (onix_fsjob_json(jb, sizeof(jb))) { onix_send_json(req, 200, jb); return; }
+            }
+            if (b_fin > 0) {
+                onix_batch_job_json(jb, sizeof(jb));
+                onix_send_json(req, 200, jb);
+                return;
+            }
+            if (f_fin > 0) {
+                if (onix_fsjob_json(jb, sizeof(jb))) { onix_send_json(req, 200, jb); return; }
+            }
+        }
+        onix_send_json(req, 200,
+            "{\"ok\":true,\"state\":\"idle\",\"done\":0,\"total\":0,\"op\":\"\",\"error\":\"\"}");
         return;
     }
     if (!strcmp(req->path, "/api/fs/cancel")) {
+        onix_batch_cancel();
+        onix_job_control("cancel", buf, sizeof(buf));
+        onix_fsjob_cancel();
         onix_send_json(req, 200, "{\"ok\":true}");
         return;
     }
@@ -355,15 +389,19 @@ void onix_api_dispatch(onix_req_t *req)
         char path[2048] = "";
         onix_form_param(req->body, "path", path, sizeof(path));
         if (!path[0]) { onix_send_error(req, 400, "invalid path"); return; }
-        char err[256];
-        if (onix_platform_install_pkg(path, err, sizeof(err)))
-            onix_send_json(req, 200, "{\"ok\":true}");
-        else
-            onix_send_error(req, 501, err);
+        int id = onix_install_enqueue(path);
+        if (id >= 0) {
+            snprintf(buf, sizeof(buf), "{\"ok\":true,\"id\":%d}", id);
+            onix_send_json(req, 200, buf);
+        } else {
+            onix_send_error(req, 500, "install queue full");
+        }
         return;
     }
     if (!strcmp(req->path, "/api/fs/installs")) {
-        onix_send_json(req, 200, "{\"ok\":true,\"items\":[]}");
+        static char ibuf[65536];
+        onix_installs_json(ibuf, sizeof(ibuf));
+        onix_send_json(req, 200, ibuf);
         return;
     }
 
@@ -381,23 +419,98 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
 
-    /* ---------- به‌روزرسانی ---------- */
-    if (!strcmp(req->path, "/api/update")) {
-        onix_send_json(req, 200, "{\"ok\":true,\"new\":false}");
+    /* ---------- به‌روزرسانی + autoload (update.c) ---------- */
+    if (onix_api_update(req)) return;
+
+    /* ---------- کش آیکون (imgcache) ---------- */
+    if (!strcmp(req->path, "/api/imgcache")) {
+        uint64_t nf = 0, nb = 0;
+        onix_imgcache_stats(&nf, &nb);
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"files\":%llu,\"bytes\":%llu}",
+                 (unsigned long long)nf, (unsigned long long)nb);
+        onix_send_json(req, 200, buf);
         return;
     }
-    if (!strcmp(req->path, "/api/update/dismiss")) {
-        /* Dismissal is a UI preference only; no updater action is implied. */
-        onix_send_json(req, 200, "{\"ok\":true}");
+    if (!strcmp(req->path, "/api/imgcache/clear")) {
+        uint64_t freed = onix_imgcache_clear();
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"freed\":%llu}", (unsigned long long)freed);
+        onix_send_json(req, 200, buf);
         return;
     }
-    if (!strcmp(req->path, "/api/update/apply") ||
-        !strcmp(req->path, "/api/update/local") ||
-        !strcmp(req->path, "/api/update/feed")) {
-        onix_send_error(req, 501, "update service is not implemented in this build");
+    if (!strcmp(req->path, "/api/imgcache/drop")) {
+        char p[2048] = "";
+        onix_qparam(req->query, "path", p, sizeof(p));
+        if (!p[0]) onix_form_param(req->body, "path", p, sizeof(p));
+        int dropped = onix_imgcache_drop(p);
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"dropped\":%d}", dropped);
+        onix_send_json(req, 200, buf);
         return;
     }
 
+    /* ---------- کش resume (ژورنال کارهای نیمه‌تمام) ---------- */
+    if (!strcmp(req->path, "/api/resumecache")) {
+        uint64_t nb = 0; int nj = 0;
+        onix_resume_cache_stats(&nb, &nj);
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"bytes\":%llu,\"jobs\":%d}",
+                 (unsigned long long)nb, nj);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/resumecache/clear")) {
+        uint64_t freed = 0;
+        int rc = onix_resume_cache_clear(&freed);
+        if (rc < 0) { onix_send_error(req, 409, "a job is running"); return; }
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"freed\":%llu}", (unsigned long long)freed);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/resumeinfo")) {
+        static char rb[131072];
+        char source[2048] = "", kind[32] = "";
+        onix_qparam(req->query, "source", source, sizeof(source));
+        if (!source[0]) onix_qparam(req->query, "path", source, sizeof(source));
+        if (!source[0]) onix_form_param(req->body, "source", source, sizeof(source));
+        onix_qparam(req->query, "kind", kind, sizeof(kind));
+        if (!kind[0]) onix_form_param(req->body, "kind", kind, sizeof(kind));
+        onix_resume_info_json(source, kind, rb, sizeof(rb));
+        onix_send_json(req, 200, rb);
+        return;
+    }
+    if (!strcmp(req->path, "/api/resumelatest")) {
+        static char rb[131072];
+        char kind[32] = "";
+        onix_qparam(req->query, "kind", kind, sizeof(kind));
+        if (!kind[0]) onix_form_param(req->body, "kind", kind, sizeof(kind));
+        onix_resume_latest_json(kind, rb, sizeof(rb));
+        onix_send_json(req, 200, rb);
+        return;
+    }
+    if (!strcmp(req->path, "/api/resumedrop")) {
+        char source[2048] = "", kind[32] = "";
+        onix_qparam(req->query, "source", source, sizeof(source));
+        if (!source[0]) onix_form_param(req->body, "source", source, sizeof(source));
+        if (!source[0]) onix_qparam(req->query, "path", source, sizeof(source));
+        onix_qparam(req->query, "kind", kind, sizeof(kind));
+        if (!kind[0]) onix_form_param(req->body, "kind", kind, sizeof(kind));
+        int dropped = onix_resume_drop(source, kind);
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"dropped\":%d}", dropped);
+        onix_send_json(req, 200, buf);
+        return;
+    }
+
+    /* ---------- کنترل job (لغو/مکث واقعی روی پیشرفت موتورها) ---------- */
+    if (!strcmp(req->path, "/api/cancel") || !strcmp(req->path, "/api/hold") ||
+        !strcmp(req->path, "/api/unhold") || !strcmp(req->path, "/api/logclear")) {
+        char err[256] = "";
+        const char *what = !strcmp(req->path, "/api/hold") ? "hold"
+                         : !strcmp(req->path, "/api/unhold") ? "unhold"
+                         : !strcmp(req->path, "/api/logclear") ? "logclear" : "cancel";
+        if (onix_job_control(what, err, sizeof(err)) == 0)
+            onix_send_json(req, 200, "{\"ok\":true}");
+        else
+            onix_send_error(req, 409, err);
+        return;
+    }
     /* ---------- کنترل‌های عمومی ---------- */
     if (!strcmp(req->path, "/api/shutdown") || !strcmp(req->path, "/api/control/quit")) {
         onix_send_json(req, 200, "{\"ok\":true}");
@@ -406,27 +519,24 @@ void onix_api_dispatch(onix_req_t *req)
         onix_log("shutdown requested via API — exiting");
         exit(0);
     }
-    if (!strcmp(req->path, "/api/hold") || !strcmp(req->path, "/api/unhold") ||
-        !strcmp(req->path, "/api/cancel") || !strcmp(req->path, "/api/logclear") ||
-        !strcmp(req->path, "/api/patchcancel") ||
-        !strcmp(req->path, "/api/imgcache/clear") || !strcmp(req->path, "/api/imgcache/drop") ||
-        !strcmp(req->path, "/api/resumecache/clear") || !strcmp(req->path, "/api/resumedrop") ||
-        !strcmp(req->path, "/api/imgcache") || !strcmp(req->path, "/api/resumecache") ||
-        !strcmp(req->path, "/api/fs/installs")) {
-        onix_send_error(req, 501, "endpoint is not implemented in this build");
+    if (!strcmp(req->path, "/api/patchcancel")) {
+        onix_patch_request_cancel();
+        onix_send_json(req, 200, "{\"ok\":true}");
         return;
     }
     /* File-transfer cancellation endpoints are intentionally outside this change. */
-    if (!strcmp(req->path, "/api/fmgetcancel") || !strcmp(req->path, "/api/fs/cancel")) {
+    if (!strcmp(req->path, "/api/fmgetcancel")) {
+        onix_dl_request_cancel();
+        onix_fmget_request_cancel();
+        onix_send_json(req, 200, "{\"ok\":true}");
+        return;
+    }
+    if (!strcmp(req->path, "/api/fs/cancel")) {
         onix_send_json(req, 200, "{\"ok\":true}");
         return;
     }
 
     /* ---------- موتورهای واقعی (api_eng.c) ---------- */
-    if (!strcmp(req->path, "/api/fs/installs")) {
-        onix_send_json(req, 200, "{\"ok\":true,\"items\":[]}");
-        return;
-    }
     if (onix_api_engine(req)) return;
     if (onix_api_extra(req)) return;
 

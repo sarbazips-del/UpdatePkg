@@ -15,7 +15,7 @@ echo "hello onix" > "$TMPD/fsroot/file1.txt"
 echo "outside secret" > "$OUTD/secret.txt"
 ln -s "$OUTD" "$TMPD/fsroot/outside-link"
 
-./onix-hub-host > "$TMPD/server.log" 2>&1 &
+ONIX_AL_Y2JB="$TMPD/y2jb" ONIX_AL_PM="$TMPD/pmgr" ./onix-hub-host > "$TMPD/server.log" 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$TMPD" "$OUTD"' EXIT
 sleep 1
@@ -55,8 +55,8 @@ if [ -n "$NONLOCAL_IP" ]; then
 else
   echo "FAIL  cannot determine non-loopback test address"; FAIL=$((FAIL+1))
 fi
-check "unsupported update apply reports 501" '501' -o /dev/null -w '%{http_code}' "$BASE/api/update/apply"
-check "unsupported hold reports 501" '501' -o /dev/null -w '%{http_code}' "$BASE/api/hold"
+check "update apply با GET رد می‌شود (405)" '405' -o /dev/null -w '%{http_code}' "$BASE/api/update/apply"
+check "hold with no running job reports 409" '409' -o /dev/null -w '%{http_code}' -X POST "$BASE/api/hold"
 
 # Start a second instance on the occupied base port. It must fall forward and
 # /api/system must report the port that was actually bound.
@@ -311,6 +311,277 @@ else
 fi
 kill "$SRV_FAIL" 2>/dev/null || true
 wait "$SRV_FAIL" 2>/dev/null || true
+
+
+# ── وضعیت زنده‌ی job: hold/unhold/cancel واقعی روی build طولانی ──
+# exfat build یک فایل بزرگ چند ثانیه طول می‌کشد؛ در این مدت status زنده،
+# hold (توقف واقعی + held_safe) و cancel باید اثر واقعی داشته باشند.
+echo "== live job status / hold / cancel =="
+mkdir -p "$TMPD/bigsrc"
+# فایل ۲.۵GiB از صفر: exfat با ~1GB/s حدود 2.5 ثانیه طول می‌کشد تا
+# پنجره‌ی کافی برای hold/unhold/cancel داشته باشیم (sparse ساخته می‌شود
+# ولی موتور exfat آن را بایت‌به‌بایت می‌نویسد)
+dd if=/dev/zero of="$TMPD/bigsrc/big.bin" bs=1M count=2560 status=none 2>/dev/null \
+  || dd if=/dev/zero of="$TMPD/bigsrc/big.bin" bs=1048576 count=2560 2>/dev/null
+check "status آخرین job قبلی را نگه می‌دارد" '"kind":"unpack"' "$BASE/api/status"
+
+curl -s -m 30 -X POST "$BASE/api/build" \
+  --data-urlencode "source=$TMPD/bigsrc" \
+  --data-urlencode "out=$TMPD/big-out" \
+  --data-urlencode "format=exfat" \
+  --data-urlencode "ccache=1" > "$TMPD/build-resp.json" 2>/dev/null &
+BUILD_PID=$!
+sleep 0.25
+ST1=$(curl -s -m 5 "$BASE/api/status")
+if grep -q '"state":"running"' <<<"$ST1"; then
+  echo "PASS  status حین build در حال اجرا است"; PASS=$((PASS+1))
+else
+  echo "FAIL  status حین build — got: ${ST1:0:160}"; FAIL=$((FAIL+1))
+fi
+if grep -q '"kind":"exfat"' <<<"$ST1"; then
+  echo "PASS  status kind درست است"; PASS=$((PASS+1))
+else
+  echo "FAIL  status kind — got: ${ST1:0:160}"; FAIL=$((FAIL+1))
+fi
+# hold: مکث واقعی — percent باید در دو نمونه‌گیری ثابت بماند
+curl -s -m 5 -X POST "$BASE/api/hold" > /dev/null
+sleep 0.25
+HELD=$(curl -s -m 5 "$BASE/api/status")
+P1=$(sed -n 's/.*"percent":\([0-9]*\).*/\1/p' <<<"$HELD")
+sleep 0.5
+HELD2=$(curl -s -m 5 "$BASE/api/status")
+P2=$(sed -n 's/.*"percent":\([0-9]*\).*/\1/p' <<<"$HELD2")
+if grep -q '"held":true' <<<"$HELD2" && [ "$P1" = "$P2" ]; then
+  echo "PASS  hold واقعاً متوقف می‌کند (percent ثابت $P1)"; PASS=$((PASS+1))
+else
+  echo "FAIL  hold اثر توقف ندارد — P1=$P1 P2=$P2 held2=${HELD2:0:140}"; FAIL=$((FAIL+1))
+fi
+if grep -q '"held_safe":true' <<<"$HELD2"; then
+  echo "PASS  held_safe در نقطه‌ی امن true است"; PASS=$((PASS+1))
+else
+  echo "FAIL  held_safe — got: ${HELD2:0:140}"; FAIL=$((FAIL+1))
+fi
+# unhold: ادامه
+curl -s -m 5 -X POST "$BASE/api/unhold" > /dev/null
+sleep 0.15
+UNH=$(curl -s -m 5 "$BASE/api/status")
+if grep -q '"held":false' <<<"$UNH"; then
+  echo "PASS  unhold ادامه می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  unhold — got: ${UNH:0:140}"; FAIL=$((FAIL+1))
+fi
+# cancel: build باید با خطای cancelled برگردد و خروجی نیمه‌کاره پاک شود
+curl -s -m 5 -X POST "$BASE/api/cancel" > /dev/null
+wait $BUILD_PID 2>/dev/null
+BRESP=$(cat "$TMPD/build-resp.json")
+if grep -q 'cancelled' <<<"$BRESP"; then
+  echo "PASS  cancel build را با خطای cancelled متوقف می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  cancel پاسخ build: ${BRESP:0:140}"; FAIL=$((FAIL+1))
+fi
+if [ ! -e "$TMPD/big-out" ]; then
+  echo "PASS  خروجی نیمه‌کاره‌ی exfat پس از cancel پاک شد"; PASS=$((PASS+1))
+else
+  echo "FAIL  خروجی نیمه‌کاره پس از cancel باقی ماند"; FAIL=$((FAIL+1))
+fi
+ST2=$(curl -s -m 5 "$BASE/api/status")
+if grep -q '"state":"error"' <<<"$ST2" && grep -q '"error_code":60' <<<"$ST2"; then
+  echo "PASS  status پس از cancel خطای 60 (CANCELLED) دارد"; PASS=$((PASS+1))
+else
+  echo "FAIL  status پس از cancel — got: ${ST2:0:160}"; FAIL=$((FAIL+1))
+fi
+# ژورنال resume: build قطع‌شده باید پیشنهاد resume بدهد
+check "resumeinfo پس از cancel وجود دارد" '"exists":true' "$BASE/api/resumeinfo?kind=build&source=$TMPD/bigsrc"
+check "resumeinfo jobraw دارد" '"jobraw":"' "$BASE/api/resumeinfo?kind=build&source=$TMPD/bigsrc"
+check "resumecache یک job می‌شمارد" '"jobs":1' "$BASE/api/resumecache"
+check "resumedrop ژورنال را حذف می‌کند" '"dropped":1' -X POST "$BASE/api/resumedrop?kind=build&source=$TMPD/bigsrc"
+check "resumeinfo پس از drop خالی است" '"exists":false' "$BASE/api/resumeinfo?kind=build&source=$TMPD/bigsrc"
+check "resumelatest خالی" '"exists":false' "$BASE/api/resumelatest?kind=build"
+check "imgcache در ابتدا خالی" '"files":0' "$BASE/api/imgcache"
+
+# ── صف نصب: POST /api/install صف واقعی می‌سازد و GET وضعیت را می‌دهد ──
+echo "== install queue =="
+# یک PKG معتبر از تست‌های قبلی در TMPD هست؛ اگر نبود بساز
+PKG_FOR_INSTALL=$(find "$TMPD" -name '*.pkg' -type f 2>/dev/null | head -1)
+if [ -n "$PKG_FOR_INSTALL" ]; then
+  check "install صف می‌سازد" '"id":' -X POST "$BASE/api/install" -d "path=$PKG_FOR_INSTALL"
+  for _ in $(seq 1 25); do
+    INST=$(curl -s -m 5 "$BASE/api/fs/installs")
+    if grep -q '"state":"done"' <<<"$INST" || grep -q '"state":"error"' <<<"$INST"; then break; fi
+    sleep 0.2
+  done
+  if grep -q '"tasks":\[' <<<"$INST" && grep -q '"path":"' <<<"$INST"; then
+    echo "PASS  installs وضعیت task را با مسیر گزارش می‌کند"; PASS=$((PASS+1))
+  else
+    echo "FAIL  installs — got: ${INST:0:160}"; FAIL=$((FAIL+1))
+  fi
+else
+  echo "FAIL  installs: هیچ PKG آزمایشی یافت نشد"; FAIL=$((FAIL+1))
+fi
+check "dlstatus فیلدهای seq/sent/active دارد" '"seq":' "$BASE/api/fs/dlstatus"
+check "fmgetstatus پاسخ می‌دهد" '"state":' "$BASE/api/fmgetstatus"
+check "patchstatus پاسخ صادقانه می‌دهد" '"state":"idle"' "$BASE/api/patchstatus"
+
+
+# ── dlcbuild: ساخت PKG جدا برای هر DLC + info.dlc + imgcache ──
+echo "== dlc build / info.dlc / imgcache =="
+mkdir -p "$TMPD/game/sce_sys" "$TMPD/game/dlc1/sce_sys" "$TMPD/game/dlc2/sce_sys"
+printf '{"titleName":"Test Game","contentId":"UP0000-TEST00001_00-GAME000000000001","titleId":"TEST00001","contentVersion":"01.00","defaultLanguage":"en-US"}' > "$TMPD/game/sce_sys/param.json"
+printf '{"titleName":"DLC One","contentId":"UP0000-TEST00001_00-DLC10000000000001","titleId":"TEST00001","contentVersion":"01.00","defaultLanguage":"en-US"}' > "$TMPD/game/dlc1/sce_sys/param.json"
+printf '{"titleName":"DLC Two","contentId":"UP0000-TEST00001_00-DLC20000000000001","titleId":"TEST00001","contentVersion":"01.00","defaultLanguage":"en-US"}' > "$TMPD/game/dlc2/sce_sys/param.json"
+echo "dlc1 payload data" > "$TMPD/game/dlc1/data.bin"
+printf '\211PNG\r\n\032\nfake-icon-bytes-for-cache-test' > "$TMPD/game/dlc1/sce_sys/icon0.png"
+# dlc2 فقط param.json دارد → rights-only (data=false)
+echo "game payload" > "$TMPD/game/main.bin"
+INFO=$(curl -s -m 5 "$BASE/api/info?path=$TMPD/game")
+if grep -q '"id":"UP0000-TEST00001_00-DLC10000000000001","data":true' <<<"$INFO"; then
+  echo "PASS  info.dlc، DLC داده‌دار را با data=true لیست می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  info.dlc — got: ${INFO:0:200}"; FAIL=$((FAIL+1))
+fi
+if grep -q '"id":"UP0000-TEST00001_00-DLC20000000000001","data":false' <<<"$INFO"; then
+  echo "PASS  info.dlc، DLC بدون داده را با data=false لیست می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  info.dlc rights — got: ${INFO:0:200}"; FAIL=$((FAIL+1))
+fi
+DLC_RESP=$(curl -s -m 30 -X POST "$BASE/api/dlcbuild" \
+  --data-urlencode "source=$TMPD/game" --data-urlencode "out=$TMPD/dlc-out")
+if grep -q '"built":2' <<<"$DLC_RESP" && grep -q '"failed":0' <<<"$DLC_RESP"; then
+  echo "PASS  dlcbuild هر دو DLC را ساخت"; PASS=$((PASS+1))
+else
+  echo "FAIL  dlcbuild — got: ${DLC_RESP:0:200}"; FAIL=$((FAIL+1))
+fi
+if [ -f "$TMPD/dlc-out/dlc1.pkg" ] && [ -f "$TMPD/dlc-out/dlc2.pkg" ]; then
+  echo "PASS  فایل‌های PKG جدا ساخته شدند"; PASS=$((PASS+1))
+else
+  echo "FAIL  خروجی dlcbuild ناقص: $(ls "$TMPD/dlc-out" 2>/dev/null)"; FAIL=$((FAIL+1))
+fi
+if grep -q '"engine":"pkg"' <<<"$(curl -s -m 5 "$BASE/api/pkginfo?path=$TMPD/dlc-out/dlc1.pkg")" || \
+   curl -s -m 5 "$BASE/api/pkginfo?path=$TMPD/dlc-out/dlc1.pkg" | grep -q '"ok":true'; then
+  echo "PASS  PKG ساخته‌شده‌ی DLC معتبر است"; PASS=$((PASS+1))
+else
+  echo "FAIL  pkginfo روی DLC خروجی"; FAIL=$((FAIL+1))
+fi
+ST_DLC=$(curl -s -m 5 "$BASE/api/status")
+if grep -q 'DLC packages: 2 built, 0 failed' <<<"$ST_DLC"; then
+  echo "PASS  status.result خطوط DLC را دارد (قرارداد render)"; PASS=$((PASS+1))
+else
+  echo "FAIL  status.result برای dlc — got: ${ST_DLC:0:200}"; FAIL=$((FAIL+1))
+fi
+# بار دوم: هر دو SKIP
+DLC_RESP2=$(curl -s -m 30 -X POST "$BASE/api/dlcbuild" \
+  --data-urlencode "source=$TMPD/game" --data-urlencode "out=$TMPD/dlc-out")
+if grep -q '"skipped":2' <<<"$DLC_RESP2"; then
+  echo "PASS  dlcbuild دوم همه را SKIP می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  dlcbuild skip — got: ${DLC_RESP2:0:200}"; FAIL=$((FAIL+1))
+fi
+# imgcache: آیکون PKG دوبار → یک فایل در کش
+curl -s -m 10 -o /dev/null "$BASE/api/fs/pkgicon?path=$TMPD/dlc-out/dlc1.pkg"
+IC1=$(curl -s -m 5 "$BASE/api/imgcache")
+curl -s -m 10 -o /dev/null "$BASE/api/fs/pkgicon?path=$TMPD/dlc-out/dlc1.pkg"
+IC2=$(curl -s -m 5 "$BASE/api/imgcache")
+if grep -q '"files":1' <<<"$IC2"; then
+  echo "PASS  imgcache آیکون را کش می‌کند (files=1)"; PASS=$((PASS+1))
+else
+  echo "FAIL  imgcache — IC1=$IC1 IC2=$IC2"; FAIL=$((FAIL+1))
+fi
+check "imgcache/drop حذف می‌کند" '"dropped":1' -X POST "$BASE/api/imgcache/drop?path=$TMPD/dlc-out/dlc1.pkg"
+check "imgcache پس از drop خالی" '"files":0' "$BASE/api/imgcache"
+
+
+# ── سرویس آپدیت: feed/dismiss/local/apply/http + autoload ──
+echo "== update service + autoload =="
+UPD0=$(curl -s -m 5 "$BASE/api/update")
+if grep -q '"currentName":"v18"' <<<"$UPD0" && grep -q '"available":false' <<<"$UPD0" && grep -q '"maxDismiss":' <<<"$UPD0"; then
+  echo "PASS  /api/update فیلدهای GUI را دارد (قبل از feed)"; PASS=$((PASS+1))
+else
+  echo "FAIL  /api/update — got: ${UPD0:0:200}"; FAIL=$((FAIL+1))
+fi
+FEED19='{"version":19,"name":"v19","notes":{"en":"Release nineteen"},"url":"https://example.invalid/onix-hub.elf","app_url":"https://example.invalid/PPSA01959.zip","sha256":"00","size":12.5}'
+curl -s -m 5 -X POST "$BASE/api/update/feed" -H "Content-Type: text/plain" -d "$FEED19" > /dev/null
+UPD1=$(curl -s -m 5 "$BASE/api/update")
+if grep -q '"available":true' <<<"$UPD1" && grep -q '"latest":19' <<<"$UPD1" && grep -q '"notesL":{"en":"Release nineteen"}' <<<"$UPD1"; then
+  echo "PASS  feed v19 آپدیت را available می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  feed v19 — got: ${UPD1:0:220}"; FAIL=$((FAIL+1))
+fi
+curl -s -m 5 -X POST "$BASE/api/update/dismiss" > /dev/null
+curl -s -m 5 -X POST "$BASE/api/update/dismiss" > /dev/null
+curl -s -m 5 -X POST "$BASE/api/update/dismiss" > /dev/null
+UPD2=$(curl -s -m 5 "$BASE/api/update")
+if grep -q '"dismissed":3' <<<"$UPD2" && grep -q '"forced":true' <<<"$UPD2"; then
+  echo "PASS  پس از ۳ dismiss آپدیت forced می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  dismiss/forced — got: ${UPD2:0:220}"; FAIL=$((FAIL+1))
+fi
+check "dismiss چهارم (forced) با 409 رد می‌شود" '409' -o /dev/null -w '%{http_code}' -X POST "$BASE/api/update/dismiss"
+# apply با https: خطای صادقانه‌ی TLS (این بیلد TLS ندارد)
+check "apply روی https خطای TLS می‌دهد" 'no TLS' -X POST "$BASE/api/update/apply"
+
+# autoload: پوشه‌ی Y2JB ساخته شود، ELF کپی شود و خط در autoload.txt بیاید
+mkdir -p "$TMPD/y2jb"
+printf 'FAKEELF-AUTOLOAD-SOURCE' > "$TMPD/data/onix-hub.elf"
+AL1=$(curl -s -m 5 -X POST "$BASE/api/autoload?target=1")
+if grep -q '"ok":true' <<<"$AL1" && [ -f "$TMPD/y2jb/onix-hub.elf" ] && grep -qx 'onix-hub.elf' "$TMPD/y2jb/autoload.txt" 2>/dev/null; then
+  echo "PASS  autoload ELF را کپی و در autoload.txt ثبت می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  autoload install — got: $AL1"; FAIL=$((FAIL+1))
+fi
+AL2=$(curl -s -m 5 -X POST "$BASE/api/autoload?target=1")
+if grep -q '"code":1' <<<"$AL2"; then
+  echo "PASS  autoload دوم code=1 (از قبل هست) می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  autoload already — got: $AL2"; FAIL=$((FAIL+1))
+fi
+check "autoload هدف اشتباه code=-1" '"code":-1' -X POST "$BASE/api/autoload?target=9"
+UPD3=$(curl -s -m 5 "$BASE/api/update")
+if grep -q '"alInstalled":1' <<<"$UPD3" && grep -q '"alTargets":1' <<<"$UPD3"; then
+  echo "PASS  وضعیت autoload در /api/update دیده می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  autoload status — got: ${UPD3:0:220}"; FAIL=$((FAIL+1))
+fi
+
+# مسیر محلی (مرورگر آپلود کرده): فایل جعلی ELF با هش درست در فید v20
+mkdir -p "$TMPD/updserve"
+printf 'FAKE-ELF-V20-CONTENT-0123456789' > "$TMPD/updserve/fake.elf"
+FAKE_SHA=$(sha256sum "$TMPD/updserve/fake.elf" | awk '{print $1}')
+UPORT=$((PORT + 77))
+python3 -m http.server "$UPORT" --bind 127.0.0.1 --directory "$TMPD/updserve" > /dev/null 2>&1 &
+UPDSRV_PID=$!
+sleep 0.5
+FEED20="{\"version\":20,\"name\":\"v20\",\"notes\":{\"en\":\"Twenty\"},\"url\":\"http://127.0.0.1:$UPORT/fake.elf\",\"sha256\":\"$FAKE_SHA\",\"size\":0.1}"
+curl -s -m 5 -X POST "$BASE/api/update/feed" -H "Content-Type: text/plain" -d "$FEED20" > /dev/null
+UPD4=$(curl -s -m 5 "$BASE/api/update")
+if grep -q '"available":true' <<<"$UPD4" && grep -q '"dismissed":0' <<<"$UPD4"; then
+  echo "PASS  feed v20 شمارنده‌ی dismiss را reset می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  feed v20 — got: ${UPD4:0:220}"; FAIL=$((FAIL+1))
+fi
+# آپلود مرورگری + local
+curl -s -m 5 -X POST "$BASE/api/fs/upload?path=$TMPD/data/onix-hub.elf.new" --data-binary @"$TMPD/updserve/fake.elf" > /dev/null
+LOC=$(curl -s -m 5 -X POST "$BASE/api/update/local")
+UPD5=$(curl -s -m 5 "$BASE/api/update")
+if grep -q '"state":5' <<<"$LOC" && grep -q '"state":5' <<<"$UPD5"; then
+  echo "PASS  update/local محلّی را تأیید و ready می‌کند"; PASS=$((PASS+1))
+else
+  echo "FAIL  update/local — LOC=$LOC UPD=${UPD5:0:160}"; FAIL=$((FAIL+1))
+fi
+# دانلود کنسولی http: فایل staged را پاک کن و apply بزن
+rm -f "$TMPD/data/onix-hub.elf.new"
+APPLY=$(curl -s -m 5 -X POST "$BASE/api/update/apply")
+UPD6=""
+for _ in $(seq 1 30); do
+  UPD6=$(curl -s -m 5 "$BASE/api/update")
+  if grep -q '"state":5' <<<"$UPD6"; then break; fi
+  sleep 0.3
+done
+if grep -q '"state":5' <<<"$UPD6" && [ -f "$TMPD/data/onix-hub.elf.new" ]; then
+  echo "PASS  apply کنسولی http دانلود و state=5 می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  apply http — APPLY=$APPLY UPD=${UPD6:0:160}"; FAIL=$((FAIL+1))
+fi
+kill "$UPDSRV_PID" 2>/dev/null || true
 
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"

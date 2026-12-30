@@ -87,6 +87,66 @@ int onix_send_errc(onix_req_t *req, int http, int ecode, const char *earg, const
     return onix_send_json(req, http, buf);
 }
 
+/* ---------- وضعیت دانلودها (dlstatus) ---------- */
+typedef struct {
+    pthread_mutex_t mx;
+    uint64_t seq;
+    uint64_t sent;
+    int active;
+    int cancel_req;
+} dl_t;
+static dl_t DL = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0 };
+
+int onix_dl_status_json(char *out, size_t cap)
+{
+    pthread_mutex_lock(&DL.mx);
+    int n = snprintf(out, cap,
+        "{\"ok\":true,\"seq\":%llu,\"sent\":%llu,\"active\":%d}",
+        (unsigned long long)DL.seq, (unsigned long long)DL.sent, DL.active);
+    pthread_mutex_unlock(&DL.mx);
+    return n > 0;
+}
+
+void onix_dl_request_cancel(void)
+{
+    pthread_mutex_lock(&DL.mx);
+    DL.cancel_req = 1;
+    pthread_mutex_unlock(&DL.mx);
+}
+
+static void dl_begin(void)
+{
+    pthread_mutex_lock(&DL.mx);
+    DL.seq++;
+    DL.sent = 0;
+    DL.active++;
+    DL.cancel_req = 0;
+    pthread_mutex_unlock(&DL.mx);
+}
+
+static void dl_add(uint64_t n)
+{
+    pthread_mutex_lock(&DL.mx);
+    DL.sent += n;
+    pthread_mutex_unlock(&DL.mx);
+}
+
+static int dl_cancelled(void)
+{
+    pthread_mutex_lock(&DL.mx);
+    int c = DL.cancel_req;
+    pthread_mutex_unlock(&DL.mx);
+    return c;
+}
+
+static void dl_end(void)
+{
+    pthread_mutex_lock(&DL.mx);
+    if (DL.active > 0) DL.active--;
+    DL.cancel_req = 0;
+    pthread_mutex_unlock(&DL.mx);
+}
+
 /* دانلود فایل با پشتیبانی Range ساده (برای /api/fmget) */
 void onix_send_file(onix_req_t *req, const char *path)
 {
@@ -108,11 +168,19 @@ void onix_send_file(onix_req_t *req, const char *path)
         onix_mime(path), (long long)st.st_size,
         strrchr(path, '/') ? strrchr(path, '/') + 1 : path);
     if (send(req->fd, hdr, (size_t)hl, 0) < 0) { fclose(f); return; }
+    dl_begin();
     char buf[65536];
     size_t n;
+    uint64_t sent_total = 0;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        if (send(req->fd, buf, n, 0) <= 0) break;
+        if (dl_cancelled()) break;
+        ssize_t w = send(req->fd, buf, n, 0);
+        if (w <= 0) break;
+        dl_add((uint64_t)w);
+        sent_total += (uint64_t)w;
+        onix_fmget_set_progress(sent_total, (uint64_t)st.st_size);
     }
+    dl_end();
     fclose(f);
 }
 

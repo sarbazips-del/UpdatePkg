@@ -134,10 +134,39 @@ static void send_inline(onix_req_t *req, const char *path, const char *ctype)
 /* استخراج آیکون PKG (sce_sys/icon0.png) به بافر — از eng_pkg_extract استفاده نمی‌کنیم
  * چون سنگین است؛ آیکون را از فهرست/استخراج هدفمند می‌کشیم. اینجا: استخراج کامل به
  * پوشه‌ی موقت و خواندن icon0.png — ساده و درست. */
+/* کپی بایت‌به‌بایت کوچک (برای انتقال آیکون از کش به مسیر موقت) */
+static int copy_bytes_local(const char *src, const char *dst)
+{
+    FILE *a = fopen(src, "rb");
+    if (!a) return 0;
+    FILE *b = fopen(dst, "wb");
+    if (!b) { fclose(a); return 0; }
+    char buf[65536];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), a)) > 0)
+        if (fwrite(buf, 1, n, b) != n) { ok = 0; break; }
+    fclose(a);
+    fclose(b);
+    return ok;
+}
+
 static int pkg_extract_icon(const char *pkg_path, char *out, size_t outcap)
 {
     char tmp[2048], err[256];
     snprintf(tmp, sizeof(tmp), "%s/.pkicon_%d", onix_data_dir(), (int)getpid());
+    onix_mkdirs(onix_data_dir());
+
+    /* کش آیکون: اگر قبلاً استخراج شده، کپی موقت از کش بساز (فراخوان unlink می‌کند) */
+    char cached[2200];
+    if (onix_imgcache_find(pkg_path, cached, sizeof(cached))) {
+        const char *dot = strrchr(cached, '.');
+        const char *ext = (dot && dot[1]) ? dot : ".img";
+        snprintf(out, outcap, "%s/icon%s", tmp, ext);
+        onix_mkdirs(tmp);
+        if (copy_bytes_local(cached, out)) return 1;
+    }
+
     if (!eng_pkg_extract(pkg_path, tmp, "", NULL, NULL, err, sizeof(err))) return 0;
     static const char *cands[] = { "sce_sys/icon0.png", "sce_sys/icon0.dds", NULL };
     int found = 0;
@@ -146,6 +175,8 @@ static int pkg_extract_icon(const char *pkg_path, char *out, size_t outcap)
         struct stat st;
         if (stat(out, &st) == 0) { found = 1; break; }
     }
+    /* در کش ذخیره کن تا دفعات بعد استخراج کامل لازم نباشد */
+    if (found) onix_imgcache_store(pkg_path, out);
     return found;   /* فایل موقت توسط فراخوان بعد از سرو پاک می‌شود */
 }
 
@@ -402,7 +433,7 @@ int onix_api_extra(onix_req_t *req)
         /* دور ۳: کارت کامل بازی برای PKG و ایمیج پک‌شده (قرارداد GUI: image/titleId/
          * version/contentId/defaultLang/pack/dlc). پک: sce_sys خام می‌ماند (pack.c)
          * → param.json مستقیم خوانده می‌شود. */
-        char extra[900];
+        char extra[16384];
         size_t xn = 0;
         extra[0] = 0;
         if (!strcmp(kind, "pkg")) {
@@ -454,9 +485,39 @@ int onix_api_extra(onix_req_t *req)
                          kind, e2, e3, e4);
             }
         }
-        /* dlc: آرایه‌ی خالی وقتی قابل استخراج نیست [صادقانه — GUI قبول می‌کند] */
-        if (extra[0]) snprintf(extra + strlen(extra), sizeof(extra) - strlen(extra), ",\"dlc\":[]");
-        char jb[1400];
+        /* dlc: اسکن واقعی زیردایرکتوری‌های DLC (job.c) برای پوشه‌های بازی؛
+         * برای PKG/پک آرایه‌ی خالی (DLC داخل بازی است، نه کنار آن) */
+        {
+            static char dlcbuf[8192];
+            dlcbuf[0] = 0;
+            int appended = 0;
+            if (S_ISDIR(st.st_mode)) {
+                static char dpaths[16][2048], dids[16][160];
+                static int ddatas[16];
+                int nd = onix_dlc_list(path, dpaths, dids, ddatas, 16);
+                if (nd > 0) {
+                    size_t doff = 0;
+                    doff += (size_t)snprintf(dlcbuf + doff, sizeof(dlcbuf) - doff, ",\"dlc\":[");
+                    for (int i = 0; i < nd; i++) {
+                        char ie[400], pe2[4300];
+                        onix_json_escape(dids[i], ie, sizeof(ie));
+                        onix_json_escape(dpaths[i], pe2, sizeof(pe2));
+                        doff += (size_t)snprintf(dlcbuf + doff, sizeof(dlcbuf) - doff,
+                            "%s{\"id\":\"%s\",\"data\":%s,\"path\":\"%s\"}",
+                            i ? "," : "", ie, ddatas[i] ? "true" : "false", pe2);
+                        if (doff >= sizeof(dlcbuf) - 64) break;
+                    }
+                    snprintf(dlcbuf + doff, sizeof(dlcbuf) - doff, "]");
+                    appended = 1;
+                }
+            }
+            if (appended) {
+                snprintf(extra + strlen(extra), sizeof(extra) - strlen(extra), "%s", dlcbuf);
+            } else if (extra[0]) {
+                snprintf(extra + strlen(extra), sizeof(extra) - strlen(extra), ",\"dlc\":[]");
+            }
+        }
+        static char jb[32768];
         snprintf(jb, sizeof(jb),
                  "{\"ok\":true,\"title\":\"%s\",\"kind\":\"%s\",\"size\":%llu,"
                  "\"archive\":%s,\"arcBytes\":%llu,\"files\":%llu%s}",
@@ -549,11 +610,6 @@ int onix_api_extra(onix_req_t *req)
 
     /* /api/autoload?target= — بارگذاری خودکار (دانلود/نصب آپدیت) — روی PS5؛
      * این بازسازی آپدیت شبکه‌ای ندارد → پاسخ صادقانه با ساختار مورد انتظار GUI */
-    if (!strcmp(req->path, "/api/autoload")) {
-        onix_send_json(req, 200,
-            "{\"ok\":false,\"code\":-1,\"msg\":\"autoload needs the original update chain (not reconstructed)\"}");
-        return 1;
-    }
 
     /* /api/dirs — مسیر قدیمی/سازگار: فهرست روت‌ها */
     if (!strcmp(req->path, "/api/dirs")) {

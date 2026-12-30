@@ -184,3 +184,137 @@ long onix_now_ms(void)
     gettimeofday(&tv, NULL);
     return (long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
+
+/* ---------- استخراج حداقلی مقادیر JSON (برای update feed و ژورنال resume) ---------- */
+
+/* رمزگشایی یک رشته‌ی JSON در *pp (فرض: **pp == '"')؛ اشاره‌گر را بعد از رشته می‌برد */
+static int json_parse_string(const char **pp, char *out, size_t cap)
+{
+    const char *p = *pp;
+    size_t o = 0;
+    if (!p || *p != '"') return 0;
+    p++;
+    while (*p && *p != '"') {
+        unsigned char c = (unsigned char)*p;
+        if (c == '\\' && p[1]) {
+            p++;
+            char e = *p;
+            if (e == 'n') { if (o + 1 < cap) out[o++] = '\n'; }
+            else if (e == 'r') { if (o + 1 < cap) out[o++] = '\r'; }
+            else if (e == 't') { if (o + 1 < cap) out[o++] = '\t'; }
+            else if (e == 'b') { if (o + 1 < cap) out[o++] = '\b'; }
+            else if (e == 'f') { if (o + 1 < cap) out[o++] = '\f'; }
+            else if (e == 'u' && p[1] && p[2] && p[3] && p[4]) {
+                unsigned cp = 0;
+                for (int i = 1; i <= 4; i++) {
+                    char h = p[i];
+                    cp <<= 4;
+                    if (h >= '0' && h <= '9') cp |= (unsigned)(h - '0');
+                    else if (h >= 'a' && h <= 'f') cp |= (unsigned)(h - 'a' + 10);
+                    else if (h >= 'A' && h <= 'F') cp |= (unsigned)(h - 'A' + 10);
+                }
+                p += 4;
+                /* surrogate pair ساده */
+                if (cp >= 0xD800 && cp <= 0xDBFF && p[1] == '\\' && p[2] == 'u') {
+                    unsigned lo = 0;
+                    for (int i = 3; i <= 6; i++) {
+                        char h = p[i];
+                        lo <<= 4;
+                        if (h >= '0' && h <= '9') lo |= (unsigned)(h - '0');
+                        else if (h >= 'a' && h <= 'f') lo |= (unsigned)(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') lo |= (unsigned)(h - 'A' + 10);
+                    }
+                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        p += 6;
+                    }
+                }
+                if (cp < 0x80) { if (o + 1 < cap) out[o++] = (char)cp; }
+                else if (cp < 0x800) {
+                    if (o + 2 < cap) { out[o++] = (char)(0xC0 | (cp >> 6)); out[o++] = (char)(0x80 | (cp & 0x3F)); }
+                } else if (cp < 0x10000) {
+                    if (o + 3 < cap) {
+                        out[o++] = (char)(0xE0 | (cp >> 12));
+                        out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                        out[o++] = (char)(0x80 | (cp & 0x3F));
+                    }
+                } else {
+                    if (o + 4 < cap) {
+                        out[o++] = (char)(0xF0 | (cp >> 18));
+                        out[o++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                        out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                        out[o++] = (char)(0x80 | (cp & 0x3F));
+                    }
+                }
+            }
+            else if (o + 1 < cap) out[o++] = e;   /* \" \\ \/ و بقیه عیناً */
+            p++;
+            continue;
+        }
+        if (o + 1 < cap) out[o++] = (char)c;
+        p++;
+    }
+    if (*p == '"') p++;
+    if (cap) out[o] = 0;
+    *pp = p;
+    return 1;
+}
+
+static const char *json_find_value(const char *js, const char *key)
+{
+    /* جستجوی "key" با عبور از رشته‌های قبلی (برای پرهیز از تطابق داخل مقدارها) */
+    const char *p = js;
+    char pat[128];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    size_t pl = strlen(pat);
+    while (*p) {
+        if (*p == '"') {
+            if (!strncmp(p, pat, pl)) {
+                const char *q = p + pl;
+                while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') q++;
+                if (*q == ':') {
+                    q++;
+                    while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') q++;
+                    return q;
+                }
+                return NULL;
+            }
+            /* رد شدن از یک رشته‌ی کامل */
+            char tmp[4];
+            const char *r = p;
+            json_parse_string(&r, tmp, sizeof(tmp));
+            p = r;
+            continue;
+        }
+        p++;
+    }
+    return NULL;
+}
+
+int onix_json_get_str(const char *js, const char *key, char *out, size_t cap)
+{
+    if (!js || !key) { if (cap) out[0] = 0; return 0; }
+    const char *v = json_find_value(js, key);
+    if (!v || *v != '"') { if (cap) out[0] = 0; return 0; }
+    return json_parse_string(&v, out, cap);
+}
+
+long onix_json_get_num(const char *js, const char *key, long dflt)
+{
+    if (!js || !key) return dflt;
+    const char *v = json_find_value(js, key);
+    if (!v) return dflt;
+    char *end = NULL;
+    long n = strtol(v, &end, 10);
+    return end != v ? n : dflt;
+}
+
+double onix_json_get_dnum(const char *js, const char *key, double dflt)
+{
+    if (!js || !key) return dflt;
+    const char *v = json_find_value(js, key);
+    if (!v) return dflt;
+    char *end = NULL;
+    double n = strtod(v, &end);
+    return end != v ? n : dflt;
+}
