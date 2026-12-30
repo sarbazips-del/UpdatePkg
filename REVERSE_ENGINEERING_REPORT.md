@@ -28,6 +28,7 @@
   `82d7c31a197a238a0d20b0d69fb16cb2649daa460536948f795c63e11502c7c7`.
 
 اعداد نهایی تست (بخش ۱۲): **UNIT PASS=41 FAIL=0** · **SMOKE PASS=215 FAIL=0** (عادی و ASan+UBSan، صفر گزارش).
+PR #8 روی `main` مرج شد و ریلیز **`v18-rebuilt.1`** منتشر گردید (بخش ۱۸).
 
 ## 2. مشخصات فایل‌های مرجع و وضعیت دریافت
 
@@ -152,7 +153,8 @@ GetAllResponseHeaders/DeleteRequest/DeleteTemplate) و لینک `-lSceSsl` در 
 |---|---|
 | host (`make host`) | ✅ موفق |
 | unit (`make unit`) | ✅ موفق — PASS=41 (بخش ۱۲) |
-| PS5 (`rm -rf build && make ps5`) | ✅ موفق — `onix-hub.elf` ‏**9,184,592 B**، sha256 `82d7c31a197a238a0d20b0d69fb16cb2649daa460536948f795c63e11502c7c7`، ‏`EI_OSABI=9` |
+| PS5 محلی (`rm -rf build && make ps5`، Zig fallback) | ✅ موفق — `onix-hub.elf` ‏**9,184,592 B**، sha256 `82d7c31a197a238a0d20b0d69fb16cb2649daa460536948f795c63e11502c7c7`، ‏`EI_OSABI=9` |
+| PS5 در CI/ریلیز (clang-18 واقعی + prospero) | ✅ موفق — **3,707,848 B**، sha256 `d29b917b841679686c20cdff9947547cf98b41e1c7ca42b96fbf5ba92899a9ab` (digest دارایی در API گیت‌هاب؛ تفاوت اندازه با بیلد Zig عمدتاً اطلاعات دیباگ/سیمبل است، سورس یکی است) |
 | ایمپورت‌های SceHttp2 در ELF | ✅ حاضر (`nm -D`: CreateTemplate/CreateRequestWithURL/DeleteRequest/DeleteTemplate/GetAllResponseHeaders/GetStatusCode/Init/ReadData و …) |
 | CI روی هر کامیت این مأموریت | ✅ ۸ اجرای متوالی موفق (بخش ۱۷) |
 
@@ -214,6 +216,8 @@ make ps5                                   # onix-hub.elf
 - ایتراسیون ۶ — `75be0acb1ce02bc3bfc739350f7aaeb0eb065794`: https://github.com/sarbazips-del/UpdatePkg/commit/75be0acb1ce02bc3bfc739350f7aaeb0eb065794
 - ایتراسیون ۷ — `a98a778bf11d0594cecbee977a829c1d57e92a2f`: https://github.com/sarbazips-del/UpdatePkg/commit/a98a778bf11d0594cecbee977a829c1d57e92a2f
 - ایتراسیون ۸ — `46f203252e14b44e1f5ac0086489b36984b16a54`: https://github.com/sarbazips-del/UpdatePkg/commit/46f203252e14b44e1f5ac0086489b36984b16a54
+- ایتراسیون ۹ (گزارش) — `e8d5da5`: https://github.com/sarbazips-del/UpdatePkg/commit/e8d5da5
+- مرج PR #8 روی `main` — `0cf48d898fb9f970a8217ba604323f8b951c1c63`: https://github.com/sarbazips-del/UpdatePkg/commit/0cf48d898fb9f970a8217ba604323f8b951c1c63
 
 ## 17. لینک گردش‌کارها (CI)
 
@@ -227,9 +231,20 @@ make ps5                                   # onix-hub.elf
 - https://github.com/sarbazips-del/UpdatePkg/actions/runs/52796198819 (75be0ac)
 - https://github.com/sarbazips-del/UpdatePkg/actions/runs/52796783715 (a98a778)
 - https://github.com/sarbazips-del/UpdatePkg/actions/runs/52796910475 (46f2032)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52797562400 (e8d5da5، گزارش)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52798068193 (0cf48d8، روی main پس از مرج)
+- https://github.com/sarbazips-del/UpdatePkg/actions/runs/52798526811 (0cf48d8، تگ v18-rebuilt.1 — build و release موفق)
 
 ## 18. لینک انتشار
 
-انتشار (release) پس از سبز شدن CI روی `main` و با تگ `v*` از گردش‌کار خود ریپو ساخته می‌شود؛
-لینک آن در کامیت مستنداتِ پس از انتشار روی `main` همین‌جا ثبت خواهد شد. تا پیش از merge شدن PR #8
-هیچ ریلیزی منتشر نشده است (انتشار فقط از بیلد واقعاً موفق — سیاست مأموریت).
+**ریلیز منتشر شد:** https://github.com/sarbazips-del/UpdatePkg/releases/tag/v18-rebuilt.1
+
+- تگ `v18-rebuilt.1` روی کامیت مرج `0cf48d898fb9f970a8217ba604323f8b951c1c63` (ادغام PR #8 روی `main`).
+- گردش‌کار تگ (اجرا 52798526811): هر دو job ‏`build` و `release` موفق؛ CI روی `main` پس از مرج هم سبز بود (52798068193).
+- دارایی‌ها (طبق متادیتای API گیت‌هاب — دانلود مستقیم در این محیط به‌خاطر بلاک TLS روی
+  `release-assets.githubusercontent.com` ممکن نشد، همان محدودیت بخش ۲):
+  - `onix-hub.elf` — **3,707,848 B** — sha256:`d29b917b841679686c20cdff9947547cf98b41e1c7ca42b96fbf5ba92899a9ab`
+  - `SHA256SUMS` — 79 B — sha256:`629d8b23a23aafcab9e2195ac5fff910cd0a3c61bc6302d0a6a4f0860a258a2a`
+
+انتشار فقط از بیلد واقعاً موفق CI انجام شد (سیاست مأموریت). تفاوت اندازه‌ی این ELF با بیلد محلی Zig
+(بخش ۱۱) از زنجیره‌ابزار متفاوت است (clang-18/prospero در CI در برابر Zig fallback لوکال)، نه از سورس.
