@@ -1156,6 +1156,20 @@ else
   echo "FAIL  error-path fs/misc alive=$ALIVE"; FAIL=$((FAIL+1))
 fi
 
+
+# ── ایتراسیون ۸: robustness پروتکل HTTP — درخواست بد نباید سرور را بخواباند ──
+echo "== malformed HTTP robustness (iter8) =="
+( exec 3<>/dev/tcp/127.0.0.1/$PORT; printf 'NOTHTTP GARBAGE\r\n\r\n' >&3; sleep 0.3; exec 3>&- 3<&- ) 2>/dev/null
+BIG=$(head -c 100000 /dev/zero | tr '\0' 'A')
+( exec 3<>/dev/tcp/127.0.0.1/$PORT; printf 'GET / HTTP/1.1\r\nHost: x\r\nX-Big: %s\r\n\r\n' "$BIG" >&3; sleep 0.3; exec 3>&- 3<&- ) 2>/dev/null
+( exec 3<>/dev/tcp/127.0.0.1/$PORT; printf 'GET /%s HTTP/1.1\r\n\r\n' "$BIG" >&3; sleep 0.3; exec 3>&- 3<&- ) 2>/dev/null
+CODE=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "$BASE/api/fs/ls?path=$TMPD")
+if [ "$CODE" = 200 ]; then
+  echo "PASS  سرور پس از درخواست‌های HTTP بدشکل/حجیم زنده و پاسخگو می‌ماند"; PASS=$((PASS+1))
+else
+  echo "FAIL  malformed HTTP — alive check HTTP $CODE"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }
