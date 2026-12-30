@@ -3,7 +3,7 @@
 **Target:** Onix Hub v18 for PS5 (title `PPSA01959`, payload `onix-hub.elf`)
 **This tree:** a from-scratch, buildable reconstruction that reproduces the
 reference server's HTTP API, its image/archive engines and its update flow,
-verified by a 164-check smoke suite on host and a structurally valid PS5 ELF.
+verified by a 175-check smoke suite on host and a structurally valid PS5 ELF.
 
 ---
 
@@ -88,9 +88,17 @@ update (feed/apply/local/dismiss), autoload, dlstatus/fmgetstatus/
 patchstatus shapes, fs/cancel, fmgetcancel.
 
 **Honest non-implementations (documented, not faked):**
-- `/api/patch` → 501. The reference applies delta patches through a
-  proprietary trusted chain (keys/format not reproduced). Mapping works;
-  application does not pretend to.
+- `/api/patch` is **real at content level**: async worker extracts the
+  image (dir/ZIP/RAR/PKG/exFAT), classifies each patch file against the
+  image listing (exact archive-root prefix, suffix-vote prefix,
+  by-basename fallback; same `/api/patchmap` core), applies
+  replace/add (or dry-run counts, `strict`/`exact` gates), rebuilds the
+  image in its original kind, and probes/verifies the result unless
+  `noverify`. `/api/patchstatus` reports the same live counters/log the
+  GUI polls; cancel works. What is **not** reproduced is the reference's
+  proprietary frame-level delta chain (trusted keys/format) — inputs
+  carrying `repack`/`lih` parameters are logged as ignored, never
+  silently faked.
 - Oodle compression (`comp=oodle`, `kraken` level): validated (−4..9) and
   echoed with an explicit `note`, but not applied — Oodle SDK is proprietary.
   LZ4/ZSTD are applied for real.
@@ -158,8 +166,8 @@ the multi-MB generated GUI blob must be compiled at `-O0` (zig cc segfaults
 at `-O2` on it); locale ctype macros pull `_ThreadRuneLocale` TLS — payload
 code avoids them (ASCII-only casing in `fpt_hash`).
 
-**Current PS5 artifact:** 9,071,232 B, ELF64 x86-64, OSABI FreeBSD (9),
-PIE, sha256 `bfd76509953ca376cd3be98ad4de8e0df00d9f3a41e3ed27b5768ab9e0b58512`.
+**Current PS5 artifact:** 9,138,896 B, ELF64 x86-64, OSABI FreeBSD (9),
+PIE, sha256 `401d58dc5a7bf9d3d779a7392da006e32d49263ab62f2c79883584ebc0a7a901`.
 Reference (feed): 12,758,744 B, sha256 `a7d72676…77768` — *not obtained.*
 Hardware execution is **unproven** (no PS5 available in the sandbox);
 structural properties (headers, imports, entry) were verified with
@@ -167,7 +175,7 @@ readelf/nm.
 
 ## 9. Verification
 
-- `make host && bash tools/smoke_test.sh` → **PASS=164 FAIL=0**, covering:
+- `make host && bash tools/smoke_test.sh` → **PASS=175 FAIL=0**, covering:
   GUI byte-exact serving; pairing (incl. LAN unauth rules, notify-failure
   paths, second-instance port fallback); settings validation (chunks,
   32-char passcode); engine round-trips (exFAT/PKG/LZ4/ZSTD/ZIP/RAR, CRC
@@ -176,7 +184,11 @@ readelf/nm.
   resume journal lifecycle); DLC build + SKIP on re-run; imgcache hit/drop;
   install queue; update feed/dismiss/forced/local/console-http-apply/
   autoload; patchmap exact/prefix/exFAT; playgo mask; lz4trace counts;
-  symlink-escape and outside-root upload rejections.
+  **real patch apply** (dry-run counts, no-touch guarantee, dir
+  replace+add, auto-prefix, exFAT rebuild with verify, patchcancel);
+  **corruption robustness** (truncated exFAT / garbage / broken-ZIP
+  inputs get clean errors and the server stays alive); symlink-escape
+  and outside-root upload rejections.
 - Crypto vectors: `sha256("abc")=ba7816bf…20015ad`,
   `sha256("")=e3b0c442…f4c8595`, `sha3-256("abc")=3a985da7…11431532`.
 
@@ -187,8 +199,9 @@ readelf/nm.
 2. AMPR container not reproduced (proprietary); replaced by documented
    ONIXLZP1/ONIXZSP1 which round-trips with itself only.
 3. Oodle Kraken/Mermaid/Leviathan not reproduced (validated + noted only).
-4. Delta-patch application not reproduced (proprietary chain/keys);
-   patch *mapping* is real.
+4. The reference's proprietary frame-level delta-patch chain
+   (trusted keys/format) is not reproduced; content-level patching
+   (extract → classify → replace/add → rebuild → verify) is real.
 5. No TLS stack: update console-download is http-only; https gets an honest
    error and the browser path is used.
 6. NTFS reader, UFS2/FFPKG image support: not reproduced.
@@ -204,5 +217,5 @@ readelf/nm.
 pip install --break-system-packages -r requirements-build.txt   # pycryptodome (GUI blob)
 pip install --break-system-packages ziglang                      # PS5 fallback toolchain
 make sdk && make ps5                                             # -> onix-hub.elf
-make host && bash tools/smoke_test.sh                            # -> PASS=164 FAIL=0
+make host && bash tools/smoke_test.sh                            # -> PASS=175 FAIL=0
 ```

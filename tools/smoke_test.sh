@@ -655,6 +655,95 @@ else
 fi
 check "lz4trace روی غیرپک خطا می‌دهد" 'not an ONIX' -X POST "$BASE/api/lz4trace" -d "action=info&path=$TMPD/pm-img"
 
+
+# ── patch واقعی: dry-run، اعمال روی پوشه و exFAT، prefix خودکار ──
+echo "== patch (real apply) =="
+mkdir -p "$TMPD/pt-img/sub" "$TMPD/pt-patch/sub"
+printf 'A' > "$TMPD/pt-img/a.txt"; printf 'B' > "$TMPD/pt-img/sub/b.txt"; printf 'K' > "$TMPD/pt-img/keep.txt"
+printf 'A2' > "$TMPD/pt-patch/a.txt"; printf 'B' > "$TMPD/pt-patch/sub/b.txt"; printf 'N' > "$TMPD/pt-patch/new.txt"
+patch_poll() {
+  local st=""
+  for _ in $(seq 1 60); do
+    st=$(curl -s -m 5 "$BASE/api/patchstatus")
+    case "$st" in '"state":"running"'*) sleep 0.2 ;; *) break ;; esac
+  done
+  echo "$st"
+}
+curl -s -m 5 -X POST "$BASE/api/patch" --data-urlencode "image=$TMPD/pt-img" \
+  --data-urlencode "patch=$TMPD/pt-patch" --data-urlencode "dry=1" \
+  --data-urlencode "addroot=1" --data-urlencode "force=1" > /dev/null
+PS1=$(patch_poll)
+if grep -q '"state":"done"' <<<"$PS1" && grep -q '"replaced":1' <<<"$PS1" && \
+   grep -q '"added":1' <<<"$PS1" && grep -q '"unchanged":1' <<<"$PS1" && grep -q '"dry":true' <<<"$PS1"; then
+  echo "PASS  patch dry-run شمارش درست می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  patch dry — got: ${PS1:0:240}"; FAIL=$((FAIL+1))
+fi
+if [ "$(cat "$TMPD/pt-img/a.txt")" = "A" ]; then
+  echo "PASS  dry-run چیزی را تغییر نمی‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  dry-run ایمیج را تغییر داد"; FAIL=$((FAIL+1))
+fi
+curl -s -m 5 -X POST "$BASE/api/patch" --data-urlencode "image=$TMPD/pt-img" \
+  --data-urlencode "patch=$TMPD/pt-patch" --data-urlencode "dry=0" \
+  --data-urlencode "addroot=1" --data-urlencode "force=1" \
+  --data-urlencode "out=$TMPD/pt-out" > /dev/null
+PS2=$(patch_poll)
+if grep -q '"state":"done"' <<<"$PS2" && [ "$(cat "$TMPD/pt-out/a.txt" 2>/dev/null)" = "A2" ] && \
+   [ "$(cat "$TMPD/pt-out/new.txt" 2>/dev/null)" = "N" ] && [ "$(cat "$TMPD/pt-out/keep.txt" 2>/dev/null)" = "K" ]; then
+  echo "PASS  patch اعمال واقعی روی پوشه (replace+add+keep)"; PASS=$((PASS+1))
+else
+  echo "FAIL  patch apply — got: ${PS2:0:240} out: $(ls "$TMPD/pt-out" 2>/dev/null)"; FAIL=$((FAIL+1))
+fi
+# prefix خودکار: فایل patch در ریشه → داخل sub ایمیج
+mkdir -p "$TMPD/pt-patch3"
+printf 'B9' > "$TMPD/pt-patch3/b.txt"
+curl -s -m 5 -X POST "$BASE/api/patch" --data-urlencode "image=$TMPD/pt-img" \
+  --data-urlencode "patch=$TMPD/pt-patch3" --data-urlencode "dry=0" \
+  --data-urlencode "addroot=1" --data-urlencode "force=1" \
+  --data-urlencode "out=$TMPD/pt-out3" > /dev/null
+PS3=$(patch_poll)
+if grep -q '"replaced":1' <<<"$PS3" && [ "$(cat "$TMPD/pt-out3/sub/b.txt" 2>/dev/null)" = "B9" ]; then
+  echo "PASS  patch prefix خودکار (sub) درست اعمال می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  patch prefix — got: ${PS3:0:240}"; FAIL=$((FAIL+1))
+fi
+# patch روی ایمیج exFAT واقعی
+curl -s -m 20 -X POST "$BASE/api/build" --data-urlencode "source=$TMPD/pt-img" \
+  --data-urlencode "out=$TMPD/pt-img.exfat" --data-urlencode "format=exfat" > /dev/null
+curl -s -m 5 -X POST "$BASE/api/patch" --data-urlencode "image=$TMPD/pt-img.exfat" \
+  --data-urlencode "patch=$TMPD/pt-patch3" --data-urlencode "dry=0" \
+  --data-urlencode "addroot=1" --data-urlencode "force=1" \
+  --data-urlencode "out=$TMPD/pt-out.exfat" > /dev/null
+PS4=$(patch_poll)
+II=$(curl -s -m 5 "$BASE/api/imginfo?path=$TMPD/pt-out.exfat")
+if grep -q '"state":"done"' <<<"$PS4" && grep -q '"verified":true' <<<"$PS4" && grep -q '"exfat"' <<<"$II"; then
+  echo "PASS  patch روی exFAT با verify انجام می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  patch exfat — PS=${PS4:0:200} II=${II:0:120}"; FAIL=$((FAIL+1))
+fi
+check "patchcancel بدون اجرا ok است" '"ok":true' -X POST "$BASE/api/patchcancel"
+
+# ── استحکام در برابر ورودی خراب (نباید کرش کند) ──
+echo "== corruption robustness =="
+head -c 1000 "$TMPD/pt-img.exfat" > "$TMPD/trunc.exfat"
+printf 'GARBAGEBYTES-not-an-image-padding-padding' > "$TMPD/garbage.bin"
+printf 'PK\x03\x04broken-zip-content-here' > "$TMPD/broken.zip"
+C1=$(curl -s -m 10 "$BASE/api/pkginfo?path=$TMPD/trunc.exfat")
+C2=$(curl -s -m 10 -X POST "$BASE/api/unpack" --data-urlencode "source=$TMPD/garbage.bin" --data-urlencode "out=$TMPD/garbage-out")
+C3=$(curl -s -m 10 -X POST "$BASE/api/unpack" --data-urlencode "source=$TMPD/broken.zip" --data-urlencode "out=$TMPD/broken-out")
+C4=$(curl -s -m 10 -X POST "$BASE/api/unpack" --data-urlencode "source=$TMPD/trunc.exfat" --data-urlencode "out=$TMPD/trunc-out")
+ALIVE=$(curl -s -m 5 "$BASE/api/system")
+if grep -q '"app":"Onix Hub"' <<<"$ALIVE"; then
+  echo "PASS  سرور پس از ورودی‌های خراب زنده است"; PASS=$((PASS+1))
+else
+  echo "FAIL  سرور بعد از ورودی خراب مُرد"; FAIL=$((FAIL+1))
+fi
+if grep -q '"ok":false' <<<"$C1"; then echo "PASS  pkginfo روی فایل بریده خطای تمیز می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  pkginfo trunc — got: ${C1:0:120}"; FAIL=$((FAIL+1)); fi
+if grep -q '"ok":false' <<<"$C2"; then echo "PASS  unpack روی garbage خطای تمیز می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  unpack garbage — got: ${C2:0:120}"; FAIL=$((FAIL+1)); fi
+if grep -q '"ok":false' <<<"$C3"; then echo "PASS  unpack روی zip خراب خطای تمیز می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  unpack broken zip — got: ${C3:0:120}"; FAIL=$((FAIL+1)); fi
+if grep -q '"ok":false' <<<"$C4"; then echo "PASS  unpack روی exFAT بریده خطای تمیز می‌دهد"; PASS=$((PASS+1)); else echo "FAIL  unpack trunc — got: ${C4:0:120}"; FAIL=$((FAIL+1)); fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

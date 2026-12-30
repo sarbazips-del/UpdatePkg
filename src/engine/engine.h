@@ -58,6 +58,8 @@ int eng_exfat_list_json(const char *img_path, const char *inner_dir, char *buf, 
 int eng_exfat_extract(const char *img_path, const char *inner, const char *dst_path,
                       char *err, size_t errcap);
 int eng_exfat_probe(const char *img_path);
+int eng_exfat_extract_tree(const char *img_path, const char *dst_dir,
+                           eng_progress_cb cb, void *u, char *err, size_t errcap);
 
 /* ---------- pack.c (LZ4/ZSTD) ---------- */
 typedef enum { ENG_PACK_LZ4, ENG_PACK_ZSTD } eng_pack_kind;

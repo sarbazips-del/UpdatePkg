@@ -719,7 +719,7 @@ static void handle_unpack(onix_req_t *req)
             ok = eng_pkg_extract(src, dst, pass[0] ? pass : NULL, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "pkg");
         } else if (eng_exfat_probe(src)) {
-            ok = eng_exfat_extract(src, "", dst, err, sizeof(err)) >= 0;
+            ok = eng_exfat_extract_tree(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "exfat");
         } else {
             if (job_started) onix_job_finish(0, "unknown archive/image type", "", 22);
@@ -886,7 +886,7 @@ static int batch_extract_one(const char *src, const char *dst, const char *passw
         else if (m[0]=='R' && m[1]=='a') ok = eng_rar_extract_cb(src, dst, batch_cb, NULL, e2, e2cap);
         else if (m[0]==0x7F) ok = eng_pkg_extract(src, dst,
                 g_settings.passcode[0] ? g_settings.passcode : NULL, batch_cb, NULL, e2, e2cap);
-        else if (eng_exfat_probe(src)) ok = eng_exfat_extract(src, "", dst, e2, e2cap) >= 0;
+        else if (eng_exfat_probe(src)) ok = eng_exfat_extract_tree(src, dst, batch_cb, NULL, e2, e2cap);
         else { snprintf(e2, e2cap, "unrecognised archive format"); ok = 0; }
         /* password: موتورها رابطه‌ی رمز ندارند — شکستِ مرتبط با رمز را صادقانه توضیح بده */
         if (!ok && password && password[0] && strstr(e2, "encrypt")) {
@@ -1033,12 +1033,6 @@ static struct {
     long fm_started_ms;
 } PX = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, 0 };
 
-void onix_patch_request_cancel(void)
-{
-    pthread_mutex_lock(&PX.mx);
-    PX.patch_cancel_req = 1;
-    pthread_mutex_unlock(&PX.mx);
-}
 
 void onix_fmget_request_cancel(void)
 {
@@ -1079,20 +1073,6 @@ int onix_fmget_status_json(char *out, size_t cap)
     return n > 0;
 }
 
-int onix_patch_status_json(char *out, size_t cap)
-{
-    /* patch واقعی هنوز در دست نیست (زنجیره‌ی اختصاصی) — وضعیت صادقانه‌ی idle/error */
-    pthread_mutex_lock(&PX.mx);
-    int cancelled = PX.patch_cancel_req;
-    pthread_mutex_unlock(&PX.mx);
-    if (cancelled)
-        snprintf(out, cap,
-            "{\"ok\":true,\"state\":\"error\",\"done\":0,\"total\":0,\"error\":\"cancelled\",\"log\":[],\"log_ts\":0}");
-    else
-        snprintf(out, cap,
-            "{\"ok\":true,\"state\":\"idle\",\"done\":0,\"total\":0,\"error\":\"\",\"log\":[],\"log_ts\":0}");
-    return 1;
-}
 
 
 /* ── جمع‌آوری مسیرهای داخلی (برای patchmap) ── */
@@ -1271,8 +1251,169 @@ static const char *path_base(const char *p)
     return b ? b + 1 : p;
 }
 
-/* /api/patchmap?image=&patch=&flat=&arcroot= — نقشه‌ی نگاشت فایل‌های patch
- * به داخل image با فهرست‌برداری واقعی از هر دو طرف (اعمال patch جداست). */
+/* ── نگاشت patch (مشترک patchmap و patch) ── */
+typedef struct {
+    char prefix[1024];
+    int by_name, dir_found, ambiguous;
+    int matched, sampled;
+    char sample_patch[1024], sample_image[1024];
+} pmap_t;
+
+static void norm_arcroot(const char *in, char *out, size_t cap)
+{
+    const char *a = in ? in : "";
+    while (*a == '/') a++;
+    snprintf(out, cap, "%s", a);
+    size_t al = strlen(out);
+    while (al > 0 && out[al - 1] == '/') out[--al] = 0;
+}
+
+static void strip_arcroot(char *relp, const char *arc)
+{
+    size_t al = strlen(arc);
+    if (al && !strncmp(relp, arc, al) && relp[al] == '/')
+        memmove(relp, relp + al + 1, strlen(relp + al + 1) + 1);
+}
+
+/* مسیر هدف یک فایل patch با prefix معلوم (بدون by_name): خروجی در out */
+static void patch_target_rel(const char *pp, const char *arc, int flat,
+                             const char *prefix, char *out, size_t cap)
+{
+    char relp[1024];
+    snprintf(relp, sizeof(relp), "%s", pp);
+    strip_arcroot(relp, arc);
+    const char *use = flat ? path_base(relp) : relp;
+    if (prefix && prefix[0]) snprintf(out, cap, "%s/%s", prefix, use);
+    else snprintf(out, cap, "%s", use);
+}
+
+static void patchmap_compute(const pset_t *I, const pset_t *P, const char *arcroot_in,
+                             int flat, const char *explicit_prefix, int sample_cap,
+                             pmap_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    char arc[1024];
+    norm_arcroot(arcroot_in, arc, sizeof(arc));
+    int sampled = P->n < sample_cap ? P->n : sample_cap;
+    out->sampled = sampled;
+
+    if (explicit_prefix) {
+        snprintf(out->prefix, sizeof(out->prefix), "%s", explicit_prefix);
+        out->dir_found = 1;
+        for (int i = 0; i < sampled; i++) {
+            char target[2100];
+            patch_target_rel(P->v[i], arc, flat, out->prefix, target, sizeof(target));
+            if (pset_contains(I, target)) {
+                out->matched++;
+                if (!out->sample_patch[0]) {
+                    snprintf(out->sample_patch, sizeof(out->sample_patch), "%s", P->v[i]);
+                    snprintf(out->sample_image, sizeof(out->sample_image), "%s", target);
+                }
+            }
+        }
+        if (out->prefix[0]) {
+            out->dir_found = 0;
+            size_t bl = strlen(out->prefix);
+            for (int j = 0; j < I->n && !out->dir_found; j++)
+                if (!strncmp(I->v[j], out->prefix, bl) && I->v[j][bl] == '/') out->dir_found = 1;
+        }
+        return;
+    }
+
+    /* رأی‌گیری prefix با تطابق پسوندی روی نمونه */
+    typedef struct { char prefix[1024]; int votes; } vote_t;
+    vote_t *votes = (vote_t *)calloc(256, sizeof(vote_t));
+    int nvotes = 0;
+    if (!votes) return;
+    for (int i = 0; i < sampled; i++) {
+        const char *pp = P->v[i];
+        char relp[1024];
+        snprintf(relp, sizeof(relp), "%s", pp);
+        strip_arcroot(relp, arc);
+        const char *use = flat ? path_base(relp) : relp;
+        char suffix[1100];
+        snprintf(suffix, sizeof(suffix), "/%s", use);
+        size_t sl = strlen(suffix);
+        for (int j = 0; j < I->n; j++) {
+            const char *ip = I->v[j];
+            size_t il = strlen(ip);
+            const char *pre = NULL;
+            char prebuf[1024];
+            if (il >= sl && !strcmp(ip + il - sl, suffix)) {
+                size_t pl2 = il - sl;
+                if (pl2 >= sizeof(prebuf)) pl2 = sizeof(prebuf) - 1;
+                memcpy(prebuf, ip, pl2); prebuf[pl2] = 0;
+                pre = prebuf;
+            } else if (!strcmp(ip, use)) {
+                prebuf[0] = 0;
+                pre = prebuf;
+            }
+            if (!pre) continue;
+            int k;
+            for (k = 0; k < nvotes; k++)
+                if (!strcmp(votes[k].prefix, pre)) { votes[k].votes++; break; }
+            if (k == nvotes && nvotes < 256) {
+                snprintf(votes[nvotes].prefix, sizeof(votes[nvotes].prefix), "%s", pre);
+                votes[nvotes].votes = 1;
+                nvotes++;
+            }
+            if (!out->sample_patch[0]) {
+                snprintf(out->sample_patch, sizeof(out->sample_patch), "%s", pp);
+                snprintf(out->sample_image, sizeof(out->sample_image), "%s", ip);
+            }
+            if (flat) break;
+        }
+    }
+    int best_votes = 0, second_votes = 0;
+    for (int k = 0; k < nvotes; k++) {
+        if (votes[k].votes > best_votes) {
+            second_votes = best_votes;
+            best_votes = votes[k].votes;
+            snprintf(out->prefix, sizeof(out->prefix), "%s", votes[k].prefix);
+        } else if (votes[k].votes > second_votes) {
+            second_votes = votes[k].votes;
+        }
+    }
+    free(votes);
+    if (best_votes > 0 && second_votes == best_votes) out->ambiguous = 1;
+    out->dir_found = 1;
+
+    if (best_votes == 0) {
+        /* fallback: تطابق با basename در هر کجای image */
+        out->by_name = 1;
+        out->sample_patch[0] = 0;
+        for (int i = 0; i < sampled; i++) {
+            const char *bn = path_base(P->v[i]);
+            int hits = 0;
+            const char *hit = NULL;
+            for (int j = 0; j < I->n; j++)
+                if (!strcmp(path_base(I->v[j]), bn)) { hits++; hit = I->v[j]; }
+            if (hits > 0) {
+                out->matched++;
+                if (hits > 1) out->ambiguous = 1;
+                if (!out->sample_patch[0] && hit) {
+                    snprintf(out->sample_patch, sizeof(out->sample_patch), "%s", P->v[i]);
+                    snprintf(out->sample_image, sizeof(out->sample_image), "%s", hit);
+                }
+            }
+        }
+        return;
+    }
+
+    for (int i = 0; i < sampled; i++) {
+        char target[2100];
+        patch_target_rel(P->v[i], arc, flat, out->prefix, target, sizeof(target));
+        if (pset_contains(I, target)) out->matched++;
+    }
+    if (out->prefix[0]) {
+        out->dir_found = 0;
+        size_t bl = strlen(out->prefix);
+        for (int j = 0; j < I->n && !out->dir_found; j++)
+            if (!strncmp(I->v[j], out->prefix, bl) && I->v[j][bl] == '/') out->dir_found = 1;
+    }
+}
+
+/* /api/patchmap?image=&patch=&flat=&arcroot= — نقشه‌ی نگاشت (فهرست‌برداری واقعی) */
 static void handle_patchmap(onix_req_t *req)
 {
     char image[2048], patch[2048], flat[8], arcroot[1024];
@@ -1299,151 +1440,588 @@ static void handle_patchmap(onix_req_t *req)
         return;
     }
 
-    /* برداشتن arcroot از مسیرهای patch */
-    char arc[1024] = "";
-    {
-        const char *a = arcroot;
-        while (*a == '/') a++;
-        snprintf(arc, sizeof(arc), "%s", a);
-        size_t al = strlen(arc);
-        while (al > 0 && arc[al - 1] == '/') arc[--al] = 0;
-    }
-
-    int sampled = P.n < 128 ? P.n : 128;
-    /* رأی‌گیری prefix با تطابق پسوندی روی نمونه */
-    typedef struct { char prefix[1024]; int votes; } vote_t;
-    static vote_t votes[256];
-    int nvotes = 0;
-    int ambiguous = 0;
-    char sample_patch[1024] = "", sample_image[1024] = "";
-    for (int i = 0; i < sampled; i++) {
-        const char *pp = P.v[i];
-        char relp[1024];
-        snprintf(relp, sizeof(relp), "%s", pp);
-        if (arc[0]) {
-            size_t al = strlen(arc);
-            if (!strncmp(relp, arc, al) && relp[al] == '/')
-                snprintf(relp, sizeof(relp), "%s", relp + al + 1);
-        }
-        const char *use = truthy(flat) ? path_base(relp) : relp;
-        char suffix[1100];
-        snprintf(suffix, sizeof(suffix), "/%s", use);
-        size_t sl = strlen(suffix);
-        int found_any = 0;
-        for (int j = 0; j < I.n; j++) {
-            const char *ip = I.v[j];
-            size_t il = strlen(ip);
-            if (il >= sl && !strcmp(ip + il - sl, suffix)) {
-                char pre[1024];
-                size_t pl2 = il - sl;
-                if (pl2 >= sizeof(pre)) pl2 = sizeof(pre) - 1;
-                memcpy(pre, ip, pl2); pre[pl2] = 0;
-                int k;
-                for (k = 0; k < nvotes; k++)
-                    if (!strcmp(votes[k].prefix, pre)) { votes[k].votes++; break; }
-                if (k == nvotes && nvotes < 256) {
-                    snprintf(votes[nvotes].prefix, sizeof(votes[nvotes].prefix), "%s", pre);
-                    votes[nvotes].votes = 1;
-                    nvotes++;
-                }
-                if (!sample_patch[0]) {
-                    snprintf(sample_patch, sizeof(sample_patch), "%s", pp);
-                    snprintf(sample_image, sizeof(sample_image), "%s", ip);
-                }
-                found_any = 1;
-                if (truthy(flat)) break;
-            } else if (!strcmp(ip, use)) {
-                int k;
-                for (k = 0; k < nvotes; k++)
-                    if (!votes[k].prefix[0]) { votes[k].votes++; break; }
-                if (k == nvotes && nvotes < 256) {
-                    votes[nvotes].prefix[0] = 0;
-                    votes[nvotes].votes = 1;
-                    nvotes++;
-                }
-                if (!sample_patch[0]) {
-                    snprintf(sample_patch, sizeof(sample_patch), "%s", pp);
-                    snprintf(sample_image, sizeof(sample_image), "%s", ip);
-                }
-                found_any = 1;
-            }
-        }
-        (void)found_any;
-    }
-    /* بهترین prefix */
-    char best[1024] = "";
-    int best_votes = 0, second_votes = 0;
-    for (int k = 0; k < nvotes; k++) {
-        if (votes[k].votes > best_votes) {
-            second_votes = best_votes;
-            best_votes = votes[k].votes;
-            snprintf(best, sizeof(best), "%s", votes[k].prefix);
-        } else if (votes[k].votes > second_votes) {
-            second_votes = votes[k].votes;
-        }
-    }
-    if (best_votes > 0 && second_votes == best_votes) ambiguous = 1;
-
-    int by_name = 0, matched = 0;
-    if (best_votes == 0) {
-        /* fallback: تطابق با basename در هر کجای image */
-        by_name = 1;
-        sample_patch[0] = 0;
-        for (int i = 0; i < sampled; i++) {
-            const char *bn = path_base(P.v[i]);
-            int hits = 0;
-            const char *hit = NULL;
-            for (int j = 0; j < I.n; j++)
-                if (!strcmp(path_base(I.v[j]), bn)) { hits++; hit = I.v[j]; }
-            if (hits > 0) {
-                matched++;
-                if (hits > 1) ambiguous = 1;
-                if (!sample_patch[0] && hit) {
-                    snprintf(sample_patch, sizeof(sample_patch), "%s", P.v[i]);
-                    snprintf(sample_image, sizeof(sample_image), "%s", hit);
-                }
-            }
-        }
-    } else {
-        for (int i = 0; i < sampled; i++) {
-            const char *pp = P.v[i];
-            char relp[1024];
-            snprintf(relp, sizeof(relp), "%s", pp);
-            if (arc[0]) {
-                size_t al = strlen(arc);
-                if (!strncmp(relp, arc, al) && relp[al] == '/')
-                    snprintf(relp, sizeof(relp), "%s", relp + al + 1);
-            }
-            const char *use = truthy(flat) ? path_base(relp) : relp;
-            char target[2100];
-            if (best[0]) snprintf(target, sizeof(target), "%s/%s", best, use);
-            else snprintf(target, sizeof(target), "%s", use);
-            if (pset_contains(&I, target)) matched++;
-        }
-    }
-
-    int dir_found = 1;
-    if (best[0]) {
-        dir_found = 0;
-        size_t bl = strlen(best);
-        for (int j = 0; j < I.n && !dir_found; j++)
-            if (!strncmp(I.v[j], best, bl) && I.v[j][bl] == '/') dir_found = 1;
-    }
+    pmap_t mp;
+    patchmap_compute(&I, &P, arcroot, truthy(flat), NULL, 128, &mp);
 
     char pe[2200], spe[2200], sie[2200];
-    onix_json_escape(best, pe, sizeof(pe));
-    onix_json_escape(sample_patch, spe, sizeof(spe));
-    onix_json_escape(sample_image, sie, sizeof(sie));
+    onix_json_escape(mp.prefix, pe, sizeof(pe));
+    onix_json_escape(mp.sample_patch, spe, sizeof(spe));
+    onix_json_escape(mp.sample_image, sie, sizeof(sie));
     char jb[5200];
     snprintf(jb, sizeof(jb),
         "{\"ok\":true,\"listed\":true,\"prefix\":\"%s\",\"by_name\":%s,"
         "\"dir_found\":%s,\"matched\":%d,\"sampled\":%d,"
         "\"sample_patch\":\"%s\",\"sample_image\":\"%s\",\"ambiguous\":%s}",
-        pe, by_name ? "true" : "false", dir_found ? "true" : "false",
-        matched, sampled, spe, sie, ambiguous ? "true" : "false");
+        pe, mp.by_name ? "true" : "false", mp.dir_found ? "true" : "false",
+        mp.matched, mp.sampled, spe, sie, mp.ambiguous ? "true" : "false");
     onix_send_json(req, 200, jb);
     pset_free(&I);
     pset_free(&P);
+}
+
+/* ── /api/patch: اعمال واقعی patch (استخراج ← جایگزینی ← بازسازی) ──
+ * زنجیره‌ی frame-level اختصاصی مرجع بازتولید نشده؛ این پیاده‌سازی به‌جای
+ * آن ایمیج را استخراج، فایل‌های منطبق را جایگزین/اضافه و خروجی را با همان
+ * فرمت بازسازی می‌کند (dir/exFAT/ZIP/PKG) — نتیجه‌ی محتوایی یکی است، چیدمان
+ * بایتی با مرجع فرق دارد و صادقانه در گزارش ثبت شده. dry=1 فقط شمارش می‌دهد.
+ * پارامترهای repack/lih* در این بیلد اعمال نمی‌شوند (فقط در لاگ ذکر می‌شوند). */
+typedef struct {
+    pthread_mutex_t mx;
+    int running, cancel_req;
+    char state[12];
+    long started_ms, finished_ms;
+    int dry, verified;
+    long replaced, added, unchanged, missing;
+    char out_path[2100];
+    char error[600];
+    char log_lines[48][256];
+    int nlog;
+    long log_ts;
+    uint64_t done_bytes, total_bytes;
+} patch_state_t;
+static patch_state_t PS = { .mx = PTHREAD_MUTEX_INITIALIZER, .state = "idle" };
+
+void onix_patch_request_cancel(void)
+{
+    pthread_mutex_lock(&PS.mx);
+    if (PS.running) PS.cancel_req = 1;
+    pthread_mutex_unlock(&PS.mx);
+}
+
+int onix_patch_status_json(char *out, size_t cap)
+{
+    pthread_mutex_lock(&PS.mx);
+    long el = PS.finished_ms ? PS.finished_ms - PS.started_ms
+              : PS.started_ms ? onix_now_ms() - PS.started_ms : 0;
+    int percent = 0;
+    if (PS.total_bytes > 0 && PS.done_bytes > 0)
+        percent = (int)(PS.done_bytes * 100 / PS.total_bytes);
+    if (!PS.running && !strcmp(PS.state, "done")) percent = 100;
+    if (percent > 100) percent = 100;
+    char ee[1300], oe[4300];
+    onix_json_escape(PS.error, ee, sizeof(ee));
+    onix_json_escape(PS.out_path, oe, sizeof(oe));
+    char logs[12000];
+    size_t o = 0;
+    logs[0] = 0;
+    o += (size_t)snprintf(logs + o, sizeof(logs) - o, "[");
+    for (int i = 0; i < PS.nlog; i++) {
+        char le[600];
+        onix_json_escape(PS.log_lines[i], le, sizeof(le));
+        o += (size_t)snprintf(logs + o, sizeof(logs) - o, "%s\"%s\"", i ? "," : "", le);
+        if (o >= sizeof(logs) - 64) break;
+    }
+    snprintf(logs + o, sizeof(logs) - o, "]");
+    int n = snprintf(out, cap,
+        "{\"ok\":true,\"state\":\"%s\",\"percent\":%d,\"done\":%llu,\"total\":%llu,"
+        "\"replaced\":%ld,\"added\":%ld,\"unchanged\":%ld,\"missing\":%ld,"
+        "\"verified\":%s,\"dry\":%s,\"out_path\":\"%s\",\"elapsed_ms\":%ld,"
+        "\"error\":\"%s\",\"log\":%s,\"log_ts\":%ld}",
+        PS.state, percent,
+        (unsigned long long)PS.done_bytes, (unsigned long long)PS.total_bytes,
+        PS.replaced, PS.added, PS.unchanged, PS.missing,
+        PS.verified ? "true" : "false", PS.dry ? "true" : "false",
+        oe, el, ee, logs, PS.log_ts);
+    pthread_mutex_unlock(&PS.mx);
+    return n > 0;
+}
+
+
+static void ps_log(const char *line)
+{
+    if (!line || !line[0]) return;
+    pthread_mutex_lock(&PS.mx);
+    if (PS.nlog > 0 && !strcmp(PS.log_lines[PS.nlog - 1], line)) {
+        pthread_mutex_unlock(&PS.mx);
+        return;
+    }
+    if (PS.nlog >= 48) {
+        memmove(&PS.log_lines[0], &PS.log_lines[1], sizeof(PS.log_lines[0]) * 47);
+        PS.nlog = 47;
+    }
+    snprintf(PS.log_lines[PS.nlog], sizeof(PS.log_lines[0]), "%s", line);
+    PS.nlog++;
+    PS.log_ts = onix_now_ms();
+    pthread_mutex_unlock(&PS.mx);
+}
+
+static int patch_is_cancelled(void)
+{
+    pthread_mutex_lock(&PS.mx);
+    int c = PS.cancel_req;
+    pthread_mutex_unlock(&PS.mx);
+    return c;
+}
+
+static int patch_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
+{
+    (void)u;
+    pthread_mutex_lock(&PS.mx);
+    PS.done_bytes = d;
+    PS.total_bytes = tot;
+    int c = PS.cancel_req;
+    pthread_mutex_unlock(&PS.mx);
+    if (stage && stage[0]) ps_log(stage);
+    return c ? 0 : 1;
+}
+
+static void rm_tree_local(const char *path)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+                char sub[4096];
+                snprintf(sub, sizeof(sub), "%s/%s", path, e->d_name);
+                rm_tree_local(sub);
+            }
+            closedir(d);
+        }
+        rmdir(path);
+    } else {
+        unlink(path);
+    }
+}
+
+static int copy_one(const char *src, const char *dst, eng_progress_cb cb, void *u)
+{
+    FILE *a = fopen(src, "rb");
+    if (!a) return 0;
+    /* ساخت پوشه‌های والد dst */
+    {
+        char tmp[4096];
+        snprintf(tmp, sizeof(tmp), "%s", dst);
+        for (char *q = tmp + 1; *q; q++)
+            if (*q == '/') { *q = 0; onix_mkdirs(tmp); *q = '/'; }
+    }
+    FILE *b = fopen(dst, "wb");
+    if (!b) { fclose(a); return 0; }
+    char buf[65536];
+    size_t n;
+    uint64_t done = 0;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), a)) > 0) {
+        if (fwrite(buf, 1, n, b) != n) { ok = 0; break; }
+        done += n;
+        if (cb && !cb(done, 0, NULL, u)) { ok = 0; break; }
+    }
+    fclose(a);
+    fclose(b);
+    if (!ok) remove(dst);
+    return ok;
+}
+
+static int copy_tree_local(const char *src, const char *dst, eng_progress_cb cb, uint64_t *done_io, uint64_t total)
+{
+    struct stat st;
+    if (stat(src, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) {
+        int ok = copy_one(src, dst, NULL, NULL);
+        if (ok && cb) {
+            *done_io += (uint64_t)st.st_size;
+            if (!cb(*done_io, total, "patch: staging image", NULL)) return -2;
+        }
+        return ok ? 1 : 0;
+    }
+    onix_mkdirs(dst);
+    DIR *d = opendir(src);
+    if (!d) return 0;
+    struct dirent *e;
+    int ok = 1;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char s2[4096], d2[4096];
+        snprintf(s2, sizeof(s2), "%s/%s", src, e->d_name);
+        snprintf(d2, sizeof(d2), "%s/%s", dst, e->d_name);
+        int r = copy_tree_local(s2, d2, cb, done_io, total);
+        if (r == 0) { ok = 0; break; }
+        if (r == -2) { ok = -2; break; }
+    }
+    closedir(d);
+    return ok;
+}
+
+/* نوع ورودی برای استخراج/بازسازی: dir|zip|rar|pkg|exfat|NULL */
+static const char *patch_sniff(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) return NULL;
+    if (S_ISDIR(st.st_mode)) return "dir";
+    if (!S_ISREG(st.st_mode)) return NULL;
+    unsigned char m[16] = {0};
+    FILE *f = fopen(path, "rb");
+    if (f) { size_t n = fread(m, 1, 16, f); (void)n; fclose(f); }
+    if (m[0] == 'P' && m[1] == 'K') return "zip";
+    if (m[0] == 'R' && m[1] == 'a' && m[2] == 'r') return "rar";
+    if ((m[0] == 0x7F && (m[1] == 'F' || m[1] == 'C')) || (m[0] == 2 && m[1] == 0)) return "pkg";
+    if (eng_exfat_probe(path)) return "exfat";
+    return NULL;
+}
+
+static int extract_any_local(const char *src, const char *dst, char *err, size_t errcap)
+{
+    const char *k = patch_sniff(src);
+    if (!k) { snprintf(err, errcap, "unsupported image/patch type: %s", src); return 0; }
+    if (!strcmp(k, "dir")) {
+        uint64_t done = 0, tot = tree_bytes(src);
+        int r = copy_tree_local(src, dst, patch_cb, &done, tot);
+        if (r == -2) { snprintf(err, errcap, "cancelled"); return 0; }
+        if (!r) snprintf(err, errcap, "cannot copy folder %s", src);
+        return r == 1;
+    }
+    onix_mkdirs(dst);
+    if (!strcmp(k, "zip")) return eng_zip_extract_cb(src, dst, patch_cb, NULL, err, errcap);
+    if (!strcmp(k, "rar")) return eng_rar_extract_cb(src, dst, patch_cb, NULL, err, errcap);
+    if (!strcmp(k, "pkg")) {
+        return eng_pkg_extract(src, dst, g_settings.passcode[0] ? g_settings.passcode : "",
+                               patch_cb, NULL, err, errcap);
+    }
+    /* exfat */
+    return eng_exfat_extract_tree(src, dst, patch_cb, NULL, err, errcap);
+}
+
+/* برابری محتوا برای شمارش unchanged (اندازه + مقایسه‌ی بایت تا ۱۶MB) */
+static int files_equal(const char *a, const char *b)
+{
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    if (!fa || !fb) { if (fa) fclose(fa); if (fb) fclose(fb); return 0; }
+    char ba[65536], bb[65536];
+    int eq = 1;
+    for (;;) {
+        size_t na = fread(ba, 1, sizeof(ba), fa);
+        size_t nb = fread(bb, 1, sizeof(bb), fb);
+        if (na != nb || memcmp(ba, bb, na)) { eq = 0; break; }
+        if (na == 0) break;
+    }
+    fclose(fa); fclose(fb);
+    return eq;
+}
+
+typedef struct {
+    char image[2048], patch[2048], out[2048], prefix[1024], arcroot[1024];
+    int dry, strict, force, addroot, exact, flat, byname, noverify;
+    int repack, lih;
+} patch_args_t;
+
+static void patch_finish_locked(int ok, const char *error)
+{
+    PS.running = 0;
+    PS.finished_ms = onix_now_ms();
+    snprintf(PS.state, sizeof(PS.state), "%s", ok ? "done" : "error");
+    if (error) snprintf(PS.error, sizeof(PS.error), "%s", error);
+    else PS.error[0] = 0;
+    if (ok && !PS.dry) { /* درصد کامل */ }
+}
+
+static void *patch_worker(void *arg)
+{
+    patch_args_t *a = (patch_args_t *)arg;
+    char err[600] = "";
+    int ok = 0;
+
+    char base[2400], imgw[2500], patw[2500];
+    onix_data_path(base, sizeof(base), "patchtmp");
+    snprintf(imgw, sizeof(imgw), "%s/img-%d", base, (int)getpid());
+    snprintf(patw, sizeof(patw), "%s/pat-%d", base, (int)getpid());
+    onix_mkdirs(imgw);
+    onix_mkdirs(patw);
+    rm_tree_local(imgw);
+    rm_tree_local(patw);
+    onix_mkdirs(imgw);
+    onix_mkdirs(patw);
+
+    const char *ik = patch_sniff(a->image);
+    const char *pk = patch_sniff(a->patch);
+    if (!ik) { snprintf(err, sizeof(err), "unsupported image type: %s", a->image); goto done; }
+    if (!pk) { snprintf(err, sizeof(err), "unsupported patch type: %s", a->patch); goto done; }
+    if (!strcmp(ik, "rar")) { snprintf(err, sizeof(err), "patching a RAR image is not supported"); goto done; }
+
+    ps_log("patch: extracting image");
+    if (!extract_any_local(a->image, imgw, err, sizeof(err))) goto done;
+    if (patch_is_cancelled()) { snprintf(err, sizeof(err), "cancelled"); goto done; }
+
+    const char *patch_root = patw;
+    if (!strcmp(pk, "dir")) {
+        patch_root = a->patch;
+    } else {
+        ps_log("patch: extracting patch");
+        if (!extract_any_local(a->patch, patw, err, sizeof(err))) goto done;
+        if (patch_is_cancelled()) { snprintf(err, sizeof(err), "cancelled"); goto done; }
+    }
+
+    pset_t I = {0}, P = {0};
+    collect_walk(imgw, "", &I, 0);
+    collect_walk(patch_root, "", &P, 0);
+
+    /* prefix صریح کاربر (پس از norm) یا رأی‌گیری خودکار */
+    char arc[1024], exppref[1024] = "";
+    norm_arcroot(a->arcroot, arc, sizeof(arc));
+    {
+        const char *p = a->prefix;
+        while (*p == '/') p++;
+        snprintf(exppref, sizeof(exppref), "%s", p);
+        size_t l = strlen(exppref);
+        while (l > 0 && exppref[l - 1] == '/') exppref[--l] = 0;
+    }
+    pmap_t mp;
+    patchmap_compute(&I, &P, arc, a->flat, exppref[0] ? exppref : NULL, 128, &mp);
+    if (a->repack) ps_log("patch: repack ignored in this build (frame repack not reproduced)");
+    if (a->lih) ps_log("patch: lih ignored in this build (inner-header patching not reproduced)");
+
+    if (a->exact && !exppref[0] && mp.matched == 0) {
+        snprintf(err, sizeof(err), "no patch mapping found (exact mode)");
+        goto done_sets;
+    }
+    if (!exppref[0]) {
+        char ln[1200];
+        snprintf(ln, sizeof(ln), "patch: prefix \"%s\"%s", mp.prefix, mp.by_name ? " (by name)" : "");
+        ps_log(ln);
+    }
+
+    /* طبقه‌بندی و ساخت فهرست اقدام */
+    typedef struct { char src[4096]; char rel[2048]; int act; } act_t; /* 1=replace 2=add */
+    act_t *acts = NULL;
+    int nacts = 0, capacts = 0;
+    long replaced = 0, added = 0, unchanged = 0, missing = 0;
+    for (int i = 0; i < P.n; i++) {
+        if (patch_is_cancelled()) { snprintf(err, sizeof(err), "cancelled"); break; }
+        const char *pp = P.v[i];
+        char target[2100];
+        int mapped = 1;
+        if (mp.by_name) {
+            const char *bn = path_base(pp);
+            int hits = 0;
+            const char *hit = NULL;
+            for (int j = 0; j < I.n; j++)
+                if (!strcmp(path_base(I.v[j]), bn)) { hits++; hit = I.v[j]; }
+            if (hits == 0) mapped = 0;
+            else if (hits > 1 && !a->force) mapped = 0;
+            else snprintf(target, sizeof(target), "%s", hit);
+        } else {
+            patch_target_rel(pp, arc, a->flat, mp.prefix, target, sizeof(target));
+        }
+        char full_t[4096], full_s[4096];
+        snprintf(full_s, sizeof(full_s), "%s/%s", patch_root, pp);
+        int exists = mapped && pset_contains(&I, target);
+        if (!mapped || !exists) {
+            if (a->addroot && mapped) {
+                added++;
+                if (nacts == capacts) {
+                    capacts = capacts ? capacts * 2 : 64;
+                    acts = (act_t *)realloc(acts, sizeof(act_t) * (size_t)capacts);
+                }
+                if (acts) {
+                    snprintf(acts[nacts].src, sizeof(acts[nacts].src), "%s", full_s);
+                    snprintf(acts[nacts].rel, sizeof(acts[nacts].rel), "%s", target);
+                    acts[nacts].act = 2;
+                    nacts++;
+                }
+            } else {
+                missing++;
+            }
+            continue;
+        }
+        snprintf(full_t, sizeof(full_t), "%s/%s", imgw, target);
+        if (files_equal(full_s, full_t)) { unchanged++; continue; }
+        replaced++;
+        if (nacts == capacts) {
+            capacts = capacts ? capacts * 2 : 64;
+            acts = (act_t *)realloc(acts, sizeof(act_t) * (size_t)capacts);
+        }
+        if (acts) {
+            snprintf(acts[nacts].src, sizeof(acts[nacts].src), "%s", full_s);
+            snprintf(acts[nacts].rel, sizeof(acts[nacts].rel), "%s", target);
+            acts[nacts].act = 1;
+            nacts++;
+        }
+    }
+    pthread_mutex_lock(&PS.mx);
+    PS.replaced = replaced;
+    PS.added = added;
+    PS.unchanged = unchanged;
+    PS.missing = missing;
+    pthread_mutex_unlock(&PS.mx);
+
+    if (err[0]) goto done_acts;
+
+    if (a->strict && missing > 0) {
+        snprintf(err, sizeof(err), "strict mode: %ld patch file(s) have no target", missing);
+        goto done_acts;
+    }
+
+    if (a->dry) {
+        ps_log("patch: dry run, nothing written");
+        ok = 1;
+        goto done_acts;
+    }
+
+    /* اعمال جایگزینی‌ها */
+    {
+        uint64_t tot = 0;
+        for (int i = 0; i < nacts; i++) {
+            struct stat st;
+            if (stat(acts[i].src, &st) == 0) tot += (uint64_t)st.st_size;
+        }
+        uint64_t doneb = 0;
+        for (int i = 0; i < nacts; i++) {
+            if (patch_is_cancelled()) { snprintf(err, sizeof(err), "cancelled"); break; }
+            char full_t[4096];
+            snprintf(full_t, sizeof(full_t), "%s/%s", imgw, acts[i].rel);
+            if (!copy_one(acts[i].src, full_t, NULL, NULL)) {
+                snprintf(err, sizeof(err), "cannot write %s", acts[i].rel);
+                break;
+            }
+            struct stat st;
+            if (stat(acts[i].src, &st) == 0) doneb += (uint64_t)st.st_size;
+            pthread_mutex_lock(&PS.mx);
+            PS.done_bytes = doneb;
+            PS.total_bytes = tot;
+            pthread_mutex_unlock(&PS.mx);
+        }
+        if (err[0]) goto done_acts;
+    }
+
+    /* مسیر خروجی پیش‌فرض */
+    char outp[2100];
+    if (a->out[0]) {
+        snprintf(outp, sizeof(outp), "%s", a->out);
+    } else if (!strcmp(ik, "dir")) {
+        snprintf(outp, sizeof(outp), "%s.patched", a->image);
+    } else {
+        char tmp[2100];
+        snprintf(tmp, sizeof(tmp), "%s", a->image);
+        char *dot = strrchr(tmp, '.');
+        const char *slash = strrchr(tmp, '/');
+        if (dot && (!slash || dot > slash)) *dot = 0;
+        snprintf(outp, sizeof(outp), "%s.patched%s", tmp, dot ? dot : "");
+        if (!dot) snprintf(outp, sizeof(outp), "%s.patched", tmp);
+    }
+    pthread_mutex_lock(&PS.mx);
+    snprintf(PS.out_path, sizeof(PS.out_path), "%s", outp);
+    pthread_mutex_unlock(&PS.mx);
+
+    ps_log("patch: rebuilding output");
+    if (!strcmp(ik, "dir")) {
+        uint64_t done = 0, tot = tree_bytes(imgw);
+        int r = copy_tree_local(imgw, outp, patch_cb, &done, tot);
+        if (r == -2) snprintf(err, sizeof(err), "cancelled");
+        else if (!r) snprintf(err, sizeof(err), "cannot write output folder");
+        else ok = 1;
+    } else if (!strcmp(ik, "exfat")) {
+        ok = eng_exfat_build(imgw, outp, "ONIX", patch_cb, NULL, err, sizeof(err));
+        if (ok && !a->noverify) {
+            if (eng_exfat_probe(outp)) {
+                pthread_mutex_lock(&PS.mx); PS.verified = 1; pthread_mutex_unlock(&PS.mx);
+            } else { remove(outp); snprintf(err, sizeof(err), "verification failed: exFAT probe"); ok = 0; }
+        }
+    } else if (!strcmp(ik, "zip")) {
+        ok = eng_zip_create_lvl_cb(imgw, outp, -1, patch_cb, NULL, err, sizeof(err));
+        if (ok && !a->noverify) {
+            if (eng_zip_verify(outp, err, sizeof(err))) {
+                pthread_mutex_lock(&PS.mx); PS.verified = 1; pthread_mutex_unlock(&PS.mx);
+            } else { remove(outp); ok = 0; }
+        }
+    } else if (!strcmp(ik, "pkg")) {
+        eng_pkg_info pi;
+        char e2[128] = "";
+        const char *cid = NULL;
+        static char cidbuf[64];
+        if (eng_pkg_inspect(a->image, &pi, e2, sizeof(e2)) && pi.content_id[0] == 'U') {
+            snprintf(cidbuf, sizeof(cidbuf), "%s", pi.content_id);
+            cid = cidbuf;
+        }
+        ok = eng_pkg_build(imgw, outp, cid,
+                           g_settings.passcode[0] ? g_settings.passcode : NULL,
+                           patch_cb, NULL, err, sizeof(err));
+        if (ok && !a->noverify) {
+            eng_pkg_info vi;
+            if (eng_pkg_inspect(outp, &vi, e2, sizeof(e2))) {
+                pthread_mutex_lock(&PS.mx); PS.verified = 1; pthread_mutex_unlock(&PS.mx);
+            } else { remove(outp); snprintf(err, sizeof(err), "verification failed: %s", e2); ok = 0; }
+        }
+    }
+
+done_acts:
+    free(acts);
+done_sets:
+    pset_free(&I);
+    pset_free(&P);
+done:
+    rm_tree_local(imgw);
+    if (strcmp(patch_root, a->patch)) rm_tree_local(patw);
+    pthread_mutex_lock(&PS.mx);
+    patch_finish_locked(ok, err[0] ? err : NULL);
+    pthread_mutex_unlock(&PS.mx);
+    free(a);
+    return NULL;
+}
+
+static void handle_patch(onix_req_t *req)
+{
+    patch_args_t *a = (patch_args_t *)calloc(1, sizeof(*a));
+    if (!a) { onix_send_error(req, 500, "out of memory"); return; }
+    form2(req, "image", a->image, sizeof(a->image));
+    form2(req, "patch", a->patch, sizeof(a->patch));
+    form2(req, "out", a->out, sizeof(a->out));
+    form2(req, "prefix", a->prefix, sizeof(a->prefix));
+    form2(req, "arcroot", a->arcroot, sizeof(a->arcroot));
+    char v[16];
+    #define PV(k, dst) do { form2(req, k, v, sizeof(v)); dst = truthy(v); } while (0)
+    PV("dry", a->dry);
+    PV("strict", a->strict);
+    PV("force", a->force);
+    PV("addroot", a->addroot);
+    PV("exact", a->exact);
+    PV("flat", a->flat);
+    PV("byname", a->byname);
+    PV("noverify", a->noverify);
+    PV("repack", a->repack);
+    PV("lih", a->lih);
+    #undef PV
+
+    if (!a->image[0] || !a->patch[0]) {
+        free(a);
+        onix_send_error(req, 400, "image and patch paths required");
+        return;
+    }
+    pthread_mutex_lock(&PS.mx);
+    if (PS.running) {
+        pthread_mutex_unlock(&PS.mx);
+        free(a);
+        onix_send_json(req, 200, "{\"ok\":false,\"error\":\"patch already running\"}");
+        return;
+    }
+    PS.running = 1;
+    PS.cancel_req = 0;
+    PS.dry = a->dry;
+    PS.verified = 0;
+    PS.replaced = PS.added = PS.unchanged = PS.missing = 0;
+    PS.done_bytes = PS.total_bytes = 0;
+    PS.error[0] = 0;
+    PS.out_path[0] = 0;
+    PS.nlog = 0;
+    PS.log_ts = onix_now_ms();
+    PS.started_ms = PS.log_ts;
+    PS.finished_ms = 0;
+    snprintf(PS.state, sizeof(PS.state), "running");
+    pthread_mutex_unlock(&PS.mx);
+
+    pthread_t th;
+    if (pthread_create(&th, NULL, patch_worker, a) != 0) {
+        pthread_mutex_lock(&PS.mx);
+        PS.running = 0;
+        snprintf(PS.state, sizeof(PS.state), "error");
+        pthread_mutex_unlock(&PS.mx);
+        free(a);
+        onix_send_error(req, 500, "cannot start patch worker");
+        return;
+    }
+    pthread_detach(th);
+    onix_send_json(req, 200, "{\"ok\":true,\"state\":\"running\"}");
 }
 
 /* ماسک زبان از متن param.json: availableLanguages + defaultLanguage */
@@ -1691,11 +2269,6 @@ int onix_api_engine(onix_req_t *req)
         onix_send_json(req, 200, pb);
         return 1;
     }
-    if (!strcmp(req->path, "/api/patch")) {
-        /* Patch جریانی اختصاصی است که به زنجیره‌ی ابزار اصلی وابسته است — صادقانه */
-        onix_send_error(req, 501,
-            "delta patch application needs the original patch-chain keys; use /api/build (pkg/exfat/lz4/zstd/zip) and /api/unpack instead");
-        return 1;
-    }
+    if (!strcmp(req->path, "/api/patch")) { handle_patch(req); return 1; }
     return 0;
 }
