@@ -191,11 +191,13 @@ typedef struct {
     uint8_t *bitmap;           /* یک بیت بر کلاستر */
     uint64_t written, total;
     eng_progress_cb cb; void *u;
+    int aborted;
 } exw;
 
-static void cb_prog(exw *w, const char *stage)
+static int cb_prog(exw *w, const char *stage)
 {
-    if (w->cb) w->cb(w->written, w->total, stage, w->u);
+    if (w->cb && !w->cb(w->written, w->total, stage, w->u)) { w->aborted = 1; return 0; }
+    return 1;
 }
 
 static void exw_write_cluster(exw *w, uint32_t cl, const void *data, size_t len)
@@ -455,9 +457,10 @@ int eng_exfat_build(const char *src_dir, const char *img_path, const char *label
         stk[sph].n = &root;
         snprintf(stk[sph].path, sizeof(stk[sph].path), "%s", src_dir);
         sph++;
-        while (sph) {
+        while (sph && !w.aborted) {
             fr cur = stk[--sph];
             for (fnode *f = cur.n->child; f; f = f->sibling) {
+                if (w.aborted) break;
                 char full[2048];
                 snprintf(full, sizeof(full), "%s/%s", cur.path, f->name);
                 if (f->is_dir) {
@@ -479,7 +482,7 @@ int eng_exfat_build(const char *src_dir, const char *img_path, const char *label
                     memset(cbuf, 0, cluster_size);
                     size_t got = fread(cbuf, 1, want, src);
                     exw_write_cluster(&w, cl, cbuf, cluster_size);
-                    cb_prog(&w, "writing");
+                    if (!cb_prog(&w, "writing")) break;
                     cl++;
                     left -= got ? got : want;
                     if (got < want) break;
@@ -489,6 +492,14 @@ int eng_exfat_build(const char *src_dir, const char *img_path, const char *label
             }
         }
         free(stk);
+    }
+    if (w.aborted) {
+        fclose(w.f);
+        remove(img_path);
+        free(w.bitmap);
+        tree_free(root.child);
+        snprintf(err, errcap, "cancelled");
+        return 0;
     }
 
     /* --- نوشتن bitmap --- */

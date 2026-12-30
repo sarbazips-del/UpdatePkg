@@ -63,7 +63,8 @@ static void mkdirs_for(const char *filepath)
     }
 }
 
-int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t errcap)
+int eng_rar_extract_cb(const char *rar_path, const char *dst_dir, eng_progress_cb cb, void *u,
+                       char *err, size_t errcap)
 {
     dmc_unrar_archive a;
     if (!rar_open(&a, rar_path)) {
@@ -72,7 +73,13 @@ int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t
     }
     onix_mkdirs(dst_dir);
     dmc_unrar_size_t n = dmc_unrar_get_file_count(&a);
-    int ok = 1;
+    uint64_t total = 0;
+    for (dmc_unrar_size_t i = 0; i < n; i++) {
+        const dmc_unrar_file *f = dmc_unrar_get_file_stat(&a, i);
+        if (f && !dmc_unrar_file_is_directory(&a, i)) total += f->uncompressed_size;
+    }
+    uint64_t done = 0;
+    int ok = 1, aborted = 0;
     for (dmc_unrar_size_t i = 0; i < n; i++) {
         const dmc_unrar_file *f = dmc_unrar_get_file_stat(&a, i);
         if (!f) { ok = 0; continue; }
@@ -83,10 +90,20 @@ int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t
         snprintf(out, sizeof(out), "%s/%s", dst_dir, name);
         if (dmc_unrar_file_is_directory(&a, i)) { onix_mkdirs(out); continue; }
         mkdirs_for(out);
-        if (dmc_unrar_extract_file_to_path(&a, i, out, NULL, true) != DMC_UNRAR_OK)
+        if (dmc_unrar_extract_file_to_path(&a, i, out, NULL, true) != DMC_UNRAR_OK) {
             ok = 0;
+            continue;
+        }
+        done += f->uncompressed_size;
+        if (cb && !cb(done, total, "RAR extracting", u)) { aborted = 1; break; }
     }
     dmc_unrar_archive_close(&a);
+    if (aborted) { snprintf(err, errcap, "cancelled"); return 0; }
     if (!ok) { snprintf(err, errcap, "rar: some entries failed (encrypted or unsupported)"); return 0; }
     return 1;
+}
+
+int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t errcap)
+{
+    return eng_rar_extract_cb(rar_path, dst_dir, NULL, NULL, err, errcap);
 }

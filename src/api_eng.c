@@ -31,10 +31,11 @@ static void trace_add(trace_t *t, const char *s)
     t->b[t->n++] = '"';
     t->b[t->n] = 0;
 }
-static void trace_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
+static int trace_cb(uint64_t d, uint64_t tot, const char *stage, void *u)
 {
     (void)d; (void)tot;
     trace_add((trace_t *)u, stage);
+    return 1;
 }
 
 /* شمارش فایل‌های زیر یک درخت (برای verify خروجی unpack) */

@@ -94,6 +94,7 @@ int eng_pack_dir(const char *src_dir, const char *dst_dir, eng_pack_kind kind, i
     uint64_t done = 0;
     uint64_t pak_off = 0;
     int ok = 1;
+    int aborted = 0;
     for (int i = 0; i < g_nfiles && ok; i++) {
         char full[2048];
         snprintf(full, sizeof(full), "%s/%s", src_dir, g_files[i].rel);
@@ -131,12 +132,14 @@ int eng_pack_dir(const char *src_dir, const char *dst_dir, eng_pack_kind kind, i
         }
         free(in);
         done += sz;
-        if (cb) cb(done, g_total, kind == ENG_PACK_LZ4 ? "LZ4 packing" : "ZSTD packing", u);
+        if (cb && !cb(done, g_total, kind == ENG_PACK_LZ4 ? "LZ4 packing" : "ZSTD packing", u)) {
+            aborted = 1; ok = 0; break;
+        }
     }
     fclose(pak);
     if (!ok) {
         free(offs); free(g_files); remove(pak_path);
-        snprintf(err, errcap, "packing failed (read/write error)");
+        snprintf(err, errcap, aborted ? "cancelled" : "packing failed (read/write error)");
         return 0;
     }
 
@@ -227,9 +230,24 @@ int eng_unpack_dir(const char *src_dir, const char *dst_dir,
 
     uint64_t n = r64f(idx);
     if (n > 2000000) { fclose(idx); fclose(pak); snprintf(err, errcap, "index corrupt"); return 0; }
+    /* پیش‌اسکن برای مجموع اندازه‌ها (گزارش درصد واقعی در کالبک پیشرفت) */
+    uint64_t total = 0;
+    {
+        long data_at = ftell(idx);
+        for (uint64_t i = 0; i < n; i++) {
+            uint16_t pl = r16f(idx);
+            if (pl == 0 || pl > 1023) break;
+            if (fseek(idx, (long)pl, SEEK_CUR) != 0) break;
+            uint64_t sz = r64f(idx);
+            (void)r64f(idx);
+            total += sz;
+        }
+        fseek(idx, data_at, SEEK_SET);
+    }
     onix_mkdirs(dst_dir);
     uint64_t done = 0;
     int ok = 1;
+    int aborted = 0;
     for (uint64_t i = 0; i < n && ok; i++) {
         uint16_t pl = r16f(idx);
         if (pl == 0 || pl > 1023) { ok = 0; break; }
@@ -279,10 +297,10 @@ int eng_unpack_dir(const char *src_dir, const char *dst_dir,
             free(dbuf);
             done += size;
         }
-        if (cb) cb(done, done, "unpacking", u);
+        if (cb && !cb(done, total, "unpacking", u)) { aborted = 1; ok = 0; break; }
     }
     fclose(idx); fclose(pak);
-    if (!ok) { snprintf(err, errcap, "unpack failed (corrupt pack or write error)"); return 0; }
+    if (!ok) { snprintf(err, errcap, aborted ? "cancelled" : "unpack failed (corrupt pack or write error)"); return 0; }
     /* فایل‌های خامِ غير از index/pak (مثلاً sce_sys) هم کپی شوند → round-trip کامل */
     {
         DIR *d = opendir(src_dir);

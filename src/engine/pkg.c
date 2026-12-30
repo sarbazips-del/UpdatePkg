@@ -521,7 +521,10 @@ static int pfs_build(const char *src_dir, buf_t *out, cntsrc_list *outer, pfs_bu
                 }
                 fclose(f);
                 done += n->size;
-                if (cb) cb(done, total, "PFS: writing files", u);
+                if (cb && !cb(done, total, "PFS: writing files", u)) {
+                    free(all.v); free(fpt); free(dirs.v); free(files.v); pn_free(uroot);
+                    snprintf(err,errcap,"cancelled"); return 0;
+                }
             }
         }
         free(all.v);
@@ -975,7 +978,7 @@ static int mkparent(const char *path){
     return 0;
 }
 
-typedef struct { const char *dst; uint64_t nfiles, nbytes; eng_progress_cb cb; void *u; } ext_ctx;
+typedef struct { const char *dst; uint64_t nfiles, nbytes; eng_progress_cb cb; void *u; int aborted; } ext_ctx;
 static int extract_cb(const char *path, int is_dir, uint64_t size, const uint8_t *data, void *u){
     ext_ctx *ec = (ext_ctx*)u;
     char out[2048];
@@ -988,7 +991,10 @@ static int extract_cb(const char *path, int is_dir, uint64_t size, const uint8_t
     if (size) fwrite(data, 1, (size_t)size, f);
     fclose(f);
     ec->nfiles++; ec->nbytes += size;
-    if (ec->cb) ec->cb(ec->nbytes, ec->nbytes, "PFS: extracting", ec->u);
+    if (ec->cb && !ec->cb(ec->nbytes, ec->nbytes, "PFS: extracting", ec->u)) {
+        ec->aborted = 1;
+        return 0;
+    }
     return 1;
 }
 
@@ -1070,9 +1076,15 @@ int eng_pkg_extract(const char *pkg_path, const char *dst_dir, const char *passc
                 return 0;
             }
             uint32_t ui;
-            ext_ctx ec = { dst_dir, 0, 0, cb, u };
-            if (pfs_find_uroot(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, &ui))
+            ext_ctx ec = { dst_dir, 0, 0, cb, u, 0 };
+            if (pfs_find_uroot(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, &ui)) {
                 pfs_walk_dir(d + L.pfs_off, (size_t)(len - L.pfs_off), &ph, ui, "", extract_cb, &ec, 0);
+                if (ec.aborted) {
+                    free(d);
+                    snprintf(err, errcap, "cancelled");
+                    return 0;
+                }
+            }
         }
     }
     free(d);
@@ -1181,7 +1193,9 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
         }
     }
 
-    if (cb) cb(0, 100, "PKG: building inner PFS image", u);
+    if (cb && !cb(0, 100, "PKG: building inner PFS image", u)) {
+        snprintf(err, errcap, "cancelled"); return 0;
+    }
 
     /* ۱) ایمیج PFS داخلی */
     cntsrc_list outer = {0};
@@ -1194,7 +1208,10 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
     g_last_dirs = pr.dir_count;
     g_last_excl = 0;   /* scan_dir فقط . و .. را رد می‌کند — استثنایی ندارد [PROVEN از کد] */
 
-    if (cb) cb(30, 100, "PKG: assembling CNT container", u);
+    if (cb && !cb(30, 100, "PKG: assembling CNT container", u)) {
+        free(pfs.d); cntsrc_free(&outer);
+        snprintf(err, errcap, "cancelled"); return 0;
+    }
 
     /* ۲) entryهای CNT */
     bent_list ents = {0};
@@ -1412,7 +1429,9 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
         if (boff + msz <= CNT_BLOB_SIZE) sha3_buf(h + boff, msz, h + 0x160);
     }
 
-    if (cb) cb(60, 100, "PKG: finalizing FIH image", u);
+    if (cb && !cb(60, 100, "PKG: finalizing FIH image", u)) {
+        snprintf(err, errcap, "cancelled"); goto fail;
+    }
 
     /* ۳) سرآیند FIH (0x10000، little-endian) */
     fih = (uint8_t*)calloc(1, FIH_REGION);
@@ -1438,7 +1457,9 @@ int eng_pkg_build(const char *src_dir, const char *out_path, const char *content
     }
 
     /* ۴) مونتاژ فایل + سگمنت SI */
-    if (cb) cb(80, 100, "PKG: writing package", u);
+    if (cb && !cb(80, 100, "PKG: writing package", u)) {
+        snprintf(err, errcap, "cancelled"); goto fail;
+    }
     {
         mkparent(out_path);
         /* سگمنت SI را اول در حافظه می‌سازیم تا package_size درست شود */
