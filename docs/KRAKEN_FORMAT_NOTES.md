@@ -35,8 +35,7 @@ the recon. Reference material was analyzed in `/tmp/ref2` (not committed).
 
 ### Test corpus and oracle
 
-- Oracle decoder built from the public clean-room **ooz**
-  project
+- Oracle decoder built from the public clean-room **ooz** project
   (powzix/ooz v7.0, GPL-3.0 — used strictly as a black-box oracle: streams
   were fed in, outputs compared; its source was **not** read or copied).
 - Corpus: ooz `testdata/*.kraken` (official-encoder streams) — 12 files
