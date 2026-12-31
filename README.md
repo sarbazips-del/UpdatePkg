@@ -24,7 +24,8 @@ below is present in code and exercised by automated tests.
 | Reference GUI blob | ✅ **Decrypted** (2,164,992 B HTML, SHA-256 `d44ed260…03495`) |
 | API route parity | ✅ Reference GUI and our GUI expose the **identical** `/api/` set (74 = 74); our server implements all of them (79 route literals incl. aliases) |
 | Smoke tests | ✅ **215 PASS / 0 FAIL** (`make smoke`) |
-| Unit tests | ✅ **41 PASS / 0 FAIL** (`make unit`) |
+| Unit tests | ✅ **67 PASS / 0 FAIL** (`make unit`) |
+| Embedded SCE modules | ✅ **Discovered & extracted** from the reference engine's `.rodata`: the AMPR runtime + "ampr-emu-ng 0.4.0" containing the reference's own Kraken codec ([docs/EMBEDDED_MODULES.md](docs/EMBEDDED_MODULES.md)) |
 | Sanitizers | ✅ ASan+UBSan clean |
 | CI | ✅ clang-18 / prospero toolchain, green on every push |
 | Latest release | `v18-rebuilt.2` (see [Releases](https://github.com/sarbazips-del/UpdatePkg/releases)) |
@@ -118,9 +119,11 @@ the original ZIP is 28,051,066 B, SHA-256 `5aeb…9d0`).
   both GUIs.
 
 Full details: [REVERSE_ENGINEERING_REPORT.md](REVERSE_ENGINEERING_REPORT.md)
-(§19 holds the first-hand binary analysis), the archived parallel-session
-report in [docs/external/](docs/external/), and the browser workshop in
-[webui-workshop/](webui-workshop/).
+(§19 holds the first-hand binary analysis; §20 the 2026-12-31 round that
+found the embedded SCE modules), the archived parallel-session report in
+[docs/external/](docs/external/), the embedded-module write-up in
+[docs/EMBEDDED_MODULES.md](docs/EMBEDDED_MODULES.md), and the browser
+workshop in [webui-workshop/](webui-workshop/).
 
 ## How the reconstruction differs from the reference
 
@@ -156,7 +159,7 @@ release on every `v*` tag.
 ## Testing
 
 ```sh
-make unit       # 41 engine asserts: crypto oracles, LZ4/ZSTD, ZIP, exFAT, PKG round-trips
+make unit       # 67 engine asserts (crypto oracles, LZ4/ZSTD, ZIP, exFAT, PKG round-trips, Onix-Kraken framing)
 make smoke      # 215 end-to-end HTTP checks against the host build (tools/smoke_test.sh)
 ```
 
@@ -176,13 +179,15 @@ src/
   crypto.c embed_gui_blob.c     GUI blob decrypt + embedded blob (generated)
   platform_ps5.c        PS5 install/uninstall (SceAppInstUtil), host stubs
   cli.c pair.c settings.c notify.c home_tile.c util.c
-  engine/               pkg.c zip.c rar.c exfat.c pack.c sha3.c aes_xts.c
+  engine/               pkg.c zip.c rar.c exfat.c pack.c sha3.c aes_xts.c kraken.c
 webui/index.html        web GUI source (contract for all audits)
 tools/
   embed_gui.py          GUI -> encrypted blob (AES-128-CBC + XOR chain)
+  extract_embedded.py   reference-ELF embedded SCE modules -> blobs/images
   smoke_test.sh         215-check end-to-end test suite
-tests/unit_engines.c    41 engine unit asserts
-REVERSE_ENGINEERING_REPORT.md   full 19-section RE report
+tests/unit_engines.c    67 engine unit asserts
+REVERSE_ENGINEERING_REPORT.md   full RE report (§20 = this round)
+docs/EMBEDDED_MODULES.md  the embedded SCE modules + Kraken decoder map
 docs/external/          archived parallel-session report
 webui-workshop/         React/Vite browser RE workshop (builds & verified)
 BUILDING.md  VERIFICATION.md  HOME_SCREEN.md   project notes
