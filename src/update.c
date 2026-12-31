@@ -351,18 +351,29 @@ static void upd_load(void)
 
 static void upd_save_locked(void)
 {
-    char path[2200];
+    /* audit دور۹: اتمیک (tmp+rename) + شکست با WARN — قبلاً مستقیم روی فایل
+     * اصلی می‌نوشت (قطع برق خرابش می‌کرد) و خطای fopen بی‌صدا رد می‌شد. */
+    char path[2200], tmp[2300];
     upd_state_path(path, sizeof(path));
     char dir[2100];
     snprintf(dir, sizeof(dir), "%s", path);
     char *slash = strrchr(dir, '/');
     if (slash) *slash = 0;
     onix_mkdirs(dir);
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-    fprintf(f, "{\"dismissed\":%ld,\"dismissed_for\":\"%s\",\"state\":%d,\"app_done\":%d}",
-            U.dismissed, U.dismissed_for, U.state == 5 ? 5 : (U.state == 4 ? 1 : U.state), U.app_done);
-    fclose(f);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) {
+        onix_debug_write("WARN", "update", "cannot save update state to %s (errno %d)", tmp, errno);
+        return;
+    }
+    int ok = fprintf(f, "{\"dismissed\":%ld,\"dismissed_for\":\"%s\",\"state\":%d,\"app_done\":%d}",
+            U.dismissed, U.dismissed_for, U.state == 5 ? 5 : (U.state == 4 ? 1 : U.state), U.app_done) >= 0;
+    if (ok && fflush(f) != 0) ok = 0;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok || rename(tmp, path) != 0) {
+        remove(tmp);
+        onix_debug_write("WARN", "update", "cannot save update state to %s (errno %d)", path, errno);
+    }
 }
 
 /* ---------------- دانلود https روی PS5 (SceHttp2) ----------------

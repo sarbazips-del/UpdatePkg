@@ -193,7 +193,10 @@ static void journal_write(const char *reskind, const char *source, const char *d
     onix_json_escape(name ? name : "", sn, sizeof(sn));
     onix_json_escape(source ? source : "", ss, sizeof(ss));
     FILE *f = fopen(path, "wb");
-    if (!f) return;
+    if (!f) {
+        onix_debug_write("WARN", "journal", "cannot write resume journal %s (errno %d)", path, errno);
+        return;
+    }
     fprintf(f,
         "{\"kind\":\"%s\",\"source\":\"%s\",\"out\":\"%s\",\"name\":\"%s\",\"t\":%ld,\"body\":\"%s\"}",
         reskind, ss, so, sn, (long)time(NULL), se);
@@ -204,7 +207,9 @@ static void journal_delete(const char *reskind, const char *source)
 {
     char path[2200];
     journal_path(reskind, source, path, sizeof(path));
-    unlink(path);
+    /* audit دور۹: ژورنالِ جاافتاده یعنی پیشنهاد resume اشتباه — حذف ناموفق ثبت شود */
+    if (unlink(path) != 0 && errno != ENOENT)
+        onix_debug_write("WARN", "journal", "cannot delete resume journal %s (errno %d)", path, errno);
 }
 
 /* خواندن کل فایل (سقف 1MiB) — NULL در خطا */

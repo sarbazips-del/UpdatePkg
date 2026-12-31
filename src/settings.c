@@ -49,6 +49,10 @@ void onix_settings_load(void)
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);
     fclose(f);
     buf[n] = 0;
+    /* audit دور۹: فایل موجود ولی بدون هیچ کلید شناخته‌شده (= خراب/ناقص) بی‌صدا
+     * به پیش‌فرض برنگردد — حداقل یک WARN در لاگ دیسک بماند. */
+    if (n > 0 && !strstr(buf, "\"lang\"") && !strstr(buf, "\"sdk\"") && !strstr(buf, "\"drm\""))
+        onix_debug_write("WARN", "settings", "settings.json exists but no known keys parsed; defaults used");
     char v[160];
     if (json_get(buf, "lang", v, sizeof(v)))        snprintf(g_settings.lang, sizeof(g_settings.lang), "%.7s", v);
     if (json_get(buf, "lang_chosen", v, sizeof(v))) g_settings.lang_chosen = atoi(v);

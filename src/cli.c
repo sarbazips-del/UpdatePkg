@@ -67,6 +67,7 @@ typedef struct {
 static int arg_err(const char *msg)
 {
     fprintf(stderr, "[onix] %s\n", msg);
+    onix_debug_write("WARN", "cli", "%s", msg);   /* audit دور۹: خطای آرگومان هم در لاگ دیسک بماند */
     return 22;
 }
 
@@ -345,6 +346,7 @@ static int cli_build(const cli_cfg *c)
     if (!strcmp(fmt, "zip")) {
         if (eng_zip_create(c->src, out, err, sizeof(err))) {
             onix_log("PKG OK: %s", out);
+            if (err[0]) onix_debug_write("WARN", "cli", "zip: %s", err);   /* audit دور۹: یادداشت موفقیتِ ناقص (ردشده‌ها) */
             onix_log("PKG written to %s", out);
             return 0;
         }

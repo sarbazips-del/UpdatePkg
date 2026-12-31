@@ -1776,3 +1776,24 @@ reference disassembly → minimal fix (or exactness proof) → pin test
 - Live 50 MiB test caught (and fixed) a shift-loop bug (.1->.2
   was skipped, deleting the newest backup). UNIT 273 -> 274,
   SMOKE 255 (CLI check now also greps the .1 line), PS5 links.
+## Update 34 — debug round 9: whole-project integration, 20 passes (2026-12-31)
+
+- /api/lang no longer returns fake ok:true when settings save
+  fails (500 errc now, live-verified).
+- Thread-spawn failures: fm sets FJ.error + mirrors [fsjob];
+  install queue marks the item error instead of hanging queued
+  + mirrors [install]; httpd inline fallback WARNs.
+- Persistence honesty: pair sessions and update state now save
+  atomically (tmp+rename) with WARN on failure (both were
+  silent/direct-write before); corrupt settings.json warns on
+  load; resume-journal write/delete failures warn.
+- httpd drops oversized/malformed header connections with a
+  [WARN] [httpd] line (live: 20 KiB header, garbage request).
+- CLI arg errors mirror WARN; zip/rar extract traversal skips
+  and zip-create vanished entries are counted into err notes
+  and mirrored [engine] at callers (live traversal zip: blocked
+  + 2 skipped logged).
+- PS5 platform init: UserService/AppInstUtil load/symbol
+  failures WARN (compile-verified only).
+- Smoke gains an exactness invariant: CLI report error count ==
+  grep count of [ERROR] lines in the log file. SMOKE 255 -> 256.

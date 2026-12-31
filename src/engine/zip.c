@@ -85,11 +85,11 @@ int eng_zip_extract_cb(const char *zip_path, const char *dst_dir, eng_progress_c
             total += st.m_uncomp_size;
     }
     uint64_t done = 0;
-    int ok = 1, aborted = 0;
+    int ok = 1, aborted = 0, nskipped = 0;   /* audit دور۹ */
     for (mz_uint i = 0; i < n; i++) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&z, i, &st)) { ok = 0; continue; }
-        if (!is_safe_name(st.m_filename)) continue;   /* path traversal */
+        if (!is_safe_name(st.m_filename)) { nskipped++; continue; }   /* path traversal */
         char out[2048];
         snprintf(out, sizeof(out), "%s/%s", dst_dir, st.m_filename);
         if (mz_zip_reader_is_file_a_directory(&z, i)) { onix_mkdirs(out); continue; }
@@ -101,6 +101,7 @@ int eng_zip_extract_cb(const char *zip_path, const char *dst_dir, eng_progress_c
     mz_zip_reader_end(&z);
     if (aborted) { snprintf(err, errcap, "cancelled"); return 0; }
     if (!ok) { snprintf(err, errcap, "zip: some entries failed to extract"); return 0; }
+    if (nskipped > 0) snprintf(err, errcap, "zip: %d unsafe entries skipped (path traversal)", nskipped);
     return 1;
 }
 
@@ -113,6 +114,7 @@ typedef struct {
     eng_progress_cb cb; void *u;
     uint64_t done, total;
     int aborted;
+    int skipped;   /* audit دور۹: ورودی‌های جاافتاده حین اسکن (محو/ناخوانا) */
 } zw_ctx;
 
 static uint64_t zip_tree_size(const char *base, const char *rel)
@@ -163,7 +165,7 @@ static int zip_add_dir_ctx(mz_zip_archive *z, const char *base, const char *rel,
         char full2[2048];
         snprintf(full2, sizeof(full2), "%s/%s", base, rel2);
         struct stat st;
-        if (stat(full2, &st) != 0) continue;
+        if (stat(full2, &st) != 0) { wc->skipped++; continue; }   /* audit دور۹: جاافتادگی بی‌رد نماند */
         if (S_ISDIR(st.st_mode)) {
             if (zip_add_dir_ctx(z, base, rel2, level, wc) == -2) { closedir(d); return -2; }
         } else {
@@ -202,6 +204,8 @@ int eng_zip_create_lvl_cb(const char *src_dir, const char *zip_path, int level,
         return 0;
     }
     mz_zip_writer_end(&z);
+    if (wc.skipped > 0)
+        snprintf(err, errcap, "%d entries skipped (vanished/unreadable during scan)", wc.skipped);
     return 1;
 }
 

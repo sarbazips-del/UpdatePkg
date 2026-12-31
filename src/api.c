@@ -279,7 +279,12 @@ void onix_api_dispatch(onix_req_t *req)
             if (onix_form_param(req->body, "lang", v, sizeof(v)) && v[0]) {
                 snprintf(g_settings.lang, sizeof(g_settings.lang), "%.7s", v);
                 g_settings.lang_chosen = 1;
-                onix_settings_save();
+                /* audit دور۹: قبلاً خطای ذخیره نادیده گرفته می‌شد و ok:true
+                 * دروغین برمی‌گشت (تغییر در ریستارت گم می‌شد) */
+                if (onix_settings_save() != 0) {
+                    onix_send_errc(req, 500, 90, "", "cannot save settings");
+                    return;
+                }
             }
             onix_send_json(req, 200, "{\"ok\":true}");
             return;

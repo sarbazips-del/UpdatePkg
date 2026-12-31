@@ -88,13 +88,13 @@ int eng_rar_extract_cb(const char *rar_path, const char *dst_dir, eng_progress_c
         if (f && !dmc_unrar_file_is_directory(&a, i)) total += f->uncompressed_size;
     }
     uint64_t done = 0;
-    int ok = 1, aborted = 0;
+    int ok = 1, aborted = 0, nskipped = 0;   /* audit دور۹ */
     for (dmc_unrar_size_t i = 0; i < n; i++) {
         const dmc_unrar_file *f = dmc_unrar_get_file_stat(&a, i);
         if (!f) { ok = 0; continue; }
         char name[512] = "";
         dmc_unrar_get_filename(&a, i, name, sizeof(name));
-        if (!rar_is_safe(name)) continue;
+        if (!rar_is_safe(name)) { nskipped++; continue; }   /* audit دور۹ */
         char out[2048];
         snprintf(out, sizeof(out), "%s/%s", dst_dir, name);
         if (dmc_unrar_file_is_directory(&a, i)) { onix_mkdirs(out); continue; }
@@ -109,6 +109,7 @@ int eng_rar_extract_cb(const char *rar_path, const char *dst_dir, eng_progress_c
     dmc_unrar_archive_close(&a);
     if (aborted) { snprintf(err, errcap, "cancelled"); return 0; }
     if (!ok) { snprintf(err, errcap, "rar: some entries failed (encrypted or unsupported)"); return 0; }
+    if (nskipped > 0) snprintf(err, errcap, "rar: %d unsafe entries skipped (path traversal)", nskipped);
     return 1;
 }
 

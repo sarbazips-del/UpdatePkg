@@ -916,9 +916,11 @@ static void handle_unpack(onix_req_t *req)
         if (f) { mn = fread(m, 1, 16, f); fclose(f); }
         if (m[0]=='P' && m[1]=='K') {
             ok = eng_zip_extract_cb(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
+            if (ok && err[0]) onix_debug_write("WARN", "engine", "%s", err);
             snprintf(engine, sizeof(engine), "zip");
         } else if (m[0]=='R' && m[1]=='a' && m[2]=='!' ) {
             ok = eng_rar_extract_cb(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
+            if (ok && err[0]) onix_debug_write("WARN", "engine", "%s", err);
             snprintf(engine, sizeof(engine), "rar");
         } else if (m[0]==0x7F && (m[1]=='F' || m[1]=='C' || m[1]==0)) {
             if (!pass[0] && g_settings.passcode[0]) snprintf(pass, sizeof(pass), "%s", g_settings.passcode);
@@ -1108,6 +1110,7 @@ static void handle_fmop(onix_req_t *req)
         onix_send_error(req, 400, err[0] ? err : "cannot extract image");
         return;
     }
+    if (err[0]) onix_debug_write("WARN", "engine", "%s", err);
 
     snprintf(full, sizeof(full), "%s/%s", tree, inner);
     if (!strcmp(op, "mkdir")) {
@@ -1263,6 +1266,7 @@ static int batch_extract_one(const char *src, const char *dst, const char *passw
             snprintf(e2 + l, e2cap - l,
                      " (password provided; this build has no decryption interface)");
         }
+        if (ok && e2[0]) onix_debug_write("WARN", "engine", "%s", e2);
         return ok;
     }
     snprintf(e2, e2cap, "not found");
@@ -2191,8 +2195,16 @@ static int extract_any_local(const char *src, const char *dst, char *err, size_t
         return r == 1;
     }
     onix_mkdirs(dst);
-    if (!strcmp(k, "zip")) return eng_zip_extract_cb(src, dst, patch_cb, NULL, err, errcap);
-    if (!strcmp(k, "rar")) return eng_rar_extract_cb(src, dst, patch_cb, NULL, err, errcap);
+    if (!strcmp(k, "zip")) {
+        int r = eng_zip_extract_cb(src, dst, patch_cb, NULL, err, errcap);
+        if (r && err[0]) onix_debug_write("WARN", "engine", "%s", err);
+        return r;
+    }
+    if (!strcmp(k, "rar")) {
+        int r = eng_rar_extract_cb(src, dst, patch_cb, NULL, err, errcap);
+        if (r && err[0]) onix_debug_write("WARN", "engine", "%s", err);
+        return r;
+    }
     if (!strcmp(k, "pkg")) {
         return eng_pkg_extract(src, dst, g_settings.passcode[0] ? g_settings.passcode : "",
                                patch_cb, NULL, err, errcap);

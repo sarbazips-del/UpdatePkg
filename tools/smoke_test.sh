@@ -684,6 +684,15 @@ else
 fi
 
 
+# دور۹ (یکپارچگی شمارش): عدد گزارش CLI باید دقیقاً با شمارش خطاهای فایل یکی باشد
+EXP_ERR=$(sed -n 's/^error lines (log file)[ ]*: \([0-9]*\).*/\1/p' "$TMPD/cli-report.txt" | head -1)
+ACT_ERR=$(grep -c '\[ERROR\]' "$TMPD/data/onix-debug.txt")
+if [ -n "$EXP_ERR" ] && [ "$EXP_ERR" = "$ACT_ERR" ]; then
+  echo "PASS  شمارش خطای گزارش CLI دقیقاً با فایل لاگ یکی است"; PASS=$((PASS+1))
+else
+  echo "FAIL  report/file error count mismatch (report=$EXP_ERR file=$ACT_ERR)"; FAIL=$((FAIL+1))
+fi
+
 # دور۷ (صداقت دم لاگ): فایل بزرگ‌تر از سقف پاسخ باید نشان برش داشته باشد
 yes | tr -d '\n' | head -c 300000 >> "$TMPD/data/onix-debug.txt"
 curl -s -m 5 "$BASE/api/debug/log" -o "$TMPD/dbglog2.txt"

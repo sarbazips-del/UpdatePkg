@@ -265,7 +265,11 @@ static int handle_request(onix_req_t *req)
         buf[got] = 0;
         if (strstr(buf, "\r\n\r\n")) break;
     }
-    if (!strstr(buf, "\r\n\r\n")) return -1;
+    if (!strstr(buf, "\r\n\r\n")) {
+        /* audit دور۹: هدر سرریز (یا قطع وسط هدر) — قبلاً اتصال بی‌صدا بسته می‌شد */
+        onix_debug_write("WARN", "httpd", "request headers incomplete/oversized from %s; connection dropped", req->client_ip);
+        return -1;
+    }
 
     /* ابتدا جداکننده‌ی هدر/بدنه را پیدا کن (پیش از هر تغییری در بافر) */
     char *hend = strstr(buf, "\r\n\r\n");
@@ -275,7 +279,10 @@ static int handle_request(onix_req_t *req)
 
     /* خط درخواست */
     char method[8] = "", url[4096] = "";
-    if (sscanf(buf, "%7s %4095s", method, url) != 2) return -1;
+    if (sscanf(buf, "%7s %4095s", method, url) != 2) {
+        onix_debug_write("WARN", "httpd", "malformed request line from %s; connection dropped", req->client_ip);
+        return -1;
+    }
     snprintf(req->method, sizeof(req->method), "%s", method);
 
     char *qm = strchr(url, '?');
@@ -405,6 +412,7 @@ int onix_httpd_serve(int port)
 #ifdef PS5_PAYLOAD
     if (onix_platform_install_home_tile(bound) != 0)
         onix_log("Home Screen shortcut unavailable; HTTP service remains active");
+        onix_debug_write("WARN", "httpd", "Home Screen shortcut unavailable; HTTP service remains active");
 #endif
     onix_ui_start(bound);   /* native UI now displays and opens the actual port */
     char portfile[1024];
@@ -449,6 +457,10 @@ int onix_httpd_serve(int port)
         if (created)
             pthread_detach(th);
         else {
+            /* audit دور۹: هر دو تلاش spawn شکست خورد — اتصال inline سرویس
+             * می‌شود (گرسنگی منابع) ولی رویداد باید در لاگ باشد. */
+            onix_log("httpd: thread spawn failed; serving connection inline on %s", req->client_ip);
+            onix_debug_write("WARN", "httpd", "thread spawn failed; serving connection inline");
             conn_thread(req);
         }
     }

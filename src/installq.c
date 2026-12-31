@@ -36,6 +36,7 @@ static iq_t IQ = { PTHREAD_MUTEX_INITIALIZER, {{0, "", "", 0, "", ""}}, 0, 1, 0 
 
 static void *iq_worker(void *arg);
 static int iq_ensure_worker(void);
+static iq_item *iq_find_by_id(int id);   /* audit دور۹: اعلان جلو برای مسیر خطای spawn در enqueue */
 
 int onix_install_enqueue(const char *path)
 {
@@ -59,7 +60,20 @@ int onix_install_enqueue(const char *path)
     int need_worker = !IQ.running;
     if (need_worker) IQ.running = 1;
     pthread_mutex_unlock(&IQ.mx);
-    if (need_worker) iq_ensure_worker();
+    if (need_worker && iq_ensure_worker() != 0) {
+        /* audit دور۹: spawn شکست خورد — مورد روی «queued» آویزان نماند؛ خطای
+         * صادقانه در وضعیتش بنشیند (GUI می‌بیند) و روی دیسک هم ثبت شود. */
+        pthread_mutex_lock(&IQ.mx);
+        iq_item *it2 = iq_find_by_id(id);
+        if (it2) {
+            snprintf(it2->state, sizeof(it2->state), "error");
+            it2->error_code = 90;
+            snprintf(it2->error_arg, sizeof(it2->error_arg), "%s", "cannot start install worker");
+            snprintf(it2->detail, sizeof(it2->detail), "%s", "cannot start install worker");
+        }
+        pthread_mutex_unlock(&IQ.mx);
+        onix_debug_error("install", "cannot start install worker for %s", path);
+    }
     return id;
 }
 

@@ -723,7 +723,9 @@ int onix_fs_op(const char *body, char *err, size_t errcap)
         pthread_mutex_lock(&FJ.mx);
         FJ.running = 0;
         snprintf(FJ.state, sizeof(FJ.state), "error");
+        snprintf(FJ.error, sizeof(FJ.error), "cannot start file worker");   /* audit دور۹: قبلاً FJ.error خالی می‌ماند */
         pthread_mutex_unlock(&FJ.mx);
+        onix_debug_error("fsjob", "cannot start file worker");
         snprintf(err, errcap, "cannot start file worker");
         free(a->body);
         free(a);
