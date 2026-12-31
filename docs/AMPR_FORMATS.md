@@ -120,7 +120,7 @@ Error fragments (mod-b data, referenced as ptr+len pairs): `"volume
 header"` (13 B, @0xa07f5) for the magic/version/CRC class and `"volume
 header values"` (20 B, @0xa07e1) for the field-range class.
 
-### 5.1 The CRC — derivation and an honest caveat
+### 5.1 The CRC — corrected derivation (hole-at-slot, unified with §8)
 
 The parser runs a `pclmulqdq` folding chain (0x7b384-0x7b491) —
 **CLMUL-accelerated IEEE CRC-32** (zlib-style constants 0x1DB710641 /
@@ -128,26 +128,37 @@ The parser runs a `pclmulqdq` folding chain (0x7b384-0x7b491) —
 load-VA 0xa0904; Castagnoli absent from the module) — then
 `xor 0x3c(%rsi),%eax; cmp $0xffffffff,%eax` (0x7b494-0x7b497).
 
-Byte coverage, read from the folds: the chain consumes header bytes
-`[0x00..0x30)` (three 16-byte folds) **plus** `[0x34..0x3C)` (the tail
-register, built by `vmovq 0x30` + `vpinsrd $2, 0x38` + `vpslldq $4`,
-which drops the four bytes at +0x30). Those four bytes are pinned zero by
-the reserved check, so the exclusion is unobservable in any valid header.
-The final four table rounds take no message bytes (pure diffusion of the
-reduced state).
+Byte coverage, read from the folds: the chain consumes the **full header
+prefix `[0x00..0x3C)`** — the 16-byte folds cover `[0..0x30)` and the
+tail register carries `[0x30..0x3C)`: `vmovq 0x30` loads
+hdr[0x30..0x38), `vpinsrd $2, 0x38` inserts hdr[0x38..0x3C), and the
+`vpslldq $4` shifts the register left **zero-filling the low 4 bytes** —
+it drops the alignment pad, not message bytes; all twelve tail bytes
+ride in lanes 1..3 and fold into the chain. The four trailing byte-wise
+table rounds burn the slot's four zero-substituted bytes.
+
+*Correction 2026-12-31 (lane #17):* an earlier revision of this section
+misread the `vpslldq` as excluding hdr[0x30..0x34) and implemented a
+skip-coverage chain in `eng_ampr_zdt1_validate`. The two conventions
+produce different CRCs (0x794b107e vs 0x2a7bb814 on the unit fixture),
+so that check was wrong — self-consistent with its own test fixtures,
+which is why the suite stayed green. The corrected reading also unifies
+ZDT1 with the hole-at-slot convention of §8 instead of leaving it the
+exception.
 
 Equivalent formulation implemented in `eng_ampr_zdt1_validate`:
 
 ```
-stored_crc == crc32_ieee( hdr[0x00..0x30) ++ hdr[0x34..0x3C) )   /* zlib-style */
+stored_crc == crc32_hole(hdr, 0x40, 0x3C)
+            == crc32_ieee( hdr[0x00..0x3C) ++ 4 zero bytes )   /* zlib-style */
 ```
 
-**Caveat (stated openly):** no real `AMPRZDT1` volume exists in this
-repo, so this convention could not be confirmed against a fixture — the
-CLMUL tail is the one place where a static misreading could hide (the
-"included vs excluded +0x30..+0x34" question; both candidate conventions
-are described above). The validator's error string names this section. A
-single real volume settles it.
+**Confidence:** the convention now derives from the same primitive as
+the four cross-verified consumption sites (§8), and the instruction
+semantics of the tail construction are unambiguous. No real `AMPRZDT1`
+volume exists in this repo yet, so an end-to-end fixture confirmation is
+still pending — but the earlier "which bytes are excluded" uncertainty
+is resolved.
 
 ## 6. AMPRIDX3 — the path index (outer engine + mod-a, two dialects)
 
@@ -315,11 +326,13 @@ iovec-style scatter). Plain u32 return.
 **Unified rule:** every 0x40-byte header (block span, CFG1) carries its
 checksum at **end−8 (+0x38)** and satisfies
 `crc32_ieee(header with the slot zeroed) == stored`; `AMPRPAK4` (0x80
-bytes) is the same with the slot at **+0x74**. `AMPRZDT1` remains the
-documented exception (slot at +0x3C, coverage `[0..0x30) ++ [0x34..0x3C)`,
-see §5.1 and its fixture caveat). This resolves the Arena session's
-open checksum-integration question for the half-decode lane — recorded
-in [issue #17](https://github.com/sarbazips-del/UpdatePkg/issues/17).
+bytes) is the same with the slot at **+0x74**; `AMPRZDT1` (slot at the
+very end, +0x3C) conforms too after the §5.1 correction —
+`crc32_hole(hdr, 0x40, 0x3C)`. The whole family uses one convention:
+**CRC the header with the checksum's own 4 bytes zero-substituted.**
+This resolves the Arena session's open checksum-integration question for
+the half-decode lane — recorded in
+[issue #17](https://github.com/sarbazips-del/UpdatePkg/issues/17).
 
 ## 9. The trap stubs `0x7b738`–`0x7b768` (mod-b) — not validators
 
@@ -343,8 +356,10 @@ session's scanner notes).
 * The semantics of the index record's `A`/`B` u64 fields (file offset /
   size / asset id — not yet pinned; the entry-add caller at 0xfb700
   suggests A comes from the caller and B from a lookup, no constants).
-* The AMPRZDT1 CRC convention is a *derived candidate* (§5.1) until a
-  real volume fixture exists.
+* The AMPRZDT1 CRC convention is derived from the shared `crc32_hole`
+  primitive and corrected instruction-level reading (§5.1); an
+  end-to-end confirmation against a real volume fixture is still pending
+  (none exists in-repo).
 * The AMPRCMD1 command payload layout (0x48 bytes per record).
 * The semantics of `AMPRCFG1`'s param A/B (+0x20/+0x28 — the
   `|0x3FFF` mask check is pinned, the field meanings are not), and what
