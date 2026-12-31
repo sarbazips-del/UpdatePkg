@@ -58,8 +58,15 @@ int onix_send_bytes(onix_req_t *req, int code, const char *ctype,
     return 0;
 }
 
+/* سیستم دیباگ: همه‌ی پاسخ‌های خطا اینجا متمرکز ثبت می‌شوند تا هیچ خطای
+ * API از قلم نیفتد. گارد thread-local از ثبت مضاعف send_error جلوگیری می‌کند. */
+static _Thread_local int g_send_error_active = 0;
+
 int onix_send_json(onix_req_t *req, int code, const char *json)
 {
+    if (json && !g_send_error_active && strstr(json, "\"ok\":false"))
+        onix_debug_error("http", "%s %s -> %d %.280s",
+                         req->method, req->path, code, json);
     return onix_send_bytes(req, code, "application/json; charset=utf-8",
                            json, strlen(json));
 }
@@ -69,7 +76,11 @@ int onix_send_error(onix_req_t *req, int code, const char *error)
     char esc[512], buf[600];
     onix_json_escape(error, esc, sizeof(esc));
     snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\"}", esc);
-    return onix_send_json(req, code, buf);
+    onix_debug_error("http", "%s %s -> %d %s", req->method, req->path, code, error ? error : "");
+    g_send_error_active = 1;
+    int rc = onix_send_json(req, code, buf);
+    g_send_error_active = 0;
+    return rc;
 }
 
 /* خطا با قرارداد کدگذاری اصلی: error_code = کلاس ERR NN (جدول GUI: 22 ARGS,

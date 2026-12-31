@@ -1,0 +1,511 @@
+/* debuglog.c — سیستم دیباگ Onix Hub: ثبت خطا روی دیسک + گزارش خودتشخیصی
+ *
+ * هدف (درخواست کاربر، «سیستم دیباگ»): هر خطا، ناکامی و وضعیت ناقص باید با
+ * جزئیات در فایل متنی داخل پوشه‌ی داده (روی PS5: ‎/data/onixhub‎، روی هاست:
+ * ‎$ONIX_DATA_DIR‎ یا ‎./onixhub_data‎) ذخیره شود تا بعد از اجرا روی کنسول
+ * معلوم باشد چه چیز کار نکرده و برای تکمیل ۱۰۰٪ پروژه چه مانده است.
+ *
+ * فایل‌ها:
+ *   onix-debug.txt          — لاگ جاری (خط‌به‌خط، timestamp‌دار، چرخش در ‎.1‎)
+ *   onix-debug-report.txt   — گزارش خودتشخیصی (در استارت‌آپ و با درخواست)
+ *
+ * چه چیزی ثبت می‌شود:
+ *   - همه‌ی ‎onix_log‎ها (tee خودکار در util.c) — استارت‌آپ، خطاهای bind،
+ *     هشدار settings و...
+ *   - همه‌ی خطاهای HTTP (‎onix_send_error‎ در httpd.c) با method/path/code
+ *   - پاسخ‌های JSON با ‎"ok":false‎ (‎onix_send_json‎ در httpd.c)
+ *   - فراخوانی‌های صریح ‎onix_debug_error/warn‎ در مسیرهای شکست کلیدی
+ *   - کرش‌ها (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE) از طریق signal handler
+ *
+ * محدودیت صادقانه: فقط مسیرهایی که خطا را گزارش می‌کنند دیده می‌شوند؛
+ * به همین دلیل سه لایه‌ی بالا (log tee + HTTP مرکزی + فراخوانی صریح) پوشش
+ * عملی را کامل می‌کند. thread-safe (mutex) و پس از هر خط flush.
+ */
+#include "onix.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <time.h>
+#include <errno.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#define DBG_DEFAULT_MAX_BYTES (512L * 1024L)   /* سقف onix-debug.txt پیش از چرخش */
+
+static pthread_mutex_t g_dbg_mu = PTHREAD_MUTEX_INITIALIZER;
+static FILE   *g_dbg_fp = NULL;
+static char    g_dbg_dir[1024] = "";
+static char    g_dbg_log_path[1200] = "";
+static char    g_dbg_report_path[1200] = "";
+static int     g_dbg_inited = 0;
+static long    g_dbg_max_bytes = DBG_DEFAULT_MAX_BYTES;
+static long    g_dbg_errors = 0;        /* ERRORهای این اجرا */
+static long    g_dbg_lines = 0;         /* کل خط‌های این اجرا */
+static volatile sig_atomic_t g_dbg_crashes = 0;
+
+/* httpd.c در unit-test لینک نمی‌شود؛ weak تا لینک تست نشکند. */
+extern int onix_httpd_port(void) __attribute__((weak));
+
+static void dbg_stamp(char *out, size_t cap)
+{
+    time_t t = time(NULL);
+    struct tm tmv;
+    localtime_r(&t, &tmv);
+    snprintf(out, cap, "%04d-%02d-%02d %02d:%02d:%02d",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+             tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+}
+
+static void dbg_rotate_locked(void)
+{
+    char bak[1300];
+    struct stat st;
+    if (!g_dbg_fp) return;
+    if (stat(g_dbg_log_path, &st) != 0 || st.st_size <= g_dbg_max_bytes) return;
+    fclose(g_dbg_fp);
+    g_dbg_fp = NULL;
+    snprintf(bak, sizeof(bak), "%s.1", g_dbg_log_path);
+    remove(bak);
+    rename(g_dbg_log_path, bak);
+    g_dbg_fp = fopen(g_dbg_log_path, "ab");
+}
+
+static void dbg_open_locked(void)
+{
+    if (g_dbg_fp) return;
+    g_dbg_fp = fopen(g_dbg_log_path, "ab");
+}
+
+/* نوشتن داخلی — بدون فراخوانی onix_log (ضد بازگشت). mutex باید... گرفته می‌شود. */
+static void dbg_write_locked(const char *level, const char *tag, const char *msg)
+{
+    char ts[32];
+    if (!g_dbg_inited) return;
+    dbg_open_locked();
+    if (!g_dbg_fp) return;
+    dbg_rotate_locked();
+    if (!g_dbg_fp) return;
+    dbg_stamp(ts, sizeof(ts));
+    if (tag && *tag)
+        fprintf(g_dbg_fp, "%s [%s] [%s] %s\n", ts, level, tag, msg);
+    else
+        fprintf(g_dbg_fp, "%s [%s] %s\n", ts, level, msg);
+    fflush(g_dbg_fp);
+    g_dbg_lines++;
+}
+
+/* ---------- signal handler کرش (async-signal-safe-ish: open/write/close) ---------- */
+static void dbg_crash_handler(int sig, siginfo_t *info, void *uctx)
+{
+    (void)uctx;
+    char buf[512];
+    char ts[32];
+    time_t t = time(NULL);
+    struct tm tmv;
+    localtime_r(&t, &tmv);
+    snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+             tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    g_dbg_crashes++;
+    int n = snprintf(buf, sizeof(buf),
+                     "%s [CRASH] signal %d (%s) fault_addr=%p pid=%ld\n",
+                     ts, sig,
+                     sig == SIGSEGV ? "SIGSEGV" : sig == SIGABRT ? "SIGABRT" :
+                     sig == SIGBUS  ? "SIGBUS"  : sig == SIGILL ? "SIGILL" :
+                     sig == SIGFPE  ? "SIGFPE"  : "?",
+                     (info && info->si_addr) ? info->si_addr : (void *)0,
+                     (long)getpid());
+    if (n > 0 && g_dbg_log_path[0]) {
+        int fd = open(g_dbg_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            ssize_t w = write(fd, buf, (size_t)(n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1));
+            (void)w;
+            close(fd);
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+    _exit(128 + sig);
+}
+
+static void dbg_install_signals(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = dbg_crash_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+}
+
+void onix_debug_init(void)
+{
+    const char *dir;
+    pthread_mutex_lock(&g_dbg_mu);
+    if (g_dbg_inited) { pthread_mutex_unlock(&g_dbg_mu); return; }
+    dir = onix_data_dir();
+    snprintf(g_dbg_dir, sizeof(g_dbg_dir), "%s", dir);
+    onix_mkdirs(g_dbg_dir);
+    snprintf(g_dbg_log_path, sizeof(g_dbg_log_path), "%s/onix-debug.txt", g_dbg_dir);
+    snprintf(g_dbg_report_path, sizeof(g_dbg_report_path),
+             "%s/onix-debug-report.txt", g_dbg_dir);
+    g_dbg_inited = 1;
+    dbg_open_locked();
+    if (g_dbg_fp) {
+        char ts[32];
+        dbg_stamp(ts, sizeof(ts));
+        fprintf(g_dbg_fp,
+                "===== session start %s pid=%ld build=v%s (%s) data=%s =====\n",
+                ts, (long)getpid(), ONIX_VERSION, ONIX_BUILD_TAG, g_dbg_dir);
+        fflush(g_dbg_fp);
+    }
+    pthread_mutex_unlock(&g_dbg_mu);
+    dbg_install_signals();
+}
+
+void onix_debug_write(const char *level, const char *tag, const char *fmt, ...)
+{
+    char msg[3300];
+    va_list ap;
+    if (!level) level = "INFO";
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt ? fmt : "", ap);
+    va_end(ap);
+    pthread_mutex_lock(&g_dbg_mu);
+    if (!g_dbg_inited) {
+        /* lazy init بدون onix_log تا بازگشت رخ ندهد */
+        pthread_mutex_unlock(&g_dbg_mu);
+        onix_debug_init();
+        pthread_mutex_lock(&g_dbg_mu);
+    }
+    if (!strcmp(level, "ERROR")) g_dbg_errors++;
+    dbg_write_locked(level, tag, msg);
+    pthread_mutex_unlock(&g_dbg_mu);
+}
+
+void onix_debug_error(const char *tag, const char *fmt, ...)
+{
+    char msg[3300];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt ? fmt : "(error)", ap);
+    va_end(ap);
+    onix_debug_write("ERROR", tag, "%s", msg);
+}
+
+void onix_debug_warn(const char *tag, const char *fmt, ...)
+{
+    char msg[3300];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt ? fmt : "(warning)", ap);
+    va_end(ap);
+    onix_debug_write("WARN", tag, "%s", msg);
+}
+
+long onix_debug_error_count(void)
+{
+    long n;
+    pthread_mutex_lock(&g_dbg_mu);
+    n = g_dbg_errors;
+    pthread_mutex_unlock(&g_dbg_mu);
+    return n;
+}
+
+long onix_debug_line_count(void)
+{
+    long n;
+    pthread_mutex_lock(&g_dbg_mu);
+    n = g_dbg_lines;
+    pthread_mutex_unlock(&g_dbg_mu);
+    return n;
+}
+
+const char *onix_debug_log_path(void)
+{
+    if (!g_dbg_inited) onix_debug_init();
+    return g_dbg_log_path;
+}
+
+const char *onix_debug_report_path(void)
+{
+    if (!g_dbg_inited) onix_debug_init();
+    return g_dbg_report_path;
+}
+
+void onix_debug_set_max_bytes(long n)
+{
+    if (n < 1024) n = 1024;
+    pthread_mutex_lock(&g_dbg_mu);
+    g_dbg_max_bytes = n;
+    pthread_mutex_unlock(&g_dbg_mu);
+}
+
+/* ---------- tail لاگ (برای API/UI) ---------- */
+int onix_debug_read_tail(char *buf, size_t cap)
+{
+    FILE *f;
+    struct stat st;
+    size_t want, got;
+    if (!buf || cap < 2) return -1;
+    buf[0] = 0;
+    if (!g_dbg_inited) onix_debug_init();
+    pthread_mutex_lock(&g_dbg_mu);
+    if (g_dbg_fp) fflush(g_dbg_fp);
+    f = fopen(g_dbg_log_path, "rb");
+    pthread_mutex_unlock(&g_dbg_mu);
+    if (!f) return 0;
+    if (stat(g_dbg_log_path, &st) != 0) { fclose(f); return 0; }
+    want = st.st_size < (off_t)(cap - 1) ? (size_t)st.st_size : cap - 1;
+    if ((off_t)want < st.st_size) {
+        /* از خط بعدِ نقطه‌ی برش شروع کن تا خط ناقص نشان ندهیم */
+        if (fseek(f, st.st_size - (off_t)want, SEEK_SET) != 0) { fclose(f); return 0; }
+        int c = fgetc(f);
+        while (c != EOF && c != '\n') c = fgetc(f);
+        if (c == EOF) { fclose(f); return 0; }
+        long pos = ftell(f);
+        if (pos < 0) { fclose(f); return 0; }
+        want = (size_t)((off_t)pos < st.st_size ? st.st_size - (off_t)pos : 0);
+    }
+    got = fread(buf, 1, want, f);
+    buf[got] = 0;
+    fclose(f);
+    return (int)got;
+}
+
+/* ---------- گزارش خودتشخیصی ---------- */
+static int dbg_file_size(const char *path, long *size_out)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    *size_out = (long)st.st_size;
+    return 1;
+}
+
+/* تلاش واقعی نوشتن در data dir — نتیجه‌ی واقعی، نه ادعای فرضی */
+static int dbg_probe_writable(char *errbuf, size_t cap)
+{
+    char probe[1200];
+    FILE *f;
+    int e;
+    snprintf(probe, sizeof(probe), "%s/.debug_probe_%ld", g_dbg_dir, (long)getpid());
+    f = fopen(probe, "wb");
+    if (!f) {
+        e = errno;
+        snprintf(errbuf, cap, "%s (errno %d)", strerror(e), e);
+        return 0;
+    }
+    fputs("onix-debug-probe\n", f);
+    if (fclose(f) != 0) {
+        e = errno;
+        remove(probe);
+        snprintf(errbuf, cap, "%s (errno %d)", strerror(e), e);
+        return 0;
+    }
+    remove(probe);
+    return 1;
+}
+
+struct dbg_rp { FILE *f; };
+
+static void rp(struct dbg_rp *r, const char *fmt, ...)
+{
+    char buf[4096];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    fputs(buf, r->f);
+    fputc('\n', r->f);
+}
+
+/* موتورهای کامپایل‌شده (مطابق ENG_SRCS در Makefile نگه داشته شود) */
+static const char *const DBG_ENGINES[] = {
+    "sha3", "aes_xts", "zip (miniz)", "rar (dmc_unrar)", "exfat",
+    "pack", "pkg", "kraken (official decoder + Onix validators)"
+    " + kraken_enc (encoder)", "ampr",
+    "lz4/lz4hc", "zstd", "miniz",
+};
+
+int onix_debug_write_report(const char *path)
+{
+    char defpath[1200];
+    const char *out = path;
+    struct dbg_rp r;
+    char ts[32], pbuf[1200], ebuf[256];
+    long sz = 0;
+    int wr_ok, port;
+    FILE *tail;
+    char tbuf[65536];
+    size_t elast = sizeof(tbuf) - 1, tgot;
+    long logsz = 0;
+
+    if (!g_dbg_inited) onix_debug_init();
+    if (!out || !*out) {
+        snprintf(defpath, sizeof(defpath), "%s", g_dbg_report_path);
+        out = defpath;
+    }
+    r.f = fopen(out, "wb");
+    if (!r.f) {
+        onix_debug_error("debuglog", "cannot write report %s: %s (errno %d)",
+                         out, strerror(errno), errno);
+        return -1;
+    }
+    dbg_stamp(ts, sizeof(ts));
+    port = onix_httpd_port ? onix_httpd_port() : 0;
+
+    rp(&r, "======================================================================");
+    rp(&r, "ONIX HUB — DEBUG REPORT  (سیستم دیباگ: خطاها و وضعیت ناقص)");
+    rp(&r, "generated     : %s", ts);
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdate-time"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdate-time"
+#endif
+    rp(&r, "build         : v%s (%s)  compiled %s %s",
+       ONIX_VERSION, ONIX_BUILD_TAG, __DATE__, __TIME__);
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+#ifdef PS5_PAYLOAD
+    rp(&r, "target        : PS5 payload (onix-hub.elf)");
+#elif defined(HOST_BUILD)
+    rp(&r, "target        : HOST build (Linux, تست دود)");
+#else
+    rp(&r, "target        : unknown build flavour");
+#endif
+    rp(&r, "pid           : %ld", (long)getpid());
+    rp(&r, "data dir      : %s", g_dbg_dir);
+    rp(&r, "debug log     : %s", g_dbg_log_path);
+    rp(&r, "this report   : %s", out);
+    rp(&r, "");
+
+    /* --- پروب‌های واقعی روی دیسک --- */
+    wr_ok = dbg_probe_writable(ebuf, sizeof(ebuf));
+    rp(&r, "--- ذخیره‌سازی (probe واقعی) ---");
+    rp(&r, "data dir writable : %s", wr_ok ? "OK" : ebuf);
+    if (dbg_file_size(g_dbg_log_path, &logsz))
+        rp(&r, "onix-debug.txt    : %ld bytes", logsz);
+    else
+        rp(&r, "onix-debug.txt    : MISSING (هنوز نوشته نشده)");
+    snprintf(pbuf, sizeof(pbuf), "%s/settings.json", g_dbg_dir);
+    if (dbg_file_size(pbuf, &sz)) rp(&r, "settings.json     : exists (%ld bytes)", sz);
+    else                          rp(&r, "settings.json     : missing (تنظیمات ذخیره نشده)");
+    snprintf(pbuf, sizeof(pbuf), "%s/onix-hub.elf.new", g_dbg_dir);
+    if (dbg_file_size(pbuf, &sz)) rp(&r, "staged update     : exists (%ld bytes)", sz);
+    else                          rp(&r, "staged update     : none (آپدیتی آماده نیست)");
+    snprintf(pbuf, sizeof(pbuf), "%s/gui_port", g_dbg_dir);
+    if (dbg_file_size(pbuf, &sz)) rp(&r, "gui_port file     : exists (%ld bytes)", sz);
+    else                          rp(&r, "gui_port file     : missing");
+    rp(&r, "");
+
+    /* --- وضعیت سرور/GUI --- */
+    rp(&r, "--- سرور و GUI ---");
+    if (port > 0) rp(&r, "HTTP server     : RUNNING on port %d", port);
+    else          rp(&r, "HTTP server     : not running (CLI/startup mode)");
+    {
+        size_t glen = 0;
+        const unsigned char *gui = onix_gui_page(&glen);
+        if (gui && glen >= 9 && !strncmp((const char *)gui, "<!doctype", 9))
+            rp(&r, "GUI blob        : OK (%zu bytes decrypted)", glen);
+        else
+            rp(&r, "GUI blob        : BROKEN (decrypt failed, %zu bytes)", glen);
+    }
+    rp(&r, "");
+
+    /* --- موتورها --- */
+    rp(&r, "--- موتورهای فایل (در بیلد حاضر) ---");
+    for (size_t i = 0; i < sizeof(DBG_ENGINES) / sizeof(DBG_ENGINES[0]); i++)
+        rp(&r, "  %-52s compiled-in", DBG_ENGINES[i]);
+    rp(&r, "  %-52s store-only writer (ساخت فشرده وجود ندارد)", "rar create");
+    rp(&r, "");
+
+    /* --- خطاهای این اجرا --- */
+    rp(&r, "--- خطاهای این اجرا ---");
+    rp(&r, "error lines   : %ld", onix_debug_error_count());
+    rp(&r, "total log lines (this run): %ld", onix_debug_line_count());
+    rp(&r, "crashes caught: %ld", (long)g_dbg_crashes);
+    rp(&r, "");
+
+    /* --- باقی‌مانده‌ی ۱۰۰٪ (از روی فلگ‌های واقعی بیلد) --- */
+    rp(&r, "--- برای تکمیل ۱۰۰٪ پروژه چه مانده است (وضعیت واقعی بیلد حاضر) ---");
+#ifdef PS5_PAYLOAD
+    rp(&r, "[UNVERIFIED] اجرای واقعی روی کنسول PS5 لازم است: نصب PKG با");
+    rp(&r, "               AppInstUtil، اعلان‌ها، کاشی Home Screen و درایورهای");
+    rp(&r, "               شبکه — روی هاست/شبیه‌ساز قابل تأیید نیستند.");
+    rp(&r, "[OK] HTTPS آپدیت از طریق SceHttp2/SceSsl در این بیلد لینک شده است.");
+    rp(&r, "[OK] هر ۹ کتابخانه‌ی مرجع (Sce*) در ELF لینک شده‌اند؛ +۲ برای https.");
+#else
+    rp(&r, "[MISSING-ON-HOST] نصب PKG روی کنسول (AppInstUtil فقط در بیلد PS5؛");
+    rp(&r, "               روی هاست خطای صادقانه برمی‌گردد و نصب انجام نمی‌شود).");
+    rp(&r, "[MISSING-ON-HOST] دانلود آپدیت https از کنسول (TLS در بیلد هاست 501");
+    rp(&r, "               صادقانه می‌دهد؛ مسیر مرورگر ‎/api/update/local‎ کار می‌کند).");
+    rp(&r, "[MISSING-ON-HOST] اعلان کنسول/پد/ویدیو (فقط لاگ متنی روی هاست).");
+    rp(&r, "[ACTION] برای پوشش کامل: ‎make ps5‎ و اجرا روی PS5 واقعی؛ لاگ همین");
+    rp(&r, "               فایل مشخص می‌کند هر مسیر روی کنسول چه خطایی داده است.");
+#endif
+    rp(&r, "[NOTE] ساخت فشرده‌ی RAR وجود ندارد (فقط store) — عمدی و مستند.");
+    if (!wr_ok)
+        rp(&r, "[PROBLEM] پوشه‌ی داده قابل نوشتن نیست: %s — خطاها روی دیسک", ebuf);
+    if (onix_debug_error_count() > 0)
+        rp(&r, "[PROBLEM] %ld خطا در این اجرا ثبت شده — دمِ لاگ در ادامه آمده است.",
+           onix_debug_error_count());
+    rp(&r, "");
+
+    /* --- دمِ لاگ --- */
+    rp(&r, "--- آخرین خطاهای ثبت‌شده (دم onix-debug.txt) ---");
+    pthread_mutex_lock(&g_dbg_mu);
+    if (g_dbg_fp) fflush(g_dbg_fp);
+    pthread_mutex_unlock(&g_dbg_mu);
+    tail = fopen(g_dbg_log_path, "rb");
+    if (tail) {
+        struct stat tst;
+        if (stat(g_dbg_log_path, &tst) == 0 && tst.st_size > (off_t)elast) {
+            fseek(tail, tst.st_size - (off_t)elast, SEEK_SET);
+            int c = fgetc(tail);
+            while (c != EOF && c != '\n') c = fgetc(tail);
+        }
+        tgot = fread(tbuf, 1, elast, tail);
+        tbuf[tgot] = 0;
+        fclose(tail);
+        if (tgot) {
+            fputs(tbuf, r.f);
+            if (tbuf[tgot - 1] != '\n') fputc('\n', r.f);
+        } else {
+            rp(&r, "(لاگ خالی است)");
+        }
+    } else {
+        rp(&r, "(لاگ خوانده نشد)");
+    }
+    rp(&r, "--- پایان گزارش ---");
+    fclose(r.f);
+
+    /* گزارش فقط در مسیر پیش‌فرض بود؟ خطای نوشتن خودش هم لاگ شود */
+    {
+        struct stat stf;
+        if (stat(out, &stf) == 0) {
+            sz = (long)stf.st_size;
+            onix_debug_write("INFO", "debuglog", "report written: %s (%ld bytes)", out, sz);
+            return (int)sz;
+        }
+    }
+    return 0;
+}
+
+long onix_debug_crash_count(void)
+{
+    return (long)g_dbg_crashes;
+}

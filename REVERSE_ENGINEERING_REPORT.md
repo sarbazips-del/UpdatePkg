@@ -183,9 +183,9 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
 
 ## ۱۲) نتایج تست‌ها
 
-- **Unit (`make unit`): 248 PASS / 0 FAIL** — شامل ۲۲۲ تست موتور (Z.ai+Arena) و
-  پین‌های Kraken/Onix/AMPR/install-path.
-- **Smoke (`tools/smoke_test.sh`): 247 PASS / 0 FAIL.**
+- **Unit (`make unit`): 257 PASS / 0 FAIL** — موتورها، رمزنگاری،
+  پین‌های Kraken/Onix/AMPR/install-path و سیستم دیباگ (لاگ روی دیسک/گزارش).
+- **Smoke (`tools/smoke_test.sh`): 250 PASS / 0 FAIL.**
 - **Differential:** رمزگشایی Kraken روی corpus دوازده‌فایلی Silesia
   (211 MB) بایت‌به‌بایت برابر اصل — هم در این مخزن و هم به‌صورت مستقل توسط
   Z.ai بازتولید شده (`docs/HANDOFF_2026-12-31.md`).
@@ -284,3 +284,10 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
   round-trip از مسیر dmc_unrar؛ ساخت فشرده همچنان وجود ندارد.
   ردیف RAR: ۶۰٪ ← **۷۵٪**.
 - جریان آپدیت (feed→apply→sha) از قبل در smoke پوشش integration داشت و سبز است.
+- **سیستم دیباگ (جدید):** ماژول `src/debuglog.c` — هر خطا در
+  `onix-debug.txt` داخل data dir ثبت می‌شود (tee لاگ CPU + هوک مرکزی HTTP +
+  کرش‌هندلر سیگنال)، و `onix-debug-report.txt` در هر استارت‌آپ با پروب‌های
+  واقعی (نوشتن‌پذیری data dir، فایل‌های settings/staged/gui_port، سلامت GUI،
+  فهرست موتورها، شمارنده‌ی خطا) و بخش «برای تکمیل ۱۰۰٪ چه مانده» تازه می‌شود؛
+  دسترسی CLI ‏(`--debug-report`) و HTTP ‏(‎`/api/debug/report`‎، ‎`/api/debug/log`‎).
+  جزئیات: `docs/DEBUG_SYSTEM.md`. شمارنده‌ها پس از این تغییر: UNIT ‏۲۵۷، SMOKE ‏۲۵۰.

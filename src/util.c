@@ -14,12 +14,14 @@
 
 void onix_log(const char *fmt, ...)
 {
+    char buf[3300];
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "[onix] ");
-    vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
+    vsnprintf(buf, sizeof(buf), fmt ? fmt : "", ap);
     va_end(ap);
+    fprintf(stderr, "[onix] %s\n", buf);
+    /* سیستم دیباگ: هر خط لاگ روی دیسک هم ثبت می‌شود (tee) */
+    onix_debug_write("INFO", NULL, "%s", buf);
 }
 
 const char *onix_data_dir(void)

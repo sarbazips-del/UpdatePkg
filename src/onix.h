@@ -47,6 +47,19 @@ void  onix_rand_hex(char *out, size_t nbytes);   /* 2*nbytes کاراکتر + NU
 const char *onix_mime(const char *path);
 long  onix_now_ms(void);
 const char *onix_data_dir(void);
+/* ---------- debuglog.c (سیستم دیباگ: خطا روی دیسک + گزارش خودتشخیصی) ---------- */
+void onix_debug_init(void);
+void onix_debug_write(const char *level, const char *tag, const char *fmt, ...);
+void onix_debug_error(const char *tag, const char *fmt, ...);
+void onix_debug_warn(const char *tag, const char *fmt, ...);
+int  onix_debug_write_report(const char *path);   /* NULL = مسیر پیش‌فرض در data dir */
+int  onix_debug_read_tail(char *buf, size_t cap);
+long onix_debug_error_count(void);
+long onix_debug_line_count(void);
+long onix_debug_crash_count(void);
+const char *onix_debug_log_path(void);
+const char *onix_debug_report_path(void);
+void onix_debug_set_max_bytes(long n);
 /* استخراج JSON (util.c) — برای update feed، ژورنال resume و param.json */
 int    onix_json_get_str(const char *js, const char *key, char *out, size_t cap);
 long   onix_json_get_num(const char *js, const char *key, long dflt);

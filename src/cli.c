@@ -60,6 +60,8 @@ typedef struct {
     int n_settings;             /* چند کلید settings دیده شد */
     char src[2048], out[2048];
     int npos;
+    int debug_report;                 /* --debug-report: گزارش خودتشخیصی و خروج */
+    char debug_report_path[1024];     /* مسیر اختیاری خروجی گزارش */
 } cli_cfg;
 
 static int arg_err(const char *msg)
@@ -138,6 +140,10 @@ static int set_kv(cli_cfg *c, const char *tok)
         }
         snprintf(c->hdr, sizeof(c->hdr), "%s", v); return 0;
     }
+    if (klen == 12 && !strncmp(tok, "debug-report", 12)) {
+        snprintf(c->debug_report_path, sizeof(c->debug_report_path), "%s", v);
+        c->debug_report = 1; return 0;
+    }
     if (klen == 8 && !strncmp(tok, "passcode", 8)) {
         if (strlen(v) != 32) return arg_err(MSG_PASS);
         snprintf(c->passcode, sizeof(c->passcode), "%s", v); c->n_settings++; return 0;
@@ -154,7 +160,7 @@ static int set_flag(cli_cfg *c, const char *a)
         {"deterministic", &c->deterministic}, {"no-deterministic", &c->no_deterministic},
         {"playgo-lang-files", &c->playgo_lang_files}, {"faithful", &c->faithful},
         {"no-prefilter", &c->no_prefilter}, {"half-filter", &c->half_filter},
-        {"legacy-fast", &c->legacy_fast},
+        {"legacy-fast", &c->legacy_fast}, {"debug-report", &c->debug_report},
     };
     for (size_t i = 0; i < sizeof(tab)/sizeof(tab[0]); i++)
         if (!strcmp(s, tab[i].n)) { *tab[i].f = 1; return 1; }
@@ -422,6 +428,17 @@ int onix_cli_try(int argc, char **argv)
             onix_log("warning: cannot save settings");
         onix_log("settings applied (sdk=%s drm=%s chunks=%d)",
                  g_settings.sdk, g_settings.drm, g_settings.chunks);
+    }
+
+    /* سیستم دیباگ: --debug-report → گزارش خودتشخیصی در فایل و خروج */
+    if (c.debug_report) {
+        onix_debug_init();
+        const char *p = c.debug_report_path[0] ? c.debug_report_path : NULL;
+        int n = onix_debug_write_report(p);
+        if (n < 0) { onix_log("debug report failed (cannot write)"); return 1; }
+        fprintf(stdout, "debug report written: %s (%d bytes)\n",
+                p ? p : onix_debug_report_path(), n);
+        return 0;
     }
 
     /* حالت build وقتی positional اول داده شده */

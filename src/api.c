@@ -175,6 +175,27 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
 
+    /* ---------- سیستم دیباگ: گزارش خودتشخیصی + دم لاگ خطا ---------- */
+    if (!strcmp(req->path, "/api/debug/report")) {
+        int n = onix_debug_write_report(NULL);
+        char esc[1200];
+        onix_json_escape(onix_debug_report_path(), esc, sizeof(esc));
+        snprintf(buf, sizeof(buf),
+                 "{\"ok\":%s,\"path\":\"%s\",\"bytes\":%d,\"errors\":%ld}",
+                 n >= 0 ? "true" : "false", esc, n, onix_debug_error_count());
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/debug/log")) {
+        char *lt = (char *)malloc(262144);
+        if (!lt) { onix_send_error(req, 500, "debug log: out of memory"); return; }
+        int n = onix_debug_read_tail(lt, 262144);
+        if (n < 0) n = 0;
+        onix_send_bytes(req, 200, "text/plain; charset=utf-8", lt, (size_t)n);
+        free(lt);
+        return;
+    }
+
     /* ---------- سیستم/نسخه ---------- */
     if (!strcmp(req->path, "/api/system")) {
         snprintf(buf, sizeof(buf),

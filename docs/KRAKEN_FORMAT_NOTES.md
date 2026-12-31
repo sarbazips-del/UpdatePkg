@@ -1640,3 +1640,16 @@ reference disassembly → minimal fix (or exactness proof) → pin test
 - RAR5 store writer added (`eng_rar_create_store`): store-only
   creation with per-file CRC32, verified by dmc_unrar extract
   round-trip in unit tests (UNIT 248 -> 252).
+## Update 25 — on-disk debug system (2026-12-31, not Kraken-specific)
+
+- `src/debuglog.c`: every error lands in `<data>/onix-debug.txt`
+  (PS5: `/data/onixhub/`): onix_log tee, central HTTP error hooks
+  (send_error/send_json `"ok":false`), explicit error calls, and a
+  SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE crash recorder. Rotation at
+  512 KB to `.1`. `onix-debug-report.txt` regenerated on every
+  startup with real probes (data-dir writability, settings/staged/
+  gui_port presence, GUI decrypt health, engine inventory, error
+  counters) plus a build-derived "remaining for 100%" list.
+  Access: `--debug-report` CLI, `POST /api/debug/report`,
+  `GET /api/debug/log`. Full doc: `docs/DEBUG_SYSTEM.md`.
+  UNIT 252 -> 257, SMOKE 247 -> 250.

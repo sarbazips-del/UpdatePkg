@@ -5,6 +5,7 @@
  * متعلق به ورودی دیگری بود — موتور با اوراکل لایه‌ای اثبات شد درست).
  * قرارداد بازگشتی موتورهای eng_*:‏ ۱=موفق، ۰=خطا (مطابق همه‌ی call-siteهای API). */
 #include "engine/engine.h"
+#include "onix.h"   /* سیستم دیباگ (debuglog.c) */
 #include "lz4/lz4.h"
 #include "zstd/zstd.h"
 #include <stdio.h>
@@ -212,6 +213,50 @@ int main(void)
             file_eq("/tmp/ut-rar-src/sub/empty", "/tmp/ut-rar-out/sub/empty"));
         CHK("rar store bad src dir rejected",
             eng_rar_create_store("/tmp/ut-nope-dir", "/tmp/ut2.rar", rerr, sizeof rerr) == 0);
+    }
+
+    /* ── سیستم دیباگ: لاگ خطا روی دیسک + گزارش خودتشخیصی + چرخش ── */
+    {
+        char db[65536] = "";
+        FILE *f;
+        size_t r;
+        setenv("ONIX_DATA_DIR", "/tmp/ut-debugdir", 1);
+        system("rm -rf /tmp/ut-debugdir && mkdir -p /tmp/ut-debugdir");
+        onix_debug_init();
+        onix_debug_set_max_bytes(1048576);
+        onix_debug_error("ut", "boom %d", 42);
+        onix_debug_warn("ut", "careful %s", "now");
+        onix_log("hello %s", "logline");
+        f = fopen(onix_debug_log_path(), "r");
+        if (f) { r = fread(db, 1, sizeof(db) - 1, f); db[r] = 0; fclose(f); }
+        CHK("debug log ERR+WARN+INFO on disk",
+            strstr(db, "[ERROR] [ut] boom 42") && strstr(db, "[WARN] [ut] careful now") &&
+            strstr(db, "hello logline") && strstr(db, "session start"));
+        CHK("debug error counter", onix_debug_error_count() >= 1);
+        {
+            int rn = onix_debug_write_report(NULL);
+            char rb2[65536] = "";
+            f = fopen(onix_debug_report_path(), "r");
+            if (f) { r = fread(rb2, 1, sizeof(rb2) - 1, f); rb2[r] = 0; fclose(f); }
+            CHK("debug report sections + outstanding list",
+                rn > 1000 && strstr(rb2, "DEBUG REPORT") &&
+                strstr(rb2, "برای تکمیل ۱۰۰٪") && strstr(rb2, "onix-debug.txt") &&
+                strstr(rb2, "compiled-in"));
+        }
+        onix_debug_set_max_bytes(2048);
+        for (int i = 0; i < 40; i++)
+            onix_debug_error("rot", "line %d padding padding padding padding padding", i);
+        {
+            char bak[1300];
+            char tb[4096] = "";
+            int tn = onix_debug_read_tail(tb, sizeof(tb));
+            snprintf(bak, sizeof(bak), "%s.1", onix_debug_log_path());
+            f = fopen(bak, "r");
+            CHK("debug log rotated (.1 backup)", f != NULL);
+            if (f) fclose(f);
+            CHK("debug tail read", tn > 100 && strstr(tb, "[rot]") != NULL);
+        }
+        onix_debug_set_max_bytes(512 * 1024);
     }
 
     /* ── exFAT مرزها ── */

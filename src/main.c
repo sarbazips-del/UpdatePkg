@@ -84,6 +84,11 @@ int main(int argc, char **argv)
 {
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
 
+    /* سیستم دیباگ: از همین اول راه‌اندازی شود تا حتی خطای GUI/settings هم
+     * در <data>/onix-debug.txt ثبت شود؛ گزارش خودتشخیصی هم هر اجرا تازه شود. */
+    onix_debug_init();
+    onix_debug_write_report(NULL);
+
     onix_log("%s v%s (%s) — reconstructed build", ONIX_TITLE, ONIX_VERSION, ONIX_BUILD_TAG);
 
     char ddir[1024];

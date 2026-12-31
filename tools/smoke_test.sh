@@ -650,6 +650,28 @@ fi
 kill "$UPDSRV_PID" 2>/dev/null || true
 
 
+# ── سیستم دیباگ: گزارش خودتشخیصی + ثبت خطا روی دیسک ──
+echo "== debug system =="
+DBG1=$(curl -s -m 5 -X POST "$BASE/api/debug/report")
+if grep -q '"ok":true' <<<"$DBG1" && [ -f "$TMPD/data/onix-debug-report.txt" ] && grep -q 'DEBUG REPORT' "$TMPD/data/onix-debug-report.txt" && grep -q 'MISSING-ON-HOST' "$TMPD/data/onix-debug-report.txt"; then
+  echo "PASS  debug/report گزارش خودتشخیصی روی دیسک می‌سازد"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug/report — got: $DBG1"; FAIL=$((FAIL+1))
+fi
+curl -s -m 5 "$BASE/api/zz-no-such-route" > /dev/null
+curl -s -m 5 "$BASE/api/debug/log" -o "$TMPD/dbglog.txt" > /dev/null
+if grep -q 'zz-no-such-route' "$TMPD/dbglog.txt" && grep -q '\[ERROR\] \[http\]' "$TMPD/dbglog.txt" && grep -q 'zz-no-such-route' "$TMPD/data/onix-debug.txt"; then
+  echo "PASS  خطای HTTP در onix-debug.txt و /api/debug/log ثبت می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug log capture"; FAIL=$((FAIL+1))
+fi
+if grep -q 'session start' "$TMPD/data/onix-debug.txt"; then
+  echo "PASS  لاگ دیسک از استارت‌آپ سرور شروع شده (session start)"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug log session marker"; FAIL=$((FAIL+1))
+fi
+
+
 # ── patchmap / playgo / lz4trace ──
 echo "== patchmap / playgo / lz4trace =="
 mkdir -p "$TMPD/pm-img/sub/deep" "$TMPD/pm-patch/sub/deep" "$TMPD/pm-patch2"
