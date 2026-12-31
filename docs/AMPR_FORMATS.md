@@ -265,7 +265,7 @@ dialect-difference pair `Data\File.bin`).
 
 ```bash
 python3 tools/extract_embedded.py <onix-hub.elf> work/embedded   # mod-a/mod-b
-make unit && ./onix_unit_engines    # 107 asserts incl. 40 Onix-framing checks
+make unit                              # 116 asserts (40 AMPR-format + 9 install-path, tests/unit_engines.c)
 # reference sites (objdump -d on the extracted .img files):
 #   mod-a:  0x1f8c (cmd1) 0x14241 (pak4) 0x2a28f (dat3) 0x9835 (idx3 writer)
 #           0x5da7 (idx3 reader) 0x3191 (cmd1 record writer)
