@@ -141,4 +141,30 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
                              size_t half_len, size_t *consumed, size_t *size_out,
                              int *is_entropy, char *err, size_t errcap);
 
+/* ---------- ampr.c ----------
+ * اعتبارسنج‌های خانواده‌ی فرمت AMPR (تحلیل اول‌شخص 2026-12-31،
+ * docs/AMPR_FORMATS.md) — پنج جادو، همه با دیس‌اسمبلی هم‌زمانِ
+ * writer و reader در باینری‌های مرجع تأیید شده‌اند:
+ *   AMPRCMD1 حلقه‌ی لاگ فرمان (mod-a)، AMPRPAK4 هدر بسته‌ی pack،
+ *   AMPRDAT3 هدر فایل داده، AMPRZDT1 هدر حجم zstd («D» نه «S» —
+ *   پیش‌تر اشتباه خوانده شده بود)، AMPRIDX3 ایندکس مسیر با دو
+ *   گویش (موتور بیرونی: درج خطی؛ mod-a: زنجیره‌ای).
+ * قرارداد:‏ ۱=موفق، ۰=خطا؛ پیام خطا در err (تا errcap بایت).
+ */
+int eng_ampr_cmd1_validate(const uint8_t *buf, size_t len,
+                           char *err, size_t errcap);
+int eng_ampr_pak4_validate(const uint8_t *buf, size_t len,
+                           char *err, size_t errcap);
+int eng_ampr_dat3_validate(const uint8_t *buf, size_t len,
+                           char *err, size_t errcap);
+int eng_ampr_zdt1_validate(const uint8_t *buf, size_t len,
+                           char *err, size_t errcap);
+int eng_ampr_idx3_validate(const uint8_t *buf, size_t len,
+                           char *err, size_t errcap);
+
+/* هش مسیرِ ایندکس — FNV-1a-64 با تاش حروف (seed 0x14650FB0739D0383،
+ * prime 0x100000001B3)؛ fold_backslash برای گویش mod-a که «\» را هم
+ * به «/» تاش می‌کند (موتور بیرونی تاش نمی‌کند). */
+uint64_t eng_ampr_path_hash(const char *path, int fold_backslash);
+
 #endif
