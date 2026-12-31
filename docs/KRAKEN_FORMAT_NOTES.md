@@ -85,22 +85,21 @@ coincidences).
 
 ### Reference binary (onix-hub.elf) — orphaned decoder strings
 
+**Superseded 2026-12-31 (Z.ai PR #16, Update 12):** the strings below are
+mod-b's data segment (the embedded ampr-emu-ng module) — not orphans and
+not garbage-collected. No outer-ELF code references them because the
+referencing code lives inside the module. See
+**docs/EMBEDDED_MODULES.md**. (Historical observation stands: zero
+rip-relative references from the outer ELF; the conclusion "cannot be
+used as ground truth" applied only to the outer binary — mod-b's load
+image is disassemblable and is now the ground truth for the Onix codec.)
+
 Detailed string analysis of the reference ELF (see report §19) shows a
 complete Kraken decoder vocabulary in `.rodata` — error messages such as
 `kraken: truncated seed`, `kraken: bad Huffman split`,
 `kraken: entropy half has the wrong length or trailing bytes`,
 `kraken: excess streams do not meet`, `a block stored in no bytes is not a
-sparse block` (VA 0x752450–0x756xxx). **But no code in the ELF references
-them**: zero rip-relative `lea` targets in 0x752000–0x757000, zero
-`R_X86_64_RELATIVE` addends in that range, zero u64/u32 pointer or
-immediate occurrences in `.text`/`.data`, zero base+displacement patterns
-from `.rodata` (0x52be40) — while `/api/status` (0x53f78d) and the GUI blob
-(0x775a40) in the same section *are* lea-referenced normally. Conclusion:
-the decoder translation unit was link-time garbage-collected (or lives in
-`eboot.bin`); its strings survived as orphans. **The reference ELF cannot
-be used as a disassembly ground truth for Kraken.** Terminology it *does*
-confirm for the format: blocks ("chunk"), halves, arrays with types,
-"excess" streams, Huffman split tables, a per-block "seed", sparse blocks.
+sparse block`.
 
 ### Block size — still open
 
@@ -1001,3 +1000,80 @@ is bit-packed from byte 0. Full reconstruction remains open
 
 - Corpus 12/12 byte-exact (official decoder/encoder untouched).
 - UNIT 83 PASS; SMOKE 247 PASS; PS5 (zig) build re-verified.
+
+## Update 14 — handoff round: checksum resolved IEEE (97%), excess pinned trailing, wire-compat proven by execution
+
+Z.ai's cross-session handoff (docs/HANDOFF_2026-12-31.md, now in-tree
+verbatim) transferred their findings and independently verified this
+branch end-to-end (fresh Silesia corpus 12/12 byte-exact, encoder 8/8,
+oodle_rt table claims direct-read confirmed, UNIT 54/SMOKE 247
+reproduced at their test time, PS5 build links). No errors found in
+this branch's claims. This update absorbs their corrections and
+closes the two threads they left open.
+
+**CRC erratum (corrects Update 12's scope note).** The AMPRZST1
+volume CRC is CLMUL-accelerated **IEEE** CRC-32 (table at mod-b VA
+0xa0904), not CRC32C — PR #16's original "hardware CRC32C" inference
+from the `pclmulqdq` chain was wrong (Z.ai §3.2; lesson: pclmulqdq
+does not imply a polynomial). docs/EMBEDDED_MODULES.md refreshed from
+main's corrected §6. Verified first-hand here: both mod-b tables
+(0x9feec, 0xa0904) carry the IEEE signature
+(0, 0x77073096, 0xEE0E612C, 0x990951BA); the Castagnoli word
+0x82F63B78 is absent from the whole module.
+
+**Checksum — RESOLVED (HANDOFF §3.1).** Mod-b's block (NAPS/quantum)
+layer references its IEEE table @0x9feec from four sites (0x73df8,
+0x73e83, 0x73eca, 0x73f0a in Z.ai's map — tables re-verified here,
+sites attributed). With Update 10/11's outer-ELF scan (6 IEEE tables,
+zero Castagnoli, bit5 packed but never consumed in the outer handler
+— consumption lives in mod-b's block layer), the verdict "IEEE
+CRC32, compressed payload, low-24 big-endian" rises 90% → **97%**.
+Our decoder's fail-closed verify is unchanged.
+
+**Excess placement — corrected: trailing, and live in mod-b.**
+Half-decoder (0x760e6..0x76123) reads arrays at pos=hdr_len with
+end-limit `span_len - excess`: the excess stream is the trailing
+`[span_len-excess, span_len)` region — the offset/length varbits
+(two-ended; meet checks at 0x77cc1 "excess streams do not meet" and
+0x77cd2 "offset streams do not meet") — not after-header as
+EMBEDDED_MODULES §5.2 (and the ported comment, now fixed) had it.
+Excess is live-consumed in mod-b with explicit length from H0
+(low 6 bits + `b1<<5` escape); bit7 is not a flag there
+(acceptance ⟺ H0<=0xBF via the signed `jg`). HANDOFF §3.3's
+hypothesis (bit7=flag, low6=len) is the *official* reading; mod-b
+accepts both bit7 values. Official path stays implicit-meet +
+reject — ours mirrors that.
+
+**Wire compatibility — proven by execution (onixwalk).** Ran the
+real C validators over official corpus seed-chunk spans (dickens
+47,181 B, xml 9,037 B; half=131072):
+- Path A (documented Onix seed+H0 entry): blockhdr misreads the
+  official substream-header bytes as excess (5792 / 2240) → first
+  array: "unsupported array type". FAIL.
+- Path B (arrays at pos 0): fails immediately (bad Huffman array
+  size / unsupported type). FAIL.
+- Path C (arrays at pos 8, seed stripped): type-2 header parses
+  with SHARED semantics — dickens used=7628 size=11525
+  (src_size=7623, dst−1=11525), xml used=2835 size=4463 — the
+  (src_size, dst−1) 5-byte packing is byte-identical to official.
+Refined verdict: **related dialects** sharing the entropy-array
+core, divergent in entry framing (explicit H0/trailing-excess vs
+implicit), type repertoire (Onix {0,2} vs official 1,2,3..12), and
+type-0 size forms (Onix compact vs official BE32). Not
+interchangeable. (Refines Update 13: the type-2 header packing is
+shared; divergence is repertoire + entry + type-0 forms.)
+
+**Merge-plan alignment (HANDOFF §5).** The Onix validators are
+**kept**: they implement a different dialect, not duplicates of the
+official decoder (the drop recommendation rested on the same-format
+assumption this execution refutes). src/engine/kraken.c here already
+contains both codecs → the main merge takes this file wholesale;
+unit expectation is 83 (Update 13's corrections added vectors). The
+superseded orphan-strings section above now points to
+EMBEDDED_MODULES.md per §3.4/§5.
+
+### Verification summary
+
+- Corpus 12/12 byte-exact; UNIT 83 PASS; SMOKE 247 PASS; PS5 build OK.
+- Code change this round is comment-only (excess placement) + docs;
+  validator behaviour unchanged since Update 13.

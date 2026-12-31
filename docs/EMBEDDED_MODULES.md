@@ -215,9 +215,13 @@ is not yet extracted.)
 
 ## 6. AMPRZST1 — the AMPR zstd volume header (ref `0x7b350`) — pinned layout
 
-The parser validates a 0x40-byte header with **hardware CRC32C**
-(`pclmulqdq` + a 4×256-entry table, plus a barrel of folds — the standard
-Castagnoli polynomial folding):
+The parser validates a 0x40-byte header with **CLMUL-accelerated IEEE
+CRC-32** (a `pclmulqdq` folding chain, then four byte-wise rounds through
+the IEEE table at load-image VA `0xa0904` — `00000000 77073096 EE0E612C…`).
+*Correction 2026-12-31 (cross-session check):* this was first recorded as
+"CRC32C/Castagnoli" on the assumption that `pclmulqdq` implies Castagnoli —
+it does not; the referenced table is IEEE and the Castagnoli constant is
+absent from the whole module. See docs/HANDOFF_2026-12-31.md §3.2:
 
 ```
 +0x00  magic "AMPRZST1" (u64 LE 0x3154445a52504d41)
@@ -229,7 +233,7 @@ Castagnoli polynomial folding):
 +0x28  u64 volume size-ish field (bounds-checked against 0x0001003f-style mask)
 +0x30  u64 reserved == 0
 +0x38  u64 reserved == 0
-+0x3C  u32 CRC — the CRC32C chain over the header lands on 0xFFFFFFFF
++0x3C  u32 CRC — the CRC-32 chain over the header lands on 0xFFFFFFFF
        ("volume header" / "ampr_zstd-volume header values" on mismatch)
 ```
 

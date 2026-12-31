@@ -2037,8 +2037,10 @@ int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span
  *              excess = H0 & 0x3F
  *              if excess > 0x1F: excess += span[9] << 5 and hdr_len = 10
  *              else:               hdr_len = 9
- *   [hdr_len, hdr_len + excess)  the "excess" stream
- *   [hdr_len + excess, ...)      the entropy arrays (see array reader)
+ *   [hdr_len, span_len - excess)   the entropy arrays (see array reader)
+ *   [span_len - excess, span_len)  the trailing "excess" stream (the
+ *                                  offset/length varbits — bounded out of
+ *                                  the array walk, ref 0x760e6..0x76123)
  *
  * Proven guards, in reference order:
  *   span_len < 8                        -> "kraken: truncated seed"
