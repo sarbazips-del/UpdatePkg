@@ -125,9 +125,11 @@ int eng_kraken_compress(const uint8_t *src, size_t src_len,
  * official Oodle codec above is a separate, complete implementation.
  */
 
-/* Onix Kraken — block classifier (mod-b ref VA 0x75d00) */
+/* Onix Kraken — block classifier (mod-b ref VA 0x75d00): dst_len in
+ * [1,0x40000]; sparse (chunk_span==0) only with half_span==0 && flags==0;
+ * chunk_span in [half_span,0x80000]; odd-half rule for single-half dst. */
 int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span,
-                             size_t *half_len, char *err, size_t errcap);
+                             size_t flags, size_t *half_len, char *err, size_t errcap);
 
 /* Onix Kraken — half-payload header (mod-b ref VA 0x75ed0):
  * 8-byte seed, H0 excess header (1/2-byte forms), overrun guards. */

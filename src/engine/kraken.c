@@ -1998,14 +1998,14 @@ fail:
  * entropy layer stops honestly (see eng_kraken_onix_arrayhdr).
  * ===================================================================== */
 int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span,
-                             size_t *half_len, char *err, size_t errcap)
+                             size_t flags, size_t *half_len, char *err, size_t errcap)
 {
     if (dst_len == 0 || dst_len > 0x40000) {
         set_err(err, errcap, "a block of this length is not a Kraken block");
         return 0;
     }
     if (chunk_span == 0) {
-        if (half_span != 0) {
+        if (half_span != 0 || flags != 0) {
             set_err(err, errcap,
                     "a block stored in no bytes is not a sparse block");
             return 0;
@@ -2111,18 +2111,24 @@ int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
  *     b0 < 4:     3-byte form, size = (b0 << 16) | (b1 << 8) | b2, consumed 3
  *     otherwise (b0 in 4..0xF, bit7 clear)
  *                                        -> "kraken: bad array size"
- *     size > half_len                   -> "kraken: array larger than a
- *                                           valid half allows"
- *     raw bytes must fit the span end    -> same overrun diagnostic
+ *     size > half_len, or raw bytes overrun the span
+ *                                        -> "kraken: array overruns its chunk"
+ *                                           (ref 0x77f41, string at 0x9cd00)
  *     (status 0 in the reference: a raw array, no entropy coding)
  *
- *   TYPE 2 — entropy-coded array (Huffman); two 18-bit sizes are packed
- *   in a 5-byte header (v1, v2); the Huffman table follows and is decoded
- *   by the reference's table builder (ref VA 0x79090 — not reconstructed
- *   yet; this validator stops at the header):
- *     v1 > v2                            -> "kraken: bad Huffman array size"
- *     v2 >= half_len                    -> "kraken: bad Huffman array size"
- *     consumed 5 (plus the table body, which this validator does not parse)
+ *   TYPE 2 — entropy-coded array (Huffman). Two header forms, pinned at
+ *   ref 0x77d88..0x77eef (bit7 of b0 selects):
+ *     bit7 clear (5-byte): W = BE32(span[pos+1..pos+4]);
+ *       v_lo = W & 0x3FFFF (table body length),
+ *       v_hi = ((b0<<14) | (W>>18)) & 0x3FFFF.
+ *     bit7 set (compact 3-byte, b0 in [0xA0,0xAF]):
+ *       q = ((b1&3)<<8) | b2;  pv = q + (((b0&0xF)<<6) | (b1>>2)).
+ *   Checks, in reference order: header truncated -> "kraken: truncated
+ *   array"; span-value ordering / >= half_len / table overrun ->
+ *   "kraken: bad Huffman array size". The Huffman table body follows
+ *   and is decoded by the reference's builder (ref 0x79090 — not
+ *   reconstructed yet; this validator stops after the header checks,
+ *   with consumed/size_out carrying the pinned values).
  */
 int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
                              size_t half_len, size_t *consumed, size_t *size_out,
@@ -2165,8 +2171,7 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
             return 0;
         }
         if (size > half_len || size > avail - hdr) {
-            set_err(err, errcap,
-                    "kraken: array larger than a valid half allows");
+            set_err(err, errcap, "kraken: array overruns its chunk");
             return 0;
         }
         if (consumed) *consumed = hdr + size;
@@ -2174,26 +2179,42 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
         if (is_entropy) *is_entropy = 0;
         return 1;
     }
-    /* type 2: entropy array, 5-byte split header with two 18-bit values */
+    /* type 2: entropy array (see the pinned layout above). */
+    if (b0 & 0x80u) {
+        uint32_t q, pv;
+        if (avail < 3) {
+            set_err(err, errcap, "kraken: truncated array");
+            return 0;
+        }
+        q = ((uint32_t)(p[1] & 3u) << 8) | (uint32_t)p[2];
+        pv = q + (((uint32_t)(b0 & 0xFu) << 6) | (uint32_t)(p[1] >> 2));
+        if (q > pv || (size_t)pv >= half_len || (size_t)q > avail - 3) {
+            set_err(err, errcap, "kraken: bad Huffman array size");
+            return 0;
+        }
+        if (consumed) *consumed = 3 + (size_t)q;
+        if (size_out) *size_out = pv;
+        if (is_entropy) *is_entropy = 1;
+        set_err(err, errcap,
+                "kraken: Huffman table not yet reconstructed "
+                "(header validated; see docs/EMBEDDED_MODULES.md)");
+        return 0;
+    }
     if (avail < 5) {
         set_err(err, errcap, "kraken: truncated array");
         return 0;
     }
     {
-        /* Reference packing (ref VA 0x77dc9..0x77e11): the five bytes
-         * b0..b4 form a big-endian 40-bit word; v2 = bits [0..18),
-         * v1 = ((b0 & 0x3F) << 14) | (b2 >> 2) reconstructed as in the
-         * disassembly; the exact split is pinned in
-         * docs/EMBEDDED_MODULES.md §array-header. */
         uint32_t w = ((uint32_t)p[1] << 24) | ((uint32_t)p[2] << 16) |
                      ((uint32_t)p[3] << 8) | (uint32_t)p[4];
-        uint32_t v2 = w & 0x3FFFFu;                 /* low 18 bits   */
-        uint32_t v1 = ((uint32_t)(b0 & 0x3Fu) << 14) | (w >> 18);
-        (void)v1; (void)v2;
-        /* The Huffman-table body follows; not reconstructed yet. Fail
-         * honestly rather than guess at the entropy layer. */
-        if (consumed) *consumed = 5;
-        if (size_out) *size_out = 0;
+        uint32_t v_lo = w & 0x3FFFFu;
+        uint32_t v_hi = (((uint32_t)b0 << 14) | (w >> 18)) & 0x3FFFFu;
+        if (v_lo > v_hi || (size_t)v_hi >= half_len || (size_t)v_lo > avail - 5) {
+            set_err(err, errcap, "kraken: bad Huffman array size");
+            return 0;
+        }
+        if (consumed) *consumed = 5 + (size_t)v_lo;
+        if (size_out) *size_out = v_hi;
         if (is_entropy) *is_entropy = 1;
         set_err(err, errcap,
                 "kraken: Huffman table not yet reconstructed "

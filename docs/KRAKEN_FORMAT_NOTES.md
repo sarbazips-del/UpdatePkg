@@ -935,3 +935,69 @@ Onix = reference's own packs (validators only).
 - Corpus 12/12 byte-exact (official decoder unchanged).
 - UNIT 76 PASS; SMOKE 247 PASS; PS5 (zig) build re-verified.
 - Extractor re-run in-environment: both module manifests verify.
+
+## Update 13 — mod-b cross-check: wire-compat resolved (different codecs); Onix validators corrected to disassembly
+
+Independent round on the extracted mod-b load image (Update 12),
+re-disassembling the reference's own codec functions and checking
+the PR #16 port against them instruction by instruction.
+
+**Classifier (ref 0x75d00) — PR #16 transcription confirmed**, with
+two refinements: (a) the sparse rejection also fires when
+`flags != 0` (0x75d74 `test r8b`) — `eng_kraken_onix_classify`
+gained a `flags` parameter; (b) the odd-half check runs after the
+first half is decoded in the reference — the validator checks it
+up front, which differs only on double-fault inputs.
+
+**Half-decoder (ref 0x75ed0) entry shapes pinned.** Three shapes:
+bit1=0 & span==half_len → raw memcpy of the whole half; bit1=0 &
+span!=half_len → array loop from pos 0 (no seed/H0 — second halves);
+bit1=1 → seed copy (only when window offset is 0) then the H0
+excess header. The seed-path guards match the ported blockhdr
+exactly, including error strings/lengths.
+
+**Array reader (ref 0x77d30) — three corrections to the port.**
+1. Type-0 size/overrun diagnostic is "kraken: array overruns its
+   chunk" (0x77f41 → string at 0x9cd00), for BOTH the
+   size>half_len and span-overrun cases. ("…larger than a valid
+   half allows" is only the type-2 duplicate bound check at
+   0x77fdd.) The ported code used the wrong string; fixed.
+2. Type-2 5-byte unpacking pinned exactly (0x77dc9..0x77e11):
+   W = BE32(b1..b4); v_lo = W & 0x3FFFF (Huffman table length);
+   v_hi = ((b0<<14) | (W>>18)) & 0x3FFFF. Checks in order:
+   avail<5 → "kraken: truncated array"; v_lo>v_hi, v_hi>=half_len,
+   or 5+v_lo>avail → "kraken: bad Huffman array size" (string at
+   0xa0614). The port's provisional unpacking (masked b0, values
+   computed then discarded) was wrong; now exact, with
+   consumed=5+v_lo and size_out=v_hi set before the honest stop.
+3. **Compact type-2 form was missing** (bit7 set, b0 in
+   [0xA0,0xAF], ref 0x77e81): 3-byte header with
+   q = ((b1&3)<<8)|b2 and pv = q + (((b0&0xF)<<6)|(b1>>2));
+   same checks (avail<3 truncated; q<=pv<half_len; 3+q<=avail).
+   Implemented. All corrections have unit vectors (UNIT 76 → 83).
+
+**Wire compatibility — RESOLVED: the codecs differ on the wire.**
+(a) Official LZ-mode seed chunks across the 12-file corpus have
+byte8 ∈ {0x20,0x21,0x22,0x23} (first substream header); under Onix
+rules that byte is an excess *length* of 32–35, which would skip
+the array walk into mid-substream garbage. (b) Array header
+packing differs fundamentally: Onix uses a 3-bit type with compact
+size forms; official uses a 4-bit type with a 5-byte header
+(type 12 exists officially and is "unsupported array type" in
+Onix). (c) Onix mandates an explicit H0 excess-length byte after
+the seed; official has excess-flag-or-substream-header there.
+Identical diagnostic strings ("excess streams do not meet", …)
+reflect shared ancestry, not compatibility. The two-codec picture
+is now byte-level proven, not inferred.
+
+**Huffman builder entry (ref 0x79090) characterized** for the next
+round: reads a big-endian u64 first word into a 56-bit bit-reader
+window (0x38), rejects when the top bit is set — the table format
+is bit-packed from byte 0. Full reconstruction remains open
+(builder 0x79090, split 0x7aa80, stream decoders 0x780b0/0x78620,
+"fuzzy" bit reader).
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (official decoder/encoder untouched).
+- UNIT 83 PASS; SMOKE 247 PASS; PS5 (zig) build re-verified.

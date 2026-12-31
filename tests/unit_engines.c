@@ -232,30 +232,33 @@ int main(void)
             char kerr[128]; size_t half;
             /* classifier (ref 0x75d00): dst_len must be 1..0x40000 */
             CHK("onix classify: dst 0 rejected",
-                eng_kraken_onix_classify(0, 0, 0, &half, kerr, sizeof kerr) == 0 &&
+                eng_kraken_onix_classify(0, 0, 0, 0, &half, kerr, sizeof kerr) == 0 &&
                 strcmp(kerr, "a block of this length is not a Kraken block") == 0);
             CHK("onix classify: dst 0x40001 rejected",
-                eng_kraken_onix_classify(0x40001, 0x80000, 0x40000, &half, kerr, sizeof kerr) == 0 &&
+                eng_kraken_onix_classify(0x40001, 0x80000, 0x40000, 0, &half, kerr, sizeof kerr) == 0 &&
                 strcmp(kerr, "a block of this length is not a Kraken block") == 0);
             CHK("onix classify: dst 0x40000 ok, half=0x20000",
-                eng_kraken_onix_classify(0x40000, 0x20000, 0x20000, &half, kerr, sizeof kerr) == 1 &&
+                eng_kraken_onix_classify(0x40000, 0x20000, 0x20000, 0, &half, kerr, sizeof kerr) == 1 &&
                 half == 0x20000);
             CHK("onix classify: short single half ok",
-                eng_kraken_onix_classify(0x1234, 0x1000, 0x1000, &half, kerr, sizeof kerr) == 1 &&
+                eng_kraken_onix_classify(0x1234, 0x1000, 0x1000, 0, &half, kerr, sizeof kerr) == 1 &&
                 half == 0x1234);
             CHK("onix classify: span 0 with half-span rejected",
-                eng_kraken_onix_classify(0x40000, 0, 0x1000, &half, kerr, sizeof kerr) == 0 &&
+                eng_kraken_onix_classify(0x40000, 0, 0x1000, 0, &half, kerr, sizeof kerr) == 0 &&
                 strcmp(kerr, "a block stored in no bytes is not a sparse block") == 0);
             CHK("onix classify: sparse zero half ok",
-                eng_kraken_onix_classify(0x40000, 0, 0, &half, kerr, sizeof kerr) == 1 && half == 0);
+                eng_kraken_onix_classify(0x40000, 0, 0, 0, &half, kerr, sizeof kerr) == 1 && half == 0);
+            CHK("onix classify: sparse with flags rejected (ref 0x75d74)",
+                eng_kraken_onix_classify(0x40000, 0, 0, 1, &half, kerr, sizeof kerr) == 0 &&
+                strcmp(kerr, "a block stored in no bytes is not a sparse block") == 0);
             CHK("onix classify: span > 0x80000 rejected",
-                eng_kraken_onix_classify(0x40000, 0x80001, 0x80001, &half, kerr, sizeof kerr) == 0 &&
+                eng_kraken_onix_classify(0x40000, 0x80001, 0x80001, 0, &half, kerr, sizeof kerr) == 0 &&
                 strcmp(kerr, "a block's stored span is not a Kraken block") == 0);
             CHK("onix classify: chunk < half span rejected",
-                eng_kraken_onix_classify(0x40000, 0x100, 0x2000, &half, kerr, sizeof kerr) == 0 &&
+                eng_kraken_onix_classify(0x40000, 0x100, 0x2000, 0, &half, kerr, sizeof kerr) == 0 &&
                 strcmp(kerr, "a block's stored span is not a Kraken block") == 0);
             CHK("onix classify: odd half rejected",
-                eng_kraken_onix_classify(0x20000, 0x2000, 0x1000, &half, kerr, sizeof kerr) == 0 &&
+                eng_kraken_onix_classify(0x20000, 0x2000, 0x1000, 0, &half, kerr, sizeof kerr) == 0 &&
                 strcmp(kerr, "kraken: unexpected odd half") == 0);
             /* half-payload header (ref 0x75ed0) */
             {
@@ -304,7 +307,7 @@ int main(void)
                 arr[0] = 0x00; arr[1] = 0x00; arr[2] = 0x10;
                 CHK("onix arrayhdr: type0 size>half rejected",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x8, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
-                    strcmp(kerr, "kraken: array larger than a valid half allows") == 0);
+                    strcmp(kerr, "kraken: array overruns its chunk") == 0);
                 arr[0] = 0x10;                                  /* type 1 */
                 CHK("onix arrayhdr: type 1 unsupported",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
@@ -312,10 +315,40 @@ int main(void)
                 CHK("onix arrayhdr: avail<2 -> truncated array",
                     eng_kraken_onix_arrayhdr(arr, 32, 31, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
                     strcmp(kerr, "kraken: truncated array") == 0);
-                arr[0] = 0x20;                                  /* type 2 (entropy) — header parse then honest stop */
-                CHK("onix arrayhdr: type 2 honest-stop at Huffman layer",
+                /* type 2, 5-byte form (ref 0x77dc9): b0=0x20, W=BE32(01 90 00 04)
+                 * -> v_lo=4 (table len), v_hi=100; valid header, honest stop */
+                arr[0] = 0x20; arr[1] = 0x01; arr[2] = 0x90; arr[3] = 0x00; arr[4] = 0x04;
+                CHK("onix arrayhdr: type2 5-byte valid header, honest stop",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    used == 9 && sz == 100 && ent == 1 &&
                     strstr(kerr, "Huffman table not yet reconstructed") != NULL);
+                arr[1] = 0x00; arr[2] = 0xC8; arr[3] = 0x00; arr[4] = 0x64;  /* v_lo=100 > v_hi=50 */
+                CHK("onix arrayhdr: type2 v_lo>v_hi -> bad Huffman array size",
+                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: bad Huffman array size") == 0);
+                arr[0] = 0x2F; arr[4] = 0x00;                   /* v_hi=0x3C000 >= half 0x20000 */
+                CHK("onix arrayhdr: type2 v_hi>=half -> bad Huffman array size",
+                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: bad Huffman array size") == 0);
+                arr[0] = 0x20; arr[1] = 0x03; arr[2] = 0x20; arr[3] = 0x00; arr[4] = 0x64;  /* v_lo=100 > avail-5 */
+                CHK("onix arrayhdr: type2 table overrun -> bad Huffman array size",
+                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: bad Huffman array size") == 0);
+                /* type 2, compact 3-byte form (ref 0x77e81): b0=0xA1,B1=0,B2=4
+                 * -> q=4, pv=4+64=68; valid header, honest stop */
+                arr[0] = 0xA1; arr[1] = 0x00; arr[2] = 0x04;
+                CHK("onix arrayhdr: type2 compact valid header, honest stop",
+                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    used == 7 && sz == 68 && ent == 1 &&
+                    strstr(kerr, "Huffman table not yet reconstructed") != NULL);
+                arr[30] = 0xA1;
+                CHK("onix arrayhdr: type2 compact avail<3 -> truncated array",
+                    eng_kraken_onix_arrayhdr(arr, 32, 30, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: truncated array") == 0);
+                arr[0] = 0xAF; arr[1] = 0xFF; arr[2] = 0xFF;   /* q=1023, pv=2046 >= half 0x400 */
+                CHK("onix arrayhdr: type2 compact pv>=half -> bad Huffman array size",
+                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x400, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: bad Huffman array size") == 0);
             }
         }
         {   /* kraken encoder: compress -> decompress byte-exact roundtrips */
