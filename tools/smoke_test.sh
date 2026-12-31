@@ -181,6 +181,20 @@ check "استخراج KRAKEN یک‌بایتی" '"engine":"kraken"' -X POST "$BA
 if cmp -s "$TMPD/enc1.bin" "$TMPD/enc1dec/enc1"; then
   echo "PASS  KRAKEN encoder یک‌بایتی byte-exact"; PASS=$((PASS+1))
 else echo "FAIL  KRAKEN encoder 1-byte roundtrip"; FAIL=$((FAIL+1)); fi
+# --- Kraken CLI: پسوند .kraken + سطح kraken= (خروجی CLI با API یکی است) ---
+if ./onix-hub-host kraken=3 "$TMPD/encplain.bin" "$TMPD/cli.kraken" >/dev/null 2>&1 && cmp -s "$TMPD/cli.kraken" "$TMPD/encplain.bin.kraken"; then
+  echo "PASS  KRAKEN CLI (.kraken + kraken=3) byte-exact با API"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN CLI fmt"; FAIL=$((FAIL+1)); fi
+check "استخراج KRAKEN ساخته‌شده با CLI" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/cli.kraken&dst=$TMPD/clidec&verify=1"
+if cmp -s "$TMPD/encplain.bin" "$TMPD/clidec/cli"; then
+  echo "PASS  KRAKEN CLI → API unpack byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN CLI unpack roundtrip"; FAIL=$((FAIL+1)); fi
+if ./onix-hub-host "$TMPD/enc1.bin" >/dev/null 2>&1 && [ -f "$TMPD/enc1.bin.kraken" ]; then
+  echo "PASS  KRAKEN CLI نام خروجی پیش‌فرض (.bin.kraken)"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN CLI default out name"; FAIL=$((FAIL+1)); fi
+if ./onix-hub-host "$TMPD/fsroot" "$TMPD/dir.kraken" >/dev/null 2>&1; then
+  echo "FAIL  KRAKEN CLI پوشه را رد نکرد"; FAIL=$((FAIL+1))
+else echo "PASS  KRAKEN CLI پوشه → خطای تمیز"; PASS=$((PASS+1)); fi
 check "lz4runtime واقعی" '"ready":true' "$BASE/api/lz4runtime"
 check "ورودی ناموجود → خطای تمیز" 'source folder not found' -X POST "$BASE/api/build" -d "src=/nonexistent&format=pkg"
 

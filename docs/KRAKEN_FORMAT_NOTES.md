@@ -796,3 +796,61 @@ remains outstanding (no hardware in sandbox).
 - Corpus 12/12 byte-exact with the stored-quantum decoder change
   (additive branch; no corpus stream uses form 2).
 - UNIT/SMOKE include new roundtrips (counts in commit message).
+
+## Update 11 — checksum flag consumption traced (negative), fuzz campaign, CLI kraken
+
+Five-round campaign after Update 10. Highlights:
+
+**Flags word layout pinned (25 sites).** Every block-entry packer in
+the handler giant function (starting 0x2e7040) — and the state-pack
+helper at 0x2e21b0 (@0x2e220e) — does the same dance:
+`v = [ctx+0x14]; v &= 0xfffff01f; [ctx+0x14] = (flag<<5) | v | 0x40`.
+Bits 5–12 of the ctx flags word are replaced wholesale: bit5 =
+checksums-present (b1 bit7 threaded via setne/shl 5), bit6 = 1,
+bits7–12 = 0. The 0x4a6a30 region is loader/string code, not part
+of the dispatcher.
+
+**Consumption: none found in the Kraken path.** Streaming capstone
+scans of the whole .text found no extraction of bit5 anywhere in
+the Oodle regions: `test/and reg,imm&0x20` on tracked
+`[ctx+0x14]` loads = 0; `bt reg,5` = 0; `and reg,0x1e0` = 0;
+`cmp reg,0x60` = 0; `shr reg,5` = 2 sites (0x30b740, 0x30ef30 —
+PRNG code, unrelated). The six IEEE CRC32 tables have 11
+RIP-relative references binary-wide, none in Oodle regions. So
+this reference build packs the checksum flag into ctx but never
+verifies a CRC on the Kraken decode path (any byte-skipping, if
+present, lives in a layer these scans cannot see). Our decoder
+verifies IEEE CRC32 low-24 over the compressed payload when the
+flag is set — strictly fail-closed; the only divergence possible
+is a flag-set stream with a bad CRC, which cannot occur from the
+reference encoder (0/~880 corpus blocks set the flag) and does
+not exist in any sample. Checksum certainty 85% → 90%.
+
+**Mask tables de-referenced.** RIP-relative references to the
+candidate mask tables 0xb07290 / 0xb07298: zero binary-wide. Those
+addresses are not referenced tables; the plain-grammar multi-array
+verdict is strengthened (95% → 97%).
+
+**Fuzz campaign.** Decoder mutation fuzz under ASan+UBSan
+(-fno-sanitize-recover=all): 4 seeds × 1200 cases (bit flips,
+byte writes, truncations, insertions) — zero crashes, zero
+sanitizer reports. Encoder: 123 boundary inputs (0 B to 300 KB,
+5 generators: random, text, runs, periodic, skewed) roundtripped
+byte-exact under our decoder and under ooz, ASan clean (levels
+−4/0/3/9 corpus coverage per Update 9).
+
+**CLI kraken.** `onix-hub <file> <out>.kraken` now compresses a
+single file (same suffix inference as .zip/.exfat), level from
+the existing `kraken=` kv (default 0, clamped −4..9), in-memory
+verify before write; a bare file source defaults the output to
+`<src>.kraken`; folder/missing source exits 30 cleanly. Smoke
+242 → 247 checks. The web GUI build flow is folder-based, so it
+gains no fmt=kraken button (that would need a file-source flow);
+API + CLI cover the encoder.
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (unchanged decoder behaviour).
+- UNIT 54 PASS; SMOKE 247 PASS (incl. 5 new CLI checks).
+- Decoder fuzz 4800 cases ASan/UBSan clean; encoder fuzz 123
+  cases byte-exact (ours + ooz).
