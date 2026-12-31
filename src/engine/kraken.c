@@ -1932,10 +1932,12 @@ int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                  * b1 bit7=0), so no real sample exists; mod-b's CRC
                  * sites are AMPR hole-CRC validators, a different
                  * convention. Pinned by synthetic unit tests.
-                 * (R12: the ELF slicing impl at 0x258840 has no
-                 * static callers — indirect entry; wrapper 0x258810
-                 * is a size helper, not CRC. Compare site unpinned,
-                 * no contradictory evidence.) */
+                 * (R12+R22: the ELF slicing impl at 0x258840 has no
+                 * static callers — indirect entry; its sole E9 stub
+                 * 0x258f52 likewise has zero E8/E9/qword refs, and
+                 * wrapper 0x258810 is a size helper, not CRC.
+                 * Compare site unpinned, no contradictory evidence;
+                 * static hunt exhausted.) */
                 if ((size_t)(end - payload) < comp ||
                     (kraken_crc32(payload, comp) & 0xFFFFFFu) != want) {
                     kfail(&ctx, "kraken: quantum checksum mismatch");
