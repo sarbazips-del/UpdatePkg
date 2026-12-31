@@ -3189,7 +3189,16 @@ int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
  * of the chunkword dword -> flags, low 19 bits -> half_span.
  * chunk_span arrives as the descriptor dword at +0x08; dst_len is
  * the caller's (ref: 0x40000 if descriptor byte+0x13 bit4 set,
- * else descriptor dword +0x0c). Forwards to the block decoder. */
+ * else descriptor dword +0x0c). Forwards to the block decoder.
+ *
+ * Origin (R11): the orchestrator (entry 0x52150, arg0=request ptr)
+ * has NO static caller in mod-b (no E8/E9/qword refs — engine-core
+ * callback). Its chunkword cycles through ctx+0xbc: init -1
+ * (0x53010), set from the volume layer during the chunk loop
+ * (0x52689), read into the stack slot at 0x52d1c. The per-iteration
+ * descriptor snapshot lives at frame rsp+0xe8 ({u64,u32 chunk_span,
+ * u32 dst_len, u16, u8, u8 full-flag, u32 chunkword}); who fills it
+ * from PKG metadata is main-ELF AMPR volume code (future lane). */
 int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
                                      uint32_t chunkword, size_t dst_len,
                                      uint8_t *dst,
