@@ -12,7 +12,7 @@ PS5_SDK  ?= $(CURDIR)/sdk/ps5-payload-sdk
 
 ENG_SRCS := src/engine/sha3.c src/engine/aes_xts.c src/engine/zip.c \
             src/engine/rar.c src/engine/exfat.c src/engine/pack.c \
-            src/engine/pkg.c src/engine/kraken.c
+            src/engine/pkg.c src/engine/kraken.c src/engine/ampr.c
 TP_SRCS  := third_party/miniz/miniz.c third_party/lz4/lz4.c \
             third_party/lz4/lz4hc.c third_party/zstd/zstd.c
 SRCS := src/main.c src/cli.c src/util.c src/crypto.c src/notify.c src/settings.c \
@@ -111,7 +111,7 @@ smoke: host
 
 # ---------- تست واحد موتورها (بدون HTTP) ----------
 unit:
-	$(HOST_CC) $(HOST_CFLAGS) tests/unit_engines.c $(ENG_SRCS) src/crypto.c src/util.c src/embed_gui_blob.c $(TP_SRCS) -o /tmp/onix_unit_engines -lpthread
+	$(HOST_CC) $(HOST_CFLAGS) tests/unit_engines.c $(ENG_SRCS) src/crypto.c src/util.c src/platform_ps5.c src/embed_gui_blob.c $(TP_SRCS) -o /tmp/onix_unit_engines -lpthread
 	/tmp/onix_unit_engines
 
 clean:
