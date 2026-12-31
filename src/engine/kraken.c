@@ -1923,6 +1923,15 @@ int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                 if (end - payload < 3) { kfail(&ctx, "kraken: truncated quantum"); goto fail; }
                 want = rd_be24(payload);
                 payload += 3;
+                /* Checksum semantics (Update 10 model, R5-refined):
+                 * IEEE CRC32 (params match both ref helpers — mod-b
+                 * 0x73dd0 and main-ELF 0x258840: init/xorout 0xFFFFFFFF,
+                 * reflected 0xEDB88320) over the compressed payload,
+                 * low 24 bits vs the BE24 want field. The ref encoder
+                 * never emits checksums (all corpus blocks have
+                 * b1 bit7=0), so no real sample exists; mod-b's CRC
+                 * sites are AMPR hole-CRC validators, a different
+                 * convention. Pinned by synthetic unit tests. */
                 if ((size_t)(end - payload) < comp ||
                     (kraken_crc32(payload, comp) & 0xFFFFFFu) != want) {
                     kfail(&ctx, "kraken: quantum checksum mismatch");

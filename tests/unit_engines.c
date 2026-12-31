@@ -242,6 +242,36 @@ int main(void)
             CHK("kraken small dst rejected",
                 eng_kraken_decompress(kjunk, sizeof kjunk, kjunk, 8, 4096, kerr, sizeof kerr) == 0);
             CHK("kraken error describes itself", strstr(kerr, "kraken") != NULL);
+            {   /* checksum quanta (b1 bit7): BE24 want precedes the
+                 * payload; want == crc32(payload)&0xFFFFFF (IEEE).
+                 * Model from Update 10 (ooz DecodeStep + ELF handler
+                 * study; ref encoder never emits checksums, so these
+                 * pin the assumed semantics against regression). */
+                static const uint8_t kc_ok[] = {
+                    0x0C, 0x86,             /* block hdr: checksums ON */
+                    0x00, 0x00, 0x04,       /* quantum hdr: comp-1 = 4 */
+                    0x44, 0x64, 0x36,       /* want=crc32("HELLO")&0xFFFFFF */
+                    'H','E','L','L','O' };
+                static const uint8_t kc_bad[] = {
+                    0x0C, 0x86,
+                    0x00, 0x00, 0x04,
+                    0x44, 0x64, 0x37,       /* want ^ 1 */
+                    'H','E','L','L','O' };
+                static const uint8_t kc_off[] = {
+                    0x0C, 0x06,             /* checksums OFF: no want */
+                    0x00, 0x00, 0x04,
+                    'H','E','L','L','O' };
+                uint8_t kout[16];
+                CHK("kraken checksum quantum ok",
+                    eng_kraken_decompress(kc_ok, sizeof kc_ok, kout, sizeof kout, 5, kerr, sizeof kerr) == 1 &&
+                    memcmp(kout, "HELLO", 5) == 0);
+                CHK("kraken checksum mismatch rejected",
+                    eng_kraken_decompress(kc_bad, sizeof kc_bad, kout, sizeof kout, 5, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: quantum checksum mismatch") == 0);
+                CHK("kraken checksums-off quantum ok",
+                    eng_kraken_decompress(kc_off, sizeof kc_off, kout, sizeof kout, 5, kerr, sizeof kerr) == 1 &&
+                    memcmp(kout, "HELLO", 5) == 0);
+            }
         }
         {   /* Onix Kraken framing — every vector/rule transcribed from the
              * reference decoder (docs/EMBEDDED_MODULES.md, mod-b VAs) */
