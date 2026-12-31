@@ -192,6 +192,28 @@ int main(void)
         CHK("zip extract dst-is-file untouched", file_eq("/tmp/ut-dstfile.bin", "/tmp/ut-keepme.ref"));
     }
 
+    /* ── RAR5 store create + extract round-trip (C) ── */
+    {
+        char rerr[256] = "";
+        char rb[4096] = "";
+        system("rm -rf /tmp/ut-rar-src /tmp/ut-rar-out && mkdir -p /tmp/ut-rar-src/sub");
+        system("printf 'hello rar store' > /tmp/ut-rar-src/a.txt");
+        system("python3 -c \"open('/tmp/ut-rar-src/sub/b.bin','wb').write(bytes((i*31)%256 for i in range(100000)))\"");
+        system(": > /tmp/ut-rar-src/sub/empty");
+        CHK("rar store create",
+            eng_rar_create_store("/tmp/ut-rar-src", "/tmp/ut.rar", rerr, sizeof rerr) == 1);
+        CHK("rar list json has entries",
+            eng_rar_list_json("/tmp/ut.rar", rb, sizeof rb) > 0 &&
+            strstr(rb, "a.txt") && strstr(rb, "sub/b.bin"));
+        CHK("rar extract round-trip",
+            eng_rar_extract("/tmp/ut.rar", "/tmp/ut-rar-out", rerr, sizeof rerr) == 1 &&
+            file_eq("/tmp/ut-rar-src/a.txt", "/tmp/ut-rar-out/a.txt") &&
+            file_eq("/tmp/ut-rar-src/sub/b.bin", "/tmp/ut-rar-out/sub/b.bin") &&
+            file_eq("/tmp/ut-rar-src/sub/empty", "/tmp/ut-rar-out/sub/empty"));
+        CHK("rar store bad src dir rejected",
+            eng_rar_create_store("/tmp/ut-nope-dir", "/tmp/ut2.rar", rerr, sizeof rerr) == 0);
+    }
+
     /* ── exFAT مرزها ── */
     {
         CHK("exfat probe garbage = 0", eng_exfat_probe("/tmp/ut-nope.bin") == 0);

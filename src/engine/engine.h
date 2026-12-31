@@ -51,6 +51,8 @@ int eng_rar_list_json(const char *path, char *buf, size_t cap);
 int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t errcap);
 int eng_rar_extract_cb(const char *rar_path, const char *dst_dir, eng_progress_cb cb, void *u,
                        char *err, size_t errcap);
+int eng_rar_create_store(const char *src_dir, const char *rar_path,
+                         char *err, size_t errcap);  /* RAR5 store-only create */
 
 /* ---------- exfat.c ---------- */
 int eng_exfat_build(const char *src_dir, const char *img_path, const char *label,
