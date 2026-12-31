@@ -271,6 +271,23 @@ int main(void)
                 CHK("kraken checksums-off quantum ok",
                     eng_kraken_decompress(kc_off, sizeof kc_off, kout, sizeof kout, 5, kerr, sizeof kerr) == 1 &&
                     memcmp(kout, "HELLO", 5) == 0);
+            {   /* unsupported substream chunk types 6/7 rejected
+                 * (valid types 0-5 all implemented; smoke fixtures
+                 * cover tANS/Type12-type2/RLE/scaled paths). */
+                static const uint8_t kt6[] = {
+                    0x0C, 0x06, 0x00, 0x00, 0x04,
+                    0x60, 0x00, 0x00, 0x00, 0x00 };
+                static const uint8_t kt7[] = {
+                    0x0C, 0x06, 0x00, 0x00, 0x04,
+                    0x70, 0x00, 0x00, 0x00, 0x00 };
+                uint8_t kout2[16];
+                CHK("kraken substream type 6 rejected",
+                    eng_kraken_decompress(kt6, sizeof kt6, kout2, sizeof kout2, 16, kerr, sizeof kerr) == 0 &&
+                    strstr(kerr, "substream type") != NULL);
+                CHK("kraken substream type 7 rejected",
+                    eng_kraken_decompress(kt7, sizeof kt7, kout2, sizeof kout2, 16, kerr, sizeof kerr) == 0 &&
+                    strstr(kerr, "substream type") != NULL);
+            }
             }
         }
         {   /* Onix Kraken framing — every vector/rule transcribed from the
