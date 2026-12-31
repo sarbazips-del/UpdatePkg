@@ -862,6 +862,37 @@ int main(void)
                             eng_kraken_onix_halfdecode(hs81, sizeof hs81, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
                             strcmp(kerr, "kraken: array overruns its chunk") == 0);
                     }
+                    {
+                        /* R16 precedence A: litlen escape (arr3=0xFF,
+                         * zero trailer bits -> z>=13) errors BEFORE
+                         * the offstream refill (slot2 code 0xF0 dir0
+                         * would say "offset beyond a block"). Ref:
+                         * escape at 0x76cbf precedes refill 0x76838. */
+                        static const uint8_t hsescA[] = {
+                            'S','E','E','D','S','E','E','D', 0x00,
+                            0x00,0x00,0x04,'a','b','c','d',
+                            0x00,0x00,0x01,0xC3,
+                            0x00,0x00,0x01,0xF0,
+                            0x00,0x00,0x01,0xFF };
+                        CHK("onix halfdecode: litlen escape beats refill error",
+                            eng_kraken_onix_halfdecode(hsescA, sizeof hsescA, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: bad length code") == 0);
+                        /* R16 precedence B: matchlen escape (arr3
+                         * empty -> lenstream pos==len) errors BEFORE
+                         * the offset bounds decision (dir1 code 0x00
+                         * -> off 0 would say "match out of bounds").
+                         * Ref: 0x7690a je escape precedes 0x76917. */
+                        static const uint8_t hsescB[] = {
+                            'S','E','E','D','S','E','E','D', 0x00,
+                            0x00,0x00,0x04,'a','b','c','d',
+                            0x00,0x00,0x01,0xFC,
+                            0x80,
+                            0x00,0x00,0x01,0x00,
+                            0x00,0x00,0x00 };
+                        CHK("onix halfdecode: matchlen escape beats bounds",
+                            eng_kraken_onix_halfdecode(hsescB, sizeof hsescB, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: length missing") == 0);
+                    }
                     CHK("onix halfdecode: mode3 ring (variant B toggle)",
                         eng_kraken_onix_halfdecode(hs_ring, sizeof hs_ring, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
                         memcmp(hdst, "SEEDSEEDabEDcdED", 16) == 0);

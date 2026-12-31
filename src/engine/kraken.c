@@ -3076,6 +3076,9 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
             }
             (void)offC;
 
+            /* matchlen escape resolves before the offset bounds
+             * decision (ref copy1: 0x7690a je 0x770c7 escape block
+             * precedes 0x76917 cmp r13,8) — R16 precedence pin. */
             mlen = (cmd >> 2) & 0xF;
             if (mlen == 0xF) {
                 size_t peek;
