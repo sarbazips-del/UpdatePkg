@@ -163,6 +163,21 @@ for fx in memset type2 tansr2 scaled scaled2 stored multi; do
     echo "PASS  KRAKEN $fx byte-exact"; PASS=$((PASS+1))
   else echo "FAIL  KRAKEN $fx roundtrip"; FAIL=$((FAIL+1)); fi
 done
+# --- Kraken encoder: fmt=kraken build (فایل تکی) + unpack رفت‌وبرگشت ---
+{ for i in $(seq 1 2000); do printf 'Oodle Kraken quanta chunks lanes stream check 12345\n'; done; } > "$TMPD/encplain.bin"
+check "ساخت KRAKEN (fmt=kraken, verify)" '"engine":"kraken"' -X POST "$BASE/api/build" -d "source=$TMPD/encplain.bin&format=kraken&out=$TMPD/encplain.bin.kraken&verify=1&kraken=3"
+mkdir -p "$TMPD/encgui"
+check "ساخت KRAKEN با نام GUI (out+name)" '"engine":"kraken"' -X POST "$BASE/api/build" -d "source=$TMPD/encplain.bin&format=kraken&out=$TMPD/encgui&name=enc.bin.kraken&kraken=9"
+check "استخراج KRAKEN ساخته‌شده (verify)" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/encplain.bin.kraken&dst=$TMPD/encdec&verify=1"
+if cmp -s "$TMPD/encplain.bin" "$TMPD/encdec/encplain.bin" && cmp -s "$TMPD/encplain.bin.kraken" "$TMPD/encgui/enc.bin.kraken"; then
+  echo "PASS  KRAKEN encoder رفت‌وبرگشت byte-exact (و خروجی GUI-style یکسان)"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN encoder roundtrip"; FAIL=$((FAIL+1)); fi
+printf 'Q' > "$TMPD/enc1.bin"
+check "ساخت KRAKEN یک‌بایتی" '"engine":"kraken"' -X POST "$BASE/api/build" -d "source=$TMPD/enc1.bin&format=kraken&out=$TMPD/enc1.kraken"
+check "استخراج KRAKEN یک‌بایتی" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/enc1.kraken&dst=$TMPD/enc1dec"
+if cmp -s "$TMPD/enc1.bin" "$TMPD/enc1dec/enc1"; then
+  echo "PASS  KRAKEN encoder یک‌بایتی byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN encoder 1-byte roundtrip"; FAIL=$((FAIL+1)); fi
 check "lz4runtime واقعی" '"ready":true' "$BASE/api/lz4runtime"
 check "ورودی ناموجود → خطای تمیز" 'source folder not found' -X POST "$BASE/api/build" -d "src=/nonexistent&format=pkg"
 

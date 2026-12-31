@@ -227,6 +227,66 @@ int main(void)
                 eng_kraken_decompress(kjunk, sizeof kjunk, kjunk, 8, 4096, kerr, sizeof kerr) == 0);
             CHK("kraken error describes itself", strstr(kerr, "kraken") != NULL);
         }
+        {   /* kraken encoder: compress -> decompress byte-exact roundtrips */
+            char kerr[128];
+            uint8_t *srcb = (uint8_t *)malloc(300000);
+            uint8_t *compb = (uint8_t *)malloc(320000);
+            uint8_t *decb = (uint8_t *)malloc(300000);
+            size_t clen = 0, i;
+            uint32_t rng = 0x12345678u;
+            CHK("kraken encoder buffers", srcb && compb && decb);
+            if (srcb && compb && decb) {
+                /* text-like pattern, >256 KiB (multi-block, multi-chunk) */
+                const char *pat = "Oodle Kraken streams use quanta, chunks and lanes.\n";
+                size_t pn = strlen(pat);
+                for (i = 0; i < 300000; i++) srcb[i] = (uint8_t)pat[i % pn];
+                kerr[0] = 0;
+                CHK("kraken compress text",
+                    eng_kraken_compress(srcb, 300000, compb, 320000, &clen, 0, kerr, sizeof kerr) == 1);
+                CHK("kraken text shrinks", clen < 300000);
+                kerr[0] = 0;
+                CHK("kraken roundtrip text",
+                    eng_kraken_decompress(compb, clen, decb, 300000, 300000, kerr, sizeof kerr) == 1 &&
+                    !memcmp(srcb, decb, 300000));
+                /* incompressible (LCG) -> stored blocks */
+                for (i = 0; i < 70000; i++) {
+                    rng = rng * 1664525u + 1013904223u;
+                    srcb[i] = (uint8_t)(rng >> 24);
+                }
+                kerr[0] = 0;
+                CHK("kraken roundtrip random/stored",
+                    eng_kraken_compress(srcb, 70000, compb, 320000, &clen, 9, kerr, sizeof kerr) == 1 &&
+                    eng_kraken_decompress(compb, clen, decb, 70000, 70000, kerr, sizeof kerr) == 1 &&
+                    !memcmp(srcb, decb, 70000));
+                /* constant run -> long matches */
+                memset(srcb, 0x5A, 200000);
+                kerr[0] = 0;
+                CHK("kraken roundtrip constant run",
+                    eng_kraken_compress(srcb, 200000, compb, 320000, &clen, -4, kerr, sizeof kerr) == 1 &&
+                    clen < 20000 &&
+                    eng_kraken_decompress(compb, clen, decb, 200000, 200000, kerr, sizeof kerr) == 1 &&
+                    !memcmp(srcb, decb, 200000));
+                /* tiny inputs */
+                srcb[0] = 'A';
+                kerr[0] = 0;
+                CHK("kraken roundtrip 1 byte",
+                    eng_kraken_compress(srcb, 1, compb, 320000, &clen, 0, kerr, sizeof kerr) == 1 &&
+                    clen == 3 &&
+                    eng_kraken_decompress(compb, clen, decb, 1, 1, kerr, sizeof kerr) == 1 &&
+                    decb[0] == 'A');
+                /* empty input compresses to an empty stream */
+                kerr[0] = 0;
+                CHK("kraken compress empty", eng_kraken_compress(srcb, 0, compb, 320000, &clen, 0, kerr, sizeof kerr) == 1 && clen == 0);
+                /* out-of-range levels clamp instead of failing */
+                memcpy(srcb, "hello hello hello hello hello", 29);
+                kerr[0] = 0;
+                CHK("kraken level clamps",
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, 99, kerr, sizeof kerr) == 1 &&
+                    eng_kraken_decompress(compb, clen, decb, 29, 29, kerr, sizeof kerr) == 1 &&
+                    !memcmp(srcb, decb, 29));
+            }
+            free(srcb); free(compb); free(decb);
+        }
     }
 
     printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);

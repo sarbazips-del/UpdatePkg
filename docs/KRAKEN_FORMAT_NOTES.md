@@ -692,3 +692,55 @@ exactly `2^width` per interval. We implement the plain grammar.
 The Kraken decoder is now complete against every format path we can
 observe. Remaining work in this area is the encoder (build path),
 which is a separate phase.
+
+## Update 9 (2026-12-31) — Kraken encoder implemented (fmt=kraken build path)
+
+`src/engine/kraken_enc.c` (`eng_kraken_compress`, bare stream; the
+/api layer adds the u32 wrapper in `pack_kraken_file`) emits valid
+Kraken streams. Design choices: 256 KiB blocks = one quantum of
+<= 2 chunks <= 128 KiB; per chunk the smallest of LZ (greedy hash
+parse, mode 1 fresh offsets, Huffman literal stream), entropy-only
+Huffman, or stored chunk; blocks that do not shrink go out as
+stored blocks. Plain distances < 8 are unrepresentable in
+ReadDistance, so the parser enforces dist >= 8 (sparse hash-table
+insertion keeps candidates in range and makes constant runs
+matchable at dist 8); the first byte of every chunk is always a
+literal so the lit stream is never empty; at least one plen escape
+is forced (litlen >= 3 or mlen >= 17 in some command), else the
+chunk falls back to entropy/stored. Levels -4..9 map to search
+window sizes 64 KiB..4 MiB.
+
+Two more upstream (powzix ooz) divergences found while verifying
+encoder output against `ooz_bin`; in both cases we follow the
+grammar, as with the multi-array varbits bug:
+
+1. Single-symbol Huffman tables: ooz's Type12 returns
+   `src - src_end` (<= 0) for the single-symbol case, which never
+   equals the expected payload size, so it rejects every
+   single-symbol Type12 substream. The corpus contains none. Our
+   encoder never emits the form (distinct == 1 falls back).
+2. Raw (type-0) substreams as quantum chunks: ooz returns a
+   zero-copy pointer into the source buffer instead of copying to
+   dst, so a chunk-level raw substream decodes to stale/zero bytes
+   in ooz. The reference encoder evidently never emits chunk-level
+   raw substreams (incompressible chunks use the stored-chunk
+   form). Our encoder therefore uses Huffman-only for entropy
+   chunks and the stored-chunk form otherwise; raw substreams are
+   still used inside LZ tables (lit/cmd/poffs/plen), where the
+   aliasing is harmless.
+
+### Verification summary
+
+- Encoder output roundtrips byte-exact through BOTH our decoder
+  and ooz on: tiny (1 B, 8 B, 100 B), constant runs, text,
+  short-match patterns, skewed-distribution data (entropy chunks),
+  long matches/lit-runs (u32+byte escapes), random 1 MB (stored
+  blocks), and all 12 corpus plain outputs (202 MB total,
+  levels -4/0/3/9 spot-checked).
+- API: `POST /api/build` with `format=kraken` (file source,
+  levels -4..9) + optional `verify=1` in-memory roundtrip;
+  output unpacks via the existing `.kraken` path. UNIT 54 PASS
+  (9 new encoder roundtrips), SMOKE 240 PASS (7 new).
+- ASan/UBSan clean incl. 5 MB corpus file at level 9.
+  PS5 build not re-run in the sandbox (no zig toolchain there);
+  the encoder is plain C99 in the same style as kraken.c.

@@ -108,4 +108,9 @@ int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                           uint8_t *dst, size_t dst_cap, size_t dst_len,
                           char *err, size_t errcap);
 
+/* ---------- kraken_enc.c (encoder, bare stream: no u32 wrapper) ---------- */
+int eng_kraken_compress(const uint8_t *src, size_t src_len,
+                        uint8_t *dst, size_t dst_cap, size_t *dst_len,
+                        int level, char *err, size_t errcap);
+
 #endif
