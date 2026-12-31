@@ -19,7 +19,7 @@
 | بلاب GUI مرجع | ✅ **رمزگشایی شد** (HTML ‏۲٬۱۶۴٬۹۹۲ بایتی، SHA-256 ‏`d44ed260…03495`) |
 | برابری روت‌های API | ✅ مجموعه‌ی `/api/` در GUI مرجع و GUI ما **دقیقاً یکی** است (۷۴ = ۷۴)؛ سرور ما همه را پیاده کرده (۷۹ لیترال روت شامل aliasها) |
 | تست smoke | ✅ **PASS ‏۲۴۷ / FAIL ‏۰** (`make smoke`) |
-| تست unit | ✅ **PASS ‏۱۴۹ / FAIL ‏۰** (`make unit`) |
+| تست unit | ✅ **PASS ‏۱۶۱ / FAIL ‏۰** (`make unit`) |
 | ماژول‌های SCE جاسازی‌شده | ✅ از `.rodata` موتور مرجع **کشف و استخراج** شدند (نشست موازی Z.ai، PR ‏#16): ران‌تایم AMPR + «ampr-emu-ng 0.4.0» شامل کدک Kraken اختصاصی مرجع ([docs/EMBEDDED_MODULES.md](docs/EMBEDDED_MODULES.md)) |
 | Kraken رسمی Oodle | ✅ **دیکودر + انکودر کامل** (تأییدشده با اوراکل، بایت‌به‌بایت؛ `fmt=kraken` و CLI با پسوند `.kraken`) |
 | Sanitizerها | ✅ تمیز زیر ASan+UBSan |

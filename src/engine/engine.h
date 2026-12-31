@@ -241,4 +241,21 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
                                uint8_t *scratch, size_t scratch_cap,
                                char *err, size_t errcap);
 
+/* Onix Kraken — block decoder (mod-b ref 0x75d00 with real decode):
+ * dst_len in [1,0x40000] else "a block of this length is not a
+ * Kraken block"; sparse (chunk_span==0) requires half_span==0 &&
+ * flags==0 else "a block stored in no bytes is not a sparse
+ * block", and zero-fills dst; chunk_span in [half_span,0x80000]
+ * else "a block's stored span is not a Kraken block". Decodes
+ * half#1 (excess=(flags&2)>>1, flagB=flags&1), then half#2 at
+ * dst_off=0x20000 when dst_len>0x20000 (excess=(flags>=0x10),
+ * flagB=(flags>>3)&1); for single-half blocks chunk_span must
+ * equal half_span, checked after half#1 ("kraken: unexpected odd
+ * half"). scratch is forwarded to the half decoder. */
+int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
+                                size_t half_span, size_t flags,
+                                uint8_t *dst, size_t dst_len,
+                                uint8_t *scratch, size_t scratch_cap,
+                                char *err, size_t errcap);
+
 #endif

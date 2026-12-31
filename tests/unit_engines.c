@@ -767,6 +767,82 @@ int main(void)
                         strcmp(kerr, "kraken: entropy half has the wrong length or trailing bytes") == 0);
                 }
 
+                {
+                    /* blockdecode (ref 0x75d00 flow) */
+                    static uint8_t bdst[0x40000];
+                    static uint8_t bscr[0x38000];
+                    static uint8_t bigspan[131083 + 28];
+                    static uint8_t bexp[0x20012];
+                    static const uint8_t bs1[] = {
+                        'S','E','E','D','S','E','E','D', 0x00,
+                        0x80,0x04,'a','b','c','d',
+                        0x80,0x02,0x02,0x02,
+                        0x00,0x00,0x00, 0x80,0x00 };
+                    static const uint8_t bs_frame[] = {
+                        'S','E','E','D','S','E','E','D', 0xC0,
+                        0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0 };
+                    size_t bi;
+                    int ballzero;
+
+                    memset(bdst, 0xAB, sizeof bdst);
+                    CHK("onix blockdecode: single half",
+                        eng_kraken_onix_blockdecode(bs1, sizeof bs1, sizeof bs1, 2, bdst, 16, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
+                        memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    memset(bdst, 0xAB, sizeof bdst);
+                    ballzero = 1;
+                    CHK("onix blockdecode: sparse zero-fill",
+                        eng_kraken_onix_blockdecode(bs1, 0, 0, 0, bdst, 100, bscr, sizeof bscr, kerr, sizeof kerr) == 1);
+                    for (bi = 0; bi < 100; bi++) if (bdst[bi] != 0) ballzero = 0;
+                    CHK("onix blockdecode: sparse bytes are zero", ballzero == 1);
+                    CHK("onix blockdecode: sparse with flags rejected",
+                        eng_kraken_onix_blockdecode(bs1, 0, 0, 1, bdst, 100, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "a block stored in no bytes is not a sparse block") == 0);
+                    CHK("onix blockdecode: dst_len 0 rejected",
+                        eng_kraken_onix_blockdecode(bs1, sizeof bs1, sizeof bs1, 2, bdst, 0, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "a block of this length is not a Kraken block") == 0);
+                    CHK("onix blockdecode: dst_len 0x40001 rejected",
+                        eng_kraken_onix_blockdecode(bs1, sizeof bs1, sizeof bs1, 2, bdst, 0x40001, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "a block of this length is not a Kraken block") == 0);
+                    CHK("onix blockdecode: chunk too big rejected",
+                        eng_kraken_onix_blockdecode(bs1, 0x80001, 0, 2, bdst, 16, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "a block's stored span is not a Kraken block") == 0);
+                    CHK("onix blockdecode: chunk<half rejected",
+                        eng_kraken_onix_blockdecode(bs1, 10, 20, 2, bdst, 16, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "a block's stored span is not a Kraken block") == 0);
+                    CHK("onix blockdecode: unexpected odd half",
+                        eng_kraken_onix_blockdecode(bs1, sizeof bs1 + 1, sizeof bs1, 2, bdst, 16, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: unexpected odd half") == 0);
+                    CHK("onix blockdecode: half1 error precedes odd-half check",
+                        eng_kraken_onix_blockdecode(bs_frame, sizeof bs_frame, sizeof bs_frame - 1, 2, bdst, 16, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: expected the excess framing") == 0);
+                    /* two-half end-to-end: 128KiB trailing-only half#1
+                     * + 18-byte half#2 (lit 8 + match 2 + trailing 8) */
+                    memset(bigspan, 0, sizeof bigspan);
+                    memcpy(bigspan, "SEEDSEED", 8);
+                    bigspan[9] = 0x01; bigspan[10] = 0xFF; bigspan[11] = 0xF8;
+                    for (bi = 0; bi < 0x1FFF8; bi++) bigspan[12 + bi] = (uint8_t)bi;
+                    bigspan[131076] = 0x80;
+                    bigspan[131081] = 0x80;
+                    bigspan[131084] = 0x80; bigspan[131085] = 0x10;
+                    memcpy(bigspan + 131086, "0123456789ABCDEF", 16);
+                    bigspan[131102] = 0x80; bigspan[131103] = 0x01;
+                    bigspan[131104] = 0x03;
+                    bigspan[131108] = 0x80; bigspan[131109] = 0x01;
+                    bigspan[131110] = 0x05;
+                    memset(bexp, 0, sizeof bexp);
+                    memcpy(bexp, "SEEDSEED", 8);
+                    for (bi = 0; bi < 0x1FFF8; bi++) bexp[8 + bi] = (uint8_t)bi;
+                    memcpy(bexp + 0x20000, "012345670189ABCDEF", 18);
+                    memset(bdst, 0, sizeof bdst);
+                    CHK("onix blockdecode: two-half end-to-end",
+                        eng_kraken_onix_blockdecode(bigspan, sizeof bigspan, 131083, 0x12, bdst, 0x20012, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
+                        memcmp(bdst, bexp, 0x20012) == 0);
+                    bigspan[131083] = 0xC0;
+                    CHK("onix blockdecode: half2 error propagates",
+                        eng_kraken_onix_blockdecode(bigspan, sizeof bigspan, 131083, 0x12, bdst, 0x20012, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: expected the excess framing") == 0);
+                }
+
                 arr[0] = 0x7F; arr[1] = 0xFF;
             }
         }

@@ -3078,3 +3078,57 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
     }
     return 1;
 }
+
+/* Block decoder (ref 0x75d00): validation order and half calls
+ * mirror the classifier exactly, but decode instead of stopping
+ * at the half_len computation. */
+int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
+                                size_t half_span, size_t flags,
+                                uint8_t *dst, size_t dst_len,
+                                uint8_t *scratch, size_t scratch_cap,
+                                char *err, size_t errcap)
+{
+    size_t half_len;
+
+    if (!dst) {
+        set_err(err, errcap, "kraken: chunk too short");
+        return 0;
+    }
+    if (dst_len == 0 || dst_len > 0x40000) {
+        set_err(err, errcap, "a block of this length is not a Kraken block");
+        return 0;
+    }
+    if (chunk_span == 0) {
+        if (half_span != 0 || flags != 0) {
+            set_err(err, errcap,
+                    "a block stored in no bytes is not a sparse block");
+            return 0;
+        }
+        memset(dst, 0, dst_len);
+        return 1;
+    }
+    if (chunk_span > 0x80000 || chunk_span < half_span) {
+        set_err(err, errcap, "a block's stored span is not a Kraken block");
+        return 0;
+    }
+    half_len = dst_len < 0x20000 ? dst_len : 0x20000;
+    if (!eng_kraken_onix_halfdecode(src, half_span, dst, dst_len, 0,
+                                    half_len, (int)((flags & 2) >> 1),
+                                    (int)(flags & 1),
+                                    scratch, scratch_cap, err, errcap))
+        return 0;
+    if (dst_len > 0x20000) {
+        return eng_kraken_onix_halfdecode(src + half_span,
+                                          chunk_span - half_span,
+                                          dst, dst_len, 0x20000,
+                                          dst_len - 0x20000,
+                                          flags >= 0x10,
+                                          (int)((flags >> 3) & 1),
+                                          scratch, scratch_cap, err, errcap);
+    }
+    if (chunk_span != half_span) {
+        set_err(err, errcap, "kraken: unexpected odd half");
+        return 0;
+    }
+    return 1;
+}

@@ -1361,3 +1361,43 @@ excess_mode==0 path (0x7b738) are ported as
   the on-console runtime test; checksum certainty stays 97%
   (consumption site still untraced). Overall Kraken ~88%.
 
+---
+
+## Update 19 — block-level Onix decoder wired (ref 0x75d00 flow)
+
+`eng_kraken_onix_blockdecode` now mirrors the classifier's
+validation order with *real* decode instead of stopping at
+half_len: dst_len in [1,0x40000] else "a block of this length is
+not a Kraken block" (VA 0xa03e3, 44); sparse (chunk_span==0)
+requires half_span==0 && flags==0 else "a block stored in no
+bytes is not a sparse block" (0xa036d, 48) and zero-fills dst;
+chunk_span in [half_span,0x80000] else "a block's stored span is
+not a Kraken block" (0xa03b8, 43). Then half#1 (excess=
+(flags&2)>>1, flagB=flags&1), then for dst_len>0x20000 half#2 at
+dst_off=0x20000 (excess=(flags>=0x10), flagB=(flags>>3)&1,
+span=chunk_span-half_span); single-half blocks require
+chunk_span==half_span, checked *after* half#1 ("kraken:
+unexpected odd half", 0xa039d, 27) — a half#1 error therefore
+precedes the odd-half diagnostic, pinned by test.
+
+The Onix decode path is now complete end-to-end piecewise:
+classify (validate) + blockdecode (decode) over blockhdr,
+arrayhdr, huffbuild, lenstream, offstream and halfdecode. A
+synthetic two-half block (128KiB trailing-only first half +
+18-byte second half through the lit/match/trailing path) decodes
+byte-exact through the new entry point; half#2 errors propagate
+unchanged.
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (official path untouched).
+- UNIT 161 PASS (+12 blockdecode vectors: single half, sparse
+  fill + rejection, dst_len bounds, chunk bounds, odd-half and
+  its precedence over half#1 errors, two-half end-to-end,
+  half#2 error propagation); SMOKE 247 PASS (host rebuilt);
+  PS5 zig cc OK; 20k-case ASan/UBSan fuzz over halfdecode clean.
+- Entropy-layer coverage: 95% -> 97%. Remaining: on-console
+  runtime test and product wiring into the unpack path (an API
+  decision, not format RE). Checksum certainty stays 97%
+  (consumption site still untraced). Overall Kraken ~90%.
+
