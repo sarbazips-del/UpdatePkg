@@ -157,7 +157,10 @@ printf '%s' 'ZAAAAEwGCzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYar0PUaP2SJrtP4HUJ
 printf '%s' 'CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYar0PUaP2SJrtP4HUJnjLHW+yBFao+02f4jSG2St9wBJktwlbrfBClOc5i94gcsUXabwOUKL1R5nsPoDTJXfKHG6xA1Wg==' | base64 -d > "$TMPD/stored.expected"
 printf '%s' 'kAEAAAwGAACkUAY8AKCCIAL0ADkBCg0Kh0SAEAARw5x8xiCAoeYqCy4Wj3b444IBlvsjcmKeezQeIAlVOAwqZEN1SCDFMmR79LxqLAIgA0QAPwEKDQqHRIASAE03XDefkkxWapk7t4j7am71AOHEPfquCsdSPo2Bj9c54LtEBgBx+JdOfrLeFymIb941uIR0twYAAAAIAQIBAgECAQAAAAcGBwYHBgYGyjt8wEON' | base64 -d > "$TMPD/multi.kraken"
 printf '%s' 'Q0JEQUFBQ0FCQUFEREFCQURBQUJBREFCQUJDREJBQ0JBQkNBQUFCRERDRERDQ0JCQkFDRENEQ0FBREJDQkREQUFDQ0NEREFBQ0RBQUNEQ0RDQURDQkFEQUJDQkJERERBQkREQ0JEQ0RDREJCQUJCQkJBREJDQ0FCRENDQkFEREREREFEREFCQUJEQkFDQUFBQkFDQUFCREJDQ0NEQUFEREREQ0FCQUNDREJBQkNCQUNBQ0NCQ0JDQkJCREJCRENBQUNEQ0JDRENDQUJBQkRCQ0JEQURDQUFEQkRCRENBREREQUJCQkFCREJEQ0JCQUFBQkRCQkFDQkNCQ0NEQkFDRERCQkFEQkFCQkJEQUFDREFBQkJDQUFEQUFEQ0JDRERCQ0JEQkRBRERDQUJEQUJDQUJDQkNCREJBRERCQkJERENEQkNDQUNBQ0REQURDQ0FBQkFBQ0NBQkNCRENEQkRDQUNBQkRBQ0FBQ0FCQUNBREFDRENCQUJBQkNBQkJDQ0JDREJDQ0FDQUFBQkRCREFERA==' | base64 -d > "$TMPD/multi.expected"
-for fx in memset type2 tansr2 scaled scaled2 stored multi; do
+# stored quantum (فرم ویژه‌ی ۲ در هدر کوانتوم: 0xBFFFF + بایت خام) — از ELF مرجع
+{ for i in $(seq 1 200); do printf 'KRAKEN-STORED-QNTM!'; done; } | head -c 1000 > "$TMPD/storedq.expected"
+{ printf '\xe8\x03\x00\x00\x0c\x06\x0b\xff\xff'; cat "$TMPD/storedq.expected"; } > "$TMPD/storedq.kraken"
+for fx in memset type2 tansr2 scaled scaled2 stored multi storedq; do
   check "استخراج KRAKEN $fx" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/$fx.kraken&dst=$TMPD/$fx.out&verify=1"
   if cmp -s "$TMPD/$fx.expected" "$TMPD/$fx.out/$fx"; then
     echo "PASS  KRAKEN $fx byte-exact"; PASS=$((PASS+1))

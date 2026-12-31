@@ -1950,15 +1950,29 @@ int eng_kraken_decompress(const uint8_t *src, size_t src_len,
             p = payload + comp;
             offset += dst_left;
         } else {
-            /* special quantum: size field all-ones, v>>18 selects form */
-            if ((v >> 18) != 1) {
+            /* special quantum: size field all-ones; v>>18 selects the
+             * form (reference handler jump table @0x2e7398 in the ELF:
+             * 1 = memset, 2 = stored raw copy, 0/3 = error paths).
+             * No checksum bytes follow either special header, even
+             * when use_checksums is set. */
+            uint32_t form = (v >> 18) & 3u;
+            if (form == 1) {
+                if (end - p < 4) { kfail(&ctx, "kraken: truncated quantum"); goto fail; }
+                memset(out + offset, p[3], dst_left);
+                p += 4;
+                offset += dst_left;
+            } else if (form == 2) {
+                if ((size_t)(end - p) < 3 + dst_left) {
+                    kfail(&ctx, "kraken: truncated stored quantum");
+                    goto fail;
+                }
+                memcpy(out + offset, p + 3, dst_left);
+                p += 3 + dst_left;
+                offset += dst_left;
+            } else {
                 kfail(&ctx, "kraken: unsupported special quantum");
                 goto fail;
             }
-            if (end - p < 4) { kfail(&ctx, "kraken: truncated quantum"); goto fail; }
-            memset(out + offset, p[3], dst_left);
-            p += 4;
-            offset += dst_left;
         }
     }
 

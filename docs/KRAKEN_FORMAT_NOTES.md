@@ -744,3 +744,55 @@ grammar, as with the multi-array varbits bug:
 - ASan/UBSan clean incl. 5 MB corpus file at level 9.
   PS5 build not re-run in the sandbox (no zig toolchain there);
   the encoder is plain C99 in the same style as kraken.c.
+
+## Update 10 (2026-12-31) — ELF handler study: stored quantum found; checksum/multi-array/excess verdicts pinned
+
+Lifted-handler analysis of the reference ELF (handler idx37
+@0x2e7040, jump table @0x9c9b80) resolved the three flagged
+unknowns from Update 9's list:
+
+**Stored quantum (new) — decoder gap fixed.** The special-quantum
+branch (size field all-ones) is a 4-way jump on `(v>>18)&3`:
+form 1 = memset (as implemented), form 2 = stored raw copy of
+`dst_left` bytes after the 3-byte header (no checksum bytes),
+forms 0/3 = error paths (both set the same error return).
+powzix ooz rejects form 2 (returns NULL) — another upstream gap;
+the ELF branches to the raw-copy path. Our decoder now implements
+form 2 (`kraken: truncated stored quantum` on overrun). Verified
+byte-exact on a synthetic; ooz rejects it, as expected. Fixture
+`storedq` embedded in `tools/smoke_test.sh`.
+
+**Checksum semantics — pinned as far as available evidence goes.**
+(a) The only tabled CRC in the whole binary is IEEE (6 tables;
+no Castagnoli table and no 0x82F63B78 immediate anywhere).
+(b) ooz's DecodeStep (transcribed from the reference) CRCs the
+*compressed* payload before decoding. (c) All ~880 corpus blocks
+have `use_checksums=0` — the reference encoder never emits
+checksums, so no real sample exists to be had; our decoder's
+IEEE/compressed/low-24 semantics matched zlib CRC32 on synthetic
+fixtures. Verdict: keep decoder as-is; encoder continues to emit
+checksums off, matching reference encoder behaviour. Confidence
+high, stated honestly rather than proven by sample.
+
+**Multi-array varbits — plain grammar confirmed.** The binary
+contains no {1,3,7,...}-based mask table in u32 or u64 form (the
+only mask tables present start {0,1,3,7,...}); the ELF varbits
+loop masks with table values indexed by width. powzix's
+`len + 2^width` is a transcription off-by-one in his bitmasks
+table. Ours (plain) stands.
+
+**Excess framing — mirror-reject confirmed.** No excess-shaped
+byte-flag code exists in the oodle regions of the ELF; ooz's
+ReadLzTable transcription validates the flag then rejects;
+corpus contains zero excess chunks. Keep honest-fail.
+
+**PS5 build verified.** Full `make ps5 PS5_USE_ZIG=yes` (ziglang
+via pip) now links `onix-hub.elf` (FreeBSD DYN) including
+`kraken_enc.o` and `pack_kraken_file`. On-console runtime test
+remains outstanding (no hardware in sandbox).
+
+### Verification summary
+
+- Corpus 12/12 byte-exact with the stored-quantum decoder change
+  (additive branch; no corpus stream uses form 2).
+- UNIT/SMOKE include new roundtrips (counts in commit message).
