@@ -103,9 +103,42 @@ void aes_xts_encrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t se
 void aes_xts_decrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t sector,
                      uint8_t *data, size_t len);
 
-/* ---------- kraken.c (Phase 1 scaffold — honest failure until decoder lands) ---------- */
+/* ---------- kraken.c ----------
+ * دو کدک Kraken در مرجع وجود دارد (تحلیل اول‌شخص 2026-12-31،
+ * docs/EMBEDDED_MODULES.md):
+ *   1) Oodle Kraken رسمی (کدک PKG/PFS ریتیل) — هنوز بازتولید نشده؛
+ *      eng_kraken_decompress صادقانه شکست می‌خورد.
+ *   2) «Onix Kraken» — کدک اختصاصی خود مرجع (PKGB_SDK_META=kraken)،
+ *      پیاده‌شده در ماژول جاسازی‌شده‌ی ampr-emu-ng داخل .rodata‌ی
+ *      موتور مرجع. لایه‌های framing آن با دیس‌اسمبلی تأیید و در
+ *      kraken.c به‌صورت اعتبارسنج با همین پیام‌های خطای مرجع
+ *      پیاده شده‌اند؛ لایه‌ی entropy هنوز بازتولید نشده است.
+ */
 int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                           uint8_t *dst, size_t dst_cap, size_t dst_len,
                           char *err, size_t errcap);
+
+/* Onix Kraken — طبقه‌بند بلوک (ref VA 0x75d00): dst_len باید در
+ * [1,0x40000] باشد؛ chunk_span در [half_span,0x80000]؛ سپان صفر فقط
+ * برای نیمه‌ی all-zero (sparse) مجاز است؛ نیمه‌ها 0x20000. */
+int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span,
+                             size_t *half_len, char *err, size_t errcap);
+
+/* Onix Kraken — هدر نیمه‌بلوک (ref VA 0x75ed0): seed هشت‌بایتی،
+ * بایت H0 (excess = H0&0x3F یا +b1<<5)، و گارد سرریز excess. */
+typedef struct {
+    uint8_t  seed[8];    /* ۸ بایت اول خروجی (وقتی has_seed) */
+    unsigned excess_len; /* طول استریم excess */
+    size_t   hdr_len;    /* بایت مصرفی هدر (۸+۱ یا ۸+۲ با seed؛ ۱/۲ بدون آن) */
+} eng_kraken_onix_hdr;
+int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
+                             eng_kraken_onix_hdr *out, char *err, size_t errcap);
+
+/* Onix Kraken — هدر آرایه (ref VA 0x77d30): نوع 0 خام (۲ فرم) و
+ * نوع ۲ entropy (جفت ۱۸بیتی + جدول Huffman). برای نوع ۲ هنوز
+ * صادقانه شکست می‌خورد (جدول بازتولید نشده). */
+int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
+                             size_t half_len, size_t *consumed, size_t *size_out,
+                             int *is_entropy, char *err, size_t errcap);
 
 #endif

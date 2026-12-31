@@ -1,5 +1,31 @@
 # Kraken / AMPR format notes (Phase 1 kickoff, 2026-12-30)
 
+> **Update 2026-12-31 — the two-codec picture (first-person, reference
+> binaries in hand).** The reference contains **two different Kraken
+> codecs**, and the earlier notes conflated them:
+>
+> 1. **Official Oodle Kraken** — the retail PKG/PFS codec. Oracle: the ooz
+>    corpus below (official-encoder streams). The whole-stream/block-1
+>    observations in this file (u32 size prefix, `8c 06 …` block header +
+>    8-byte seed) belong to **this** codec. Still not reconstructed;
+>    `eng_kraken_decompress` fails honestly.
+> 2. **"Onix Kraken"** — the reference's *own* codec
+>    (`PKGB_SDK_META=kraken`, "SDK mode, Onix Kraken"), implemented inside
+>    an SCE module **embedded in the engine's .rodata** ("ampr-emu-ng
+>    0.4.0"). Extract it with `tools/extract_embedded.py`; the full write-up
+>    — container format, module map, and the disassembly-verified framing —
+>    is in **docs/EMBEDDED_MODULES.md**. The framing layers (block
+>    classifier, half-payload header, array headers) are now implemented
+>    and unit-tested in `src/engine/kraken.c` with the reference's exact
+>    diagnostics; the entropy layer (Huffman split, "fuzzy" bit reader,
+>    offset/length streams) is mapped to functions (EMBEDDED_MODULES §5)
+>    and remains open.
+>
+> The "orphaned decoder strings" finding below is **superseded**: the
+> strings are not orphans — they are the data segment of the embedded
+> mod-b module (the code referencing them is inside the module, so no
+> outer-ELF code references them).
+
 Status: **decoder not yet implemented** — `src/engine/kraken.c` is an honest
 scaffold (fails cleanly, never fakes success). This note records everything
 proven first-hand so the bit-exact format work can resume without redoing
