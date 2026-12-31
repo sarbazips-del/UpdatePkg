@@ -205,6 +205,11 @@ int  onix_send_errc(onix_req_t *req, int http, int ecode, const char *earg, cons
 void onix_send_file(onix_req_t *req, const char *path);   /* سرو فایل با attachment */
 
 /* ---------- platform (ps5 / host) ---------- */
+/* اعتبارسنجی مسیر PKG برای نصب — قواعد عین pkg-installer.elf مرجع
+ * (پسوند ‎.pkg/.fpkg، رد «//» و «/../»، طول < 0x400، مَجیک \x7fCNT،
+ * content_id از آفست 0x40 هدر). قابل تست روی host. */
+int  onix_install_path_ok(const char *path, char content_id[37],
+                          char *err, size_t errcap);
 void onix_platform_init(void);
 int  onix_platform_install_pkg(const char *path, char *err, size_t errcap);
 int  onix_platform_install_home_tile(int port);
