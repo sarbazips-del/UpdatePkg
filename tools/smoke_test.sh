@@ -676,6 +676,12 @@ if grep -q 'DEBUG REPORT' "$TMPD/cli-report.txt" 2>/dev/null && grep -q 'dropped
 else
   echo "FAIL  CLI debug-report"; FAIL=$((FAIL+1))
 fi
+# دور۶ (دقت گزارش): گزارش CLI باید خطاهای واقعی فایل را نشان دهد، نه صفرِ حافظه‌ی پروسس خودش
+if grep -Eq 'error lines \(log file\) +: [1-9][0-9]*' "$TMPD/cli-report.txt" 2>/dev/null; then
+  echo "PASS  گزارش CLI شمارش خطای فایل لاگ را دقیق نشان می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  CLI report file-error count"; FAIL=$((FAIL+1))
+fi
 
 
 # ── ایمنی: traversal و آپلود بیرون از ریشه‌ی مجاز رد شوند ──

@@ -55,6 +55,7 @@ void onix_debug_warn(const char *tag, const char *fmt, ...);
 int  onix_debug_write_report(const char *path);   /* NULL = مسیر پیش‌فرض در data dir */
 int  onix_debug_read_tail(char *buf, size_t cap);
 long onix_debug_error_count(void);
+long onix_debug_error_count_in_log(void);   /* audit دور۶: شمارش دقیق خطاهای روی دیسک (جاری + .1) */
 long onix_debug_line_count(void);
 long onix_debug_dropped_count(void);   /* خط‌های گم‌شده (خطای نوشتن) */
 long onix_debug_crash_count(void);

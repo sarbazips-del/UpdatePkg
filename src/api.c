@@ -195,7 +195,7 @@ void onix_api_dispatch(onix_req_t *req)
         onix_json_escape(onix_debug_report_path(), esc, sizeof(esc));
         snprintf(buf, sizeof(buf),
                  "{\"ok\":%s,\"path\":\"%s\",\"bytes\":%d,\"errors\":%ld}",
-                 n >= 0 ? "true" : "false", esc, n, onix_debug_error_count());
+                 n >= 0 ? "true" : "false", esc, n, onix_debug_error_count_in_log());
         onix_send_json(req, 200, buf);
         return;
     }

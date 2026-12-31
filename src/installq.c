@@ -124,6 +124,9 @@ static void *iq_worker(void *arg)
             }
         }
         pthread_mutex_unlock(&IQ.mx);
+        /* audit دور۶ (دقت پوشش): شکست نصب async هم روی دیسک ثبت می‌شود. */
+        if (!ok)
+            onix_debug_error("install", "install failed for %s: %s", path, err[0] ? err : "install failed");
     }
 }
 

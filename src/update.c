@@ -249,6 +249,9 @@ done:
     U.al_busy = 0;
     if (!rc) snprintf(U.al_error, sizeof(U.al_error), "%s", msg);
     pthread_mutex_unlock(&U.mx);
+    /* audit دور۶ (دقت پوشش): شکست autoload هم روی دیسک ثبت می‌شود. */
+    if (!rc)
+        onix_debug_error("autoload", "%s", msg);
     return rc;
 }
 
@@ -762,6 +765,9 @@ static void *upd_worker(void *arg)
     }
     upd_save_locked();
     pthread_mutex_unlock(&U.mx);
+    /* audit دور۶ (دقت پوشش): شکست دانلود/اعمال async روی دیسک ثبت می‌شود. */
+    if (!ok)
+        onix_debug_error("update", "download/apply failed: %s", err);
     free(job);
     (void)err;
     return NULL;

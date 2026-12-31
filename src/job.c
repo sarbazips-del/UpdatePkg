@@ -385,6 +385,11 @@ void onix_job_finish(int ok, const char *result, const char *pkg, int error_code
     pthread_cond_broadcast(&J.cv);
     pthread_mutex_unlock(&J.mx);
 
+    /* audit دور۶ (دقت پوشش): شکست jobهای async (build/extract/convert)
+     * قبلاً فقط در وضعیت حافظه‌ای job بود — روی دیسک هم ثبت شود. */
+    if (!ok)
+        onix_debug_error("job", "job failed (src=%s): %s", src_copy, result ? result : "failed");
+
     if (ok && had_journal && reskind[0])
         journal_delete(reskind, src_copy);
 }

@@ -1719,3 +1719,24 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   rotation/report; tiny rotation caps keep only the last chunk;
   per-line fflush but no fsync (by design for a diagnostic log).
   UNIT 266 -> 267.
+## Update 31 — debug system round 6: report exactness, 10 passes (2026-12-31)
+
+- Report counts now come from the log file itself (current + .1):
+  error/crash/session lines scanned by line-start format. The old
+  in-memory counter made CLI reports always say 0 errors and
+  crashes always 0 (process dies). Verified: CLI report == API ==
+  independent python count.
+- Millisecond timestamps everywhere incl. crash handler
+  (clock_gettime); newline/CR in messages/tags neutralized (one
+  physical line per record, no forged lines; %0A live-tested);
+  "[truncated]" marker on cut messages; error counter increments
+  only on successful write+flush; single-long-line tail no longer
+  reports empty (two edge cases found by pins).
+- HTTP hook: loose >=400 strstr clause removed (false positives),
+  tolerant envelope check, query string recorded.
+- Async coverage: job/fsjob/install/update/autoload failures now
+  mirrored to the debug log at their single finish choke points
+  (previously memory-only). All live-verified.
+- Platform trap: isdigit on the FreeBSD target pulled
+  _ThreadRuneLocale and broke the PS5 link — manual digit checks.
+  UNIT 267 -> 271, SMOKE 253 -> 254, PS5 ELF links.

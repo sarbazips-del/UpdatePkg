@@ -53,8 +53,9 @@ static pthread_mutex_t g_dbg_report_mu = PTHREAD_MUTEX_INITIALIZER;  /* سریا
 /* httpd.c در unit-test لینک نمی‌شود؛ weak تا لینک تست نشکند. */
 extern int onix_httpd_port(void) __attribute__((weak));
 
-static void dbg_stamp_utc_unsafe(time_t t, char *out, size_t cap)
+static void dbg_stamp_utc_unsafe(time_t t, long ms, char *out, size_t cap)
 {
+    ms = ((ms % 1000) + 1000) % 1000;   /* audit دور۶: دقت میلی‌ثانیه */
     long long days = (long long)(t / 86400);
     long long secs = (long long)(t % 86400);
     long long z, era, y;
@@ -70,18 +71,24 @@ static void dbg_stamp_utc_unsafe(time_t t, char *out, size_t cap)
     d = doy - (153 * mp + 2) / 5 + 1;
     m = mp < 10 ? mp + 3 : mp - 9;
     y += (m <= 2);
-    snprintf(out, cap, "%04lld-%02u-%02u %02lld:%02lld:%02lld",
-             y, (unsigned)m, (unsigned)d, secs / 3600, (secs % 3600) / 60, secs % 60);
+    snprintf(out, cap, "%04lld-%02u-%02u %02lld:%02lld:%02lld.%03ld",
+             y, (unsigned)m, (unsigned)d, secs / 3600, (secs % 3600) / 60, secs % 60, ms);
 }
 
 static void dbg_stamp(char *out, size_t cap)
 {
-    time_t t = time(NULL);
+    /* audit دور۶ (دقت زمانی): میلی‌ثانیه هم ثبت می‌شود تا ترتیب و فاصله‌ی
+     * خطاهای پی‌درپی دقیق دیده شود (درخواست اولیه: «با دقت بالا»). */
+    struct timespec sp;
+    time_t t;
+    long ms = 0;
     struct tm tmv;
-    if (!localtime_r(&t, &tmv)) { dbg_stamp_utc_unsafe(t, out, cap); return; }  /* audit دور۴: ساعت خراب — fallback UTC دستی، هرگز tm نامقداردار */
-    snprintf(out, cap, "%04d-%02d-%02d %02d:%02d:%02d",
+    if (clock_gettime(CLOCK_REALTIME, &sp) == 0) { t = sp.tv_sec; ms = (long)(sp.tv_nsec / 1000000); }
+    else t = time(NULL);
+    if (!localtime_r(&t, &tmv)) { dbg_stamp_utc_unsafe(t, ms, out, cap); return; }  /* audit دور۴: ساعت خراب — fallback UTC دستی، هرگز tm نامقداردار */
+    snprintf(out, cap, "%04d-%02d-%02d %02d:%02d:%02d.%03ld",
              tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-             tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+             tmv.tm_hour, tmv.tm_min, tmv.tm_sec, ms);
 }
 
 static void dbg_rotate_locked(void)
@@ -102,6 +109,14 @@ static void dbg_open_locked(void)
 {
     if (g_dbg_fp) return;
     g_dbg_fp = fopen(g_dbg_log_path, "ab");
+}
+
+/* audit دور۶: تشخیص ERROR بدون تابع وابسته به locale/strings.h */
+static int level_is_error(const char *l)
+{
+    return l && (l[0] == 'E' || l[0] == 'e') && (l[1] == 'R' || l[1] == 'r') &&
+           (l[2] == 'R' || l[2] == 'r') && (l[3] == 'O' || l[3] == 'o') &&
+           (l[4] == 'R' || l[4] == 'r') && l[5] == 0;
 }
 
 /* نوشتن داخلی — بدون فراخوانی onix_log (ضد بازگشت). mutex باید... گرفته می‌شود. */
@@ -126,13 +141,32 @@ static void dbg_write_locked(const char *level, const char *tag, const char *msg
     dbg_rotate_locked();
     if (!g_dbg_fp) { g_dbg_dropped++; return; }
     dbg_stamp(ts, sizeof(ts));
-    if (tag && *tag)
-        wr = fprintf(g_dbg_fp, "%s [%s] [%s] %s\n", ts, level, tag, msg);
-    else
-        wr = fprintf(g_dbg_fp, "%s [%s] %s\n", ts, level, msg);
+    {
+        /* audit دور۶ (دقت/یکپارچگی گزارش): newline داخل پیام یا تگ، یک رکورد
+         * را به چند خط فیزیکی می‌شکست (و خط جعلی می‌ساخت) — خنثی‌سازی در
+         * تنها نقطه‌ی نوشتن؛ هر رکورد دقیقاً یک خط می‌ماند. */
+        char clean[3300], cleantag[128];
+        size_t i;
+        for (i = 0; msg && msg[i] && i < sizeof(clean) - 1; i++)
+            clean[i] = (msg[i] == '\n' || msg[i] == '\r') ? '?' : msg[i];
+        clean[i] = 0;
+        cleantag[0] = 0;
+        if (tag && *tag) {
+            size_t j;
+            for (j = 0; tag[j] && j < sizeof(cleantag) - 1; j++)
+                cleantag[j] = (tag[j] == '\n' || tag[j] == '\r') ? '?' : tag[j];
+            cleantag[j] = 0;
+        }
+        if (cleantag[0])
+            wr = fprintf(g_dbg_fp, "%s [%s] [%s] %s\n", ts, level, cleantag, clean);
+        else
+            wr = fprintf(g_dbg_fp, "%s [%s] %s\n", ts, level, clean);
+    }
     /* audit دور۴: خطایی که روی دیسک ننشست گم‌شده شمرده می‌شود (در گزارش دیده شود) */
+    /* audit دور۶: شمارنده‌ی خطا فقط روی نوشتن موفق — قبلاً خطای گم‌شده هم
+     * «ثبت‌شده» شمرده می‌شد و شمارنده با محتوای واقعی فایل نمی‌خواند. */
     if (wr < 0 || fflush(g_dbg_fp) != 0) g_dbg_dropped++;
-    else g_dbg_lines++;
+    else { g_dbg_lines++; if (level_is_error(level)) g_dbg_errors++; }
 }
 
 /* تبدیل time_t به تاریخ UTC بدون هیچ فراخوانی libc حساس به قفل (tzset) —
@@ -146,7 +180,16 @@ static void dbg_crash_handler(int sig, siginfo_t *info, void *uctx)
     (void)uctx;
     char buf[512];
     char ts[32];
-    dbg_stamp_utc_unsafe(time(NULL), ts, sizeof(ts));
+    {
+        /* clock_gettime در glibc و FreeBSD در فهرست توابع async-signal-safe
+         * است (پیاده‌سازی vDSO) — برای دقت میلی‌ثانیه در خط کرش. */
+        struct timespec sp;
+        long ms = 0;
+        time_t now;
+        if (clock_gettime(CLOCK_REALTIME, &sp) == 0) { now = sp.tv_sec; ms = (long)(sp.tv_nsec / 1000000); }
+        else now = time(NULL);
+        dbg_stamp_utc_unsafe(now, ms, ts, sizeof(ts));
+    }
     g_dbg_crashes++;
     int n = snprintf(buf, sizeof(buf),
                      "%s [CRASH] signal %d (%s) fault_addr=%p pid=%ld\n",
@@ -211,9 +254,10 @@ void onix_debug_init(void)
     if (g_dbg_fp) {
         char ts[32];
         dbg_stamp(ts, sizeof(ts));
-        fprintf(g_dbg_fp,
+        if (fprintf(g_dbg_fp,
                 "===== session start %s pid=%ld build=v%s (%s) data=%s =====\n",
-                ts, (long)getpid(), ONIX_VERSION, ONIX_BUILD_TAG, g_dbg_dir);
+                ts, (long)getpid(), ONIX_VERSION, ONIX_BUILD_TAG, g_dbg_dir) >= 0)
+            g_dbg_lines++;   /* audit دور۶: خط نشست هم در شمارش کل خط‌های این اجرا هست */
         fflush(g_dbg_fp);
     }
     {
@@ -227,13 +271,26 @@ void onix_debug_init(void)
     dbg_install_signals();
 }
 
+/* audit دور۶: برش پیام بی‌نشان بود (معلوم نبود چه چیزی گم شده) — نشان صریح
+ * «[truncated]» انتهای رکورد بریده‌شده را مشخص می‌کند. */
+static void dbg_vfmt(char *buf, size_t cap, const char *fmt, va_list ap)
+{
+    int r = vsnprintf(buf, cap, fmt ? fmt : "", ap);
+    if (r >= (int)cap && cap > 16) {
+        const char *m = " [truncated]";
+        size_t ml = strlen(m);
+        memcpy(buf + cap - 1 - ml, m, ml);
+        buf[cap - 1] = 0;
+    }
+}
+
 void onix_debug_write(const char *level, const char *tag, const char *fmt, ...)
 {
     char msg[3300];
     va_list ap;
     if (!level) level = "INFO";
     va_start(ap, fmt);
-    vsnprintf(msg, sizeof(msg), fmt ? fmt : "", ap);
+    dbg_vfmt(msg, sizeof(msg), fmt, ap);
     va_end(ap);
     pthread_mutex_lock(&g_dbg_mu);
     if (!g_dbg_inited) {
@@ -242,7 +299,8 @@ void onix_debug_write(const char *level, const char *tag, const char *fmt, ...)
         onix_debug_init();
         pthread_mutex_lock(&g_dbg_mu);
     }
-    if (!strcmp(level, "ERROR")) g_dbg_errors++;
+    /* audit دور۶: g_dbg_errors داخل dbg_write_locked و فقط روی نوشتن موفق
+     * زیاد می‌شود تا شمارنده دقیقاً با خط‌های واقعی فایل بخواند. */
     dbg_write_locked(level, tag, msg);
     pthread_mutex_unlock(&g_dbg_mu);
 }
@@ -252,7 +310,7 @@ void onix_debug_error(const char *tag, const char *fmt, ...)
     char msg[3300];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(msg, sizeof(msg), fmt ? fmt : "(error)", ap);
+    dbg_vfmt(msg, sizeof(msg), fmt ? fmt : "(error)", ap);
     va_end(ap);
     onix_debug_write("ERROR", tag, "%s", msg);
 }
@@ -262,7 +320,7 @@ void onix_debug_warn(const char *tag, const char *fmt, ...)
     char msg[3300];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(msg, sizeof(msg), fmt ? fmt : "(warning)", ap);
+    dbg_vfmt(msg, sizeof(msg), fmt ? fmt : "(warning)", ap);
     va_end(ap);
     onix_debug_write("WARN", tag, "%s", msg);
 }
@@ -292,6 +350,95 @@ long onix_debug_dropped_count(void)
     n = g_dbg_dropped;
     pthread_mutex_unlock(&g_dbg_mu);
     return n;
+}
+
+/* ---------- audit دور۶: شمارش دقیق از روی فایل (مرجع واحد دقت گزارش) ----------
+ * شمارنده‌های حافظه فقط «این اجرا» را می‌دانند و در پروسس CLI همیشه صفرند؛
+ * گزارش خودتشخیصی باید با محتوای واقعی دیسک بخواند — به همین دلیل خطاها،
+ * کرش‌ها و نشست‌ها از خود فایل (جاری + .1) شمرده می‌شوند. خط فقط وقتی
+ * شمرده می‌شود که با قالب خودمان شروع شود (timestamp + سطح)؛ خنثی‌سازی
+ * newline در dbg_write_locked جلوی جعل خط با متن پیام را می‌گیرد.
+ * اسکن زیر g_dbg_mu انجام می‌شود تا چرخش وسط اسکن عددها را جابه‌جا نکند. */
+/* audit دور۶: چک رقم دستی — isdigit روی تارگت FreeBSD به _ThreadRuneLocale
+ * ارجاع می‌داد و لینک PS5 می‌شکست (undefined symbol در ld.lld). */
+static int dbg_isdig(char c) { return c >= '0' && c <= '9'; }
+
+static int dbg_ts_space_idx(const char *s, int len)
+{
+    static const int digpos[] = {0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18};
+    size_t i;
+    int n;
+    if (len < 20) return -1;
+    if (s[4] != '-' || s[7] != '-' || s[10] != ' ' || s[13] != ':' || s[16] != ':') return -1;
+    for (i = 0; i < sizeof(digpos) / sizeof(digpos[0]); i++)
+        if (!dbg_isdig(s[digpos[i]])) return -1;
+    n = 19;
+    if (len > 22 && s[19] == '.' && dbg_isdig(s[20]) && dbg_isdig(s[21]) && dbg_isdig(s[22]))
+        n = 23;   /* قالب جدید با میلی‌ثانیه؛ قالب قدیمی ۱۹ کاراکتری هم معتبر است */
+    if (len <= n || s[n] != ' ') return -1;
+    return n;
+}
+
+static void dbg_scan_eval(const char *pfx, int len, long *err, long *crash, long *sess)
+{
+    int sp;
+    if (len >= 18 && !strncmp(pfx, "===== session start", 18)) { (*sess)++; return; }
+    sp = dbg_ts_space_idx(pfx, len);
+    if (sp < 0) return;
+    if (len >= sp + 9 && !strncmp(pfx + sp + 1, "[ERROR]", 7) &&
+        (pfx[sp + 8] == ' ' || pfx[sp + 8] == '[')) { (*err)++; return; }
+    if (len >= sp + 9 && !strncmp(pfx + sp + 1, "[CRASH]", 7) &&
+        pfx[sp + 8] == ' ') { (*crash)++; return; }
+}
+
+static int dbg_scan_file(const char *path, long *lines, long *err, long *crash, long *sess)
+{
+    FILE *f = fopen(path, "rb");
+    char pfx[48];
+    int plen = 0, collecting = 1, any = 0, c;
+    *lines = *err = *crash = *sess = 0;
+    if (!f) return 0;
+    while ((c = fgetc(f)) != EOF) {
+        any = 1;
+        if (collecting && plen < 48) pfx[plen++] = (char)c;
+        if (c == '\n') {
+            dbg_scan_eval(pfx, plen, err, crash, sess);
+            (*lines)++;
+            plen = 0;
+            collecting = 1;
+        } else if (plen >= 48) collecting = 0;
+    }
+    fclose(f);
+    if (any && plen > 0) {   /* خط آخرِ بدون newline (قطع وسط نوشتن) هم یک خط است */
+        dbg_scan_eval(pfx, plen, err, crash, sess);
+        (*lines)++;
+    }
+    return 1;
+}
+
+static void dbg_scan_totals(long *cur_lines, long *errors, long *crashes, long *sessions)
+{
+    char bak[1300];
+    long l1 = 0, e1 = 0, c1 = 0, s1 = 0;
+    *cur_lines = *errors = *crashes = *sessions = 0;
+    dbg_ensure_init();
+    pthread_mutex_lock(&g_dbg_mu);
+    if (g_dbg_fp) fflush(g_dbg_fp);
+    if (dbg_scan_file(g_dbg_log_path, &l1, &e1, &c1, &s1)) {
+        *cur_lines = l1; *errors = e1; *crashes = c1; *sessions = s1;
+    }
+    snprintf(bak, sizeof(bak), "%s.1", g_dbg_log_path);
+    if (dbg_scan_file(bak, &l1, &e1, &c1, &s1)) {
+        *errors += e1; *crashes += c1; *sessions += s1;
+    }
+    pthread_mutex_unlock(&g_dbg_mu);
+}
+
+long onix_debug_error_count_in_log(void)
+{
+    long cl = 0, e = 0, c = 0, s = 0;
+    dbg_scan_totals(&cl, &e, &c, &s);
+    return e;
 }
 
 const char *onix_debug_log_path(void)
@@ -332,13 +479,25 @@ int onix_debug_read_tail(char *buf, size_t cap)
     want = st.st_size < (off_t)(cap - 1) ? (size_t)st.st_size : cap - 1;
     if ((off_t)want < st.st_size) {
         /* از خط بعدِ نقطه‌ی برش شروع کن تا خط ناقص نشان ندهیم */
-        if (fseek(f, st.st_size - (off_t)want, SEEK_SET) != 0) { fclose(f); return 0; }
+        off_t cut = st.st_size - (off_t)want;
+        if (fseek(f, cut, SEEK_SET) != 0) { fclose(f); return 0; }
         int c = fgetc(f);
         while (c != EOF && c != '\n') c = fgetc(f);
-        if (c == EOF) { fclose(f); return 0; }
-        long pos = ftell(f);
-        if (pos < 0) { fclose(f); return 0; }
-        want = (size_t)((off_t)pos < st.st_size ? st.st_size - (off_t)pos : 0);
+        if (c == EOF) {
+            /* audit دور۶ (دقت): بازه‌ی آخر یک خطِ تنها است (newline ندارد) —
+             * دم خالی برنگردان؛ همان بازه‌ی انتهایی خوانده شود. */
+            if (fseek(f, cut, SEEK_SET) != 0) { fclose(f); return 0; }
+        } else {
+            long pos = ftell(f);
+            if (pos < 0) { fclose(f); return 0; }
+            if ((off_t)pos >= st.st_size) {
+                /* newline پیدا شد ولی آخرین بایت فایل است (برش داخل خط آخر):
+                 * باز هم از نقطه برش بخوان، وگرنه دم خالی برمی‌گردد. */
+                if (fseek(f, cut, SEEK_SET) != 0) { fclose(f); return 0; }
+            } else {
+                want = (size_t)(st.st_size - (off_t)pos);
+            }
+        }
     }
     got = fread(buf, 1, want, f);
     buf[got] = 0;
@@ -513,12 +672,21 @@ static int write_report_locked(const char *path)
     rp(&r, "  %-52s store-only writer (ساخت فشرده وجود ندارد)", "rar create");
     rp(&r, "");
 
-    /* --- خطاهای این اجرا --- */
-    rp(&r, "--- خطاهای این اجرا ---");
-    rp(&r, "error lines   : %ld", onix_debug_error_count());
-    rp(&r, "total log lines (this run): %ld", onix_debug_line_count());
-    rp(&r, "crashes caught: %ld", (long)g_dbg_crashes);
-    rp(&r, "dropped log lines (write failures): %ld", onix_debug_dropped_count());
+    /* --- خطاها: شمارش دقیق از فایل لاگ (audit دور۶) --- */
+    {
+        long fl_lines = 0, fl_err = 0, fl_crash = 0, fl_sess = 0;
+        dbg_scan_totals(&fl_lines, &fl_err, &fl_crash, &fl_sess);
+        rp(&r, "--- خطاها (شمارش دقیق از فایل لاگ) ---");
+        rp(&r, "error lines (log file)   : %ld", fl_err);
+        rp(&r, "error lines (this run)   : %ld", onix_debug_error_count());
+        rp(&r, "total log lines (this run): %ld", onix_debug_line_count());
+        rp(&r, "log lines (current file) : %ld", fl_lines);
+        rp(&r, "sessions in log file     : %ld", fl_sess);
+        rp(&r, "crashes in log file      : %ld", fl_crash);
+        rp(&r, "dropped log lines (write failures, this run): %ld", onix_debug_dropped_count());
+        if (fl_err > 0)
+            rp(&r, "[PROBLEM] %ld خطا در فایل لاگ ثبت شده است — دمِ لاگ در ادامه آمده است.", fl_err);
+    }
     rp(&r, "");
 
     /* --- باقی‌مانده‌ی ۱۰۰٪ (از روی فلگ‌های واقعی بیلد) --- */
@@ -541,9 +709,6 @@ static int write_report_locked(const char *path)
     rp(&r, "[NOTE] ساخت فشرده‌ی RAR وجود ندارد (فقط store) — عمدی و مستند.");
     if (!wr_ok)
         rp(&r, "[PROBLEM] پوشه‌ی داده قابل نوشتن نیست: %s — خطاها روی دیسک", ebuf);
-    if (onix_debug_error_count() > 0)
-        rp(&r, "[PROBLEM] %ld خطا در این اجرا ثبت شده — دمِ لاگ در ادامه آمده است.",
-           onix_debug_error_count());
     rp(&r, "");
 
     /* --- دمِ لاگ --- */
@@ -555,9 +720,11 @@ static int write_report_locked(const char *path)
     if (tail) {
         struct stat tst;
         if (fstat(fileno(tail), &tst) == 0 && tst.st_size > (off_t)elast) {   /* audit: روی همان fd بازشده */
-            fseek(tail, tst.st_size - (off_t)elast, SEEK_SET);
+            off_t cut = tst.st_size - (off_t)elast;
+            fseek(tail, cut, SEEK_SET);
             int c = fgetc(tail);
             while (c != EOF && c != '\n') c = fgetc(tail);
+            if (c == EOF || ftell(tail) >= tst.st_size) fseek(tail, cut, SEEK_SET);   /* audit دور۶: خطِ تنها/انتهای فایل — از نقطه برش بخوان، نه «لاگ خالی» */
         }
         tbuf = (char *)malloc(65536);
         if (tbuf) {
@@ -580,7 +747,7 @@ static int write_report_locked(const char *path)
     rp(&r, "--- پایان گزارش ---");
     /* audit دور۴: flush/close ناموفق یعنی گزارش ناقص روی دیسک — موفقیت دروغین ممنوع */
     {
-        int cok = (fflush(r.f) == 0);
+        int cok = (fflush(r.f) == 0 && !ferror(r.f));   /* audit دور۶: خطای میانی نوشتن هم دیده شود */
         if (fclose(r.f) != 0) cok = 0;
         if (!cok) {
             onix_debug_error("debuglog", "report flush/close failed: %s", out);

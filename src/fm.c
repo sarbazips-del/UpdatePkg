@@ -508,6 +508,10 @@ static void *fsjob_worker(void *arg)
     else snprintf(FJ.state, sizeof(FJ.state), "%s", a->result ? "done" : "error");
     if (!a->result) snprintf(FJ.error, sizeof(FJ.error), "%s", a->err);
     pthread_mutex_unlock(&FJ.mx);
+    /* audit دور۶ (دقت پوشش): شکست عملیات async فایل قبلاً فقط در حافظه‌ی
+     * FJ می‌ماند و روی دیسک ثبت نمی‌شد — گزارش کنسول آن را نمی‌دید. */
+    if (!a->result)
+        onix_debug_error("fsjob", "fs op failed: %s", a->err);
     return NULL;
 }
 

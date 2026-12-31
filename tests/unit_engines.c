@@ -372,6 +372,76 @@ int main(void)
             CHK("debug log recreated after external unlink",
                 strstr(rb5, "back again after unlink") != NULL);
         }
+        {
+            /* دقت زمانی (دور۶): timestamp با میلی‌ثانیه — قالب YYYY-MM-DD HH:MM:SS.mmm */
+            char rb6[65536] = "";
+            onix_debug_error("msprobe", "msprobe987");
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb6, 1, sizeof(rb6) - 1, f); rb6[r] = 0; fclose(f); }
+            char *mp = strstr(rb6, "msprobe987");
+            int msok = 0;
+            if (mp) {
+                char *ls = mp;
+                while (ls > rb6 && ls[-1] != '\n') ls--;
+                msok = (mp - ls) > 23 && ls[4] == '-' && ls[7] == '-' && ls[10] == ' ' &&
+                       ls[13] == ':' && ls[16] == ':' && ls[19] == '.' &&
+                       ls[20] >= '0' && ls[20] <= '9' && ls[21] >= '0' && ls[21] <= '9' &&
+                       ls[22] >= '0' && ls[22] <= '9' && ls[23] == ' ';
+            }
+            CHK("debug timestamp has millisecond precision", msok);
+        }
+        {
+            /* دقت/یکپارچگی (دور۶): newline داخل پیام یک خط فیزیکی می‌ماند و
+             * خط جعلی نمی‌سازد */
+            char rb7[65536] = "";
+            onix_debug_error("nltest", "first-part\nsecond-part forged-tail");
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb7, 1, sizeof(rb7) - 1, f); rb7[r] = 0; fclose(f); }
+            CHK("debug newline in message cannot forge a log line",
+                strstr(rb7, "first-part?second-part forged-tail") != NULL &&
+                strstr(rb7, "\nsecond-part forged-tail") == NULL);
+        }
+        {
+            /* شمارش دقیق (دور۶): تابع جدید، گزارش و محتوای واقعی فایل یک عدد */
+            char bakp2[1300];
+            char *all2 = (char *)malloc(262144);
+            size_t ao2 = 0;
+            snprintf(bakp2, sizeof(bakp2), "%s.1", onix_debug_log_path());
+            FILE *bf2 = fopen(bakp2, "r");
+            if (bf2 && all2) { ao2 += fread(all2, 1, 131000, bf2); fclose(bf2); }
+            FILE *mf2 = fopen(onix_debug_log_path(), "r");
+            if (mf2 && all2) { ao2 += fread(all2 + ao2, 1, 131000, mf2); fclose(mf2); }
+            long expect_err = -1;
+            if (all2) {
+                const char *p;
+                all2[ao2] = 0;
+                expect_err = 0;
+                p = all2;
+                while ((p = strstr(p, " [ERROR] [")) != NULL) { expect_err++; p += 10; }
+            }
+            int rn3 = onix_debug_write_report(NULL);
+            char rb8[65536] = "";
+            FILE *rf = fopen(onix_debug_report_path(), "r");
+            if (rf) { size_t rr = fread(rb8, 1, sizeof(rb8) - 1, rf); rb8[rr] = 0; fclose(rf); }
+            char pat[96];
+            snprintf(pat, sizeof(pat), "error lines (log file)   : %ld", expect_err);
+            CHK("debug report error count matches log file exactly",
+                rn3 > 0 && expect_err >= 0 &&
+                onix_debug_error_count_in_log() == expect_err &&
+                strstr(rb8, pat) != NULL);
+            free(all2);
+        }
+        {
+            /* دقت دم لاگ (دور۶): آخرین خط تنها و بلند — دم خالی برنگردد */
+            char bigm[256];
+            char tb2[128] = "";
+            memset(bigm, 'B', 200);
+            memcpy(bigm + 200, "TAILENDMARKER", 14);
+            onix_debug_error("tailprobe", "%s", bigm);
+            int tn2 = onix_debug_read_tail(tb2, 64);
+            CHK("debug tail of single long last line not empty",
+                tn2 > 0 && strstr(tb2, "TAILENDMARKER") != NULL);
+        }
         CHK("debug dropped-lines counter = 0 on healthy disk",
             onix_debug_dropped_count() == 0);
         onix_debug_set_max_bytes(512 * 1024);
