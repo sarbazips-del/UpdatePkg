@@ -735,6 +735,9 @@ int main(void)
                     CHK("onix halfdecode: half overruns the block",
                         eng_kraken_onix_halfdecode(hs1, sizeof hs1, hdst, 8, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: half overruns the block") == 0);
+                    CHK("onix halfdecode: half overruns (excess0; ref traps)",
+                        eng_kraken_onix_halfdecode(hs1, sizeof hs1, hdst, 8, 0, 16, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: half overruns the block") == 0);
                     CHK("onix halfdecode: bad excess framing",
                         eng_kraken_onix_halfdecode(hs_frame, sizeof hs_frame, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: expected the excess framing") == 0);

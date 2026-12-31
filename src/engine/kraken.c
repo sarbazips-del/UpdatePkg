@@ -2827,6 +2827,15 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
     int off_variant = 0;
     size_t i;
 
+    /* Null checks are port-only guards (the reference would fault).
+     * Dst-bounds check, precision-mapped (R2): excess!=0 ref returns
+     * the error "kraken: half overruns the block" (string 0xa0567,
+     * len 0x1f, ref 0x75ef9..0x75f0e) BEFORE the seed/framing reads —
+     * port string/order exact. excess==0 ref TRAPS instead (cold
+     * block 0x7794c -> 0x7b738 ud2 trap thunk; helpers 0x7b738/
+     * 0x7b746/0x7b850 are all unconditional __builtin_trap stubs):
+     * port returns the same error (library-safe divergence), with
+     * the same precedence (bounds before copy/array parse). */
     if (!src || !dst) {
         set_err(err, errcap, "kraken: chunk too short");
         return 0;
@@ -2890,6 +2899,9 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
         return 0;
     }
     limit = span_len - excess;
+    /* Ref traps on insufficient scratch windows (cold blocks
+     * 0x77ce9/0x77cf8 -> trap thunks); port errors instead
+     * (documented divergence; per-window precedence mapped in R4). */
     if (!scratch || scratch_cap < 0x38000) {
         set_err(err, errcap, "kraken: chunk too short");
         return 0;
