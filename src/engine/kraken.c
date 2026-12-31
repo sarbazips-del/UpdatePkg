@@ -3040,6 +3040,11 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
                 mlen += 2;
             }
             if (off < 8 || off > dstpos || mlen > half_len - dstpos) {
+                /* Ref decision (0x77919..0x77947), precision-verified
+                 * R3: cl = (mode==3) AND byte [rsp+0x329]; that byte is
+                 * offctx.finished (ctx at rsp+0x170, finished at
+                 * +0x1b9). cl!=0 -> "kraken: offset missing" (len 22),
+                 * else "kraken: match out of bounds" (len 27). */
                 if (mode == 3 && oc.finished)
                     set_err(err, errcap, "kraken: offset missing");
                 else
