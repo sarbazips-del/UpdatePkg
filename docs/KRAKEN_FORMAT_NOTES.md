@@ -1622,3 +1622,21 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   (4) ref CRC compare line-pin — static hunt exhausted R22
   (indirect entry); needs runtime tracing on hardware.
 - UNIT: 243 -> **248** PASS. SMOKE 247, zig cc clean.
+
+## Update 24 — encoder differential vs independent ooz decoder (2026-12-31)
+
+- Built powzix/ooz's internal `Kraken_Decompress` on Linux
+  (shim: 32-bit `_byteswap_ulong`, SSE2 for
+  `ReverseBitsArray2048`, MSVC intrinsic stubs) and ran our
+  encoder -> ooz decoder -> memcmp at levels -4,-1,0,2,3,5,6,9
+  on four inputs (webui/index.html 2.16 MB, kraken.c 125 KB,
+  590 KB structured with >64KiB/>256KiB-distance repeats,
+  200 KB LCG random): **32/32 PASS**. Our encoder output is
+  format-conformant for an independent decoder at every level
+  (note: ooz itself only implements the decoder; its encoder
+  path loads the official oo2core DLL, unavailable here — so
+  SDK byte-identity remains unverified, but cross-decoder
+  conformance is now proven directly, not only round-trip).
+- RAR5 store writer added (`eng_rar_create_store`): store-only
+  creation with per-file CRC32, verified by dmc_unrar extract
+  round-trip in unit tests (UNIT 248 -> 252).
