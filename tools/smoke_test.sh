@@ -129,6 +129,72 @@ check "استخراج ZIP (unpack)" '"engine":"zip"' -X POST "$BASE/api/unpack" 
 if cmp -s "$TMPD/fsroot/game/data/big.bin" "$TMPD/zipout/data/big.bin"; then
   echo "PASS  ZIP رفت‌وبرگشت byte-exact"; PASS=$((PASS+1))
 else echo "FAIL  ZIP roundtrip"; FAIL=$((FAIL+1)); fi
+# --- Kraken (.kraken تک‌فایل): fixtureهای مصنوعی byte-exact، خروجی‌شان از قبل معلوم است ---
+printf '%s' 'EAAAAAwGAAAJMAA8AAUAQQAUAQ==' | base64 -d > "$TMPD/rle.kraken"
+printf 'A%.0s' $(seq 16) > "$TMPD/rle.expected"
+check "استخراج KRAKEN نوع RLE (unpack)" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/rle.kraken&dst=$TMPD/rleout&verify=1"
+if cmp -s "$TMPD/rle.expected" "$TMPD/rleout/rle"; then
+  echo "PASS  KRAKEN RLE رفت‌وبرگشت byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN RLE roundtrip"; FAIL=$((FAIL+1)); fi
+printf '%s' 'yAAAAAwGAAAeEAMcABoAiD6EKDtS/z+l/774i8EEAmww7kf9ET8CHw==' | base64 -d > "$TMPD/tans.kraken"
+{ for i in $(seq 0 199); do if [ $((i % 7)) -eq 3 ]; then printf 'A'; else printf 'B'; fi; done; } > "$TMPD/tans.expected"
+check "استخراج KRAKEN نوع tANS (unpack)" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/tans.kraken&dst=$TMPD/tansout&verify=1"
+if cmp -s "$TMPD/tans.expected" "$TMPD/tansout/tans"; then
+  echo "PASS  KRAKEN tANS رفت‌وبرگشت byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN tANS roundtrip"; FAIL=$((FAIL+1)); fi
+# --- Kraken: مسیرهای باقی‌مانده (memset quantum، Type12-type2، tANS range-form، scaled offsets، stored، multi-array) ---
+printf '%s' '6AMAAAwGB///Wg==' | base64 -d > "$TMPD/memset.kraken"
+printf 'Z%.0s' $(seq 1000) > "$TMPD/memset.expected"
+printf '%s' 'IAAAAAwGAAAVQAB8ABEAggoQBQAAAQA+EA8BADgDHw==' | base64 -d > "$TMPD/type2.kraken"
+printf '%s' 'QUJBQkJBQkJBQkJBQkFCQkFCQkFCQkFCQUJCQUJCQUI=' | base64 -d > "$TMPD/type2.expected"
+printf '%s' 'yAAAAAwGAAAwEAMcACwQBICBIIQD8N95wIUQQDyUQmKMQQwRSAkhqAECEJGMUKAMIyAlKQMIQMDAwA==' | base64 -d > "$TMPD/tansr2.kraken"
+printf '%s' 'QUFCQUFDQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQ0FBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUNBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFDQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQ0FBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUNBQkFBQUFCQUE=' | base64 -d > "$TMPD/tansr2.expected"
+printf '%s' 'QAAAAAwGAAAoiAAmQUJDREVGR0gAAAZJSktMTU4AAATa4P7qgAAABAgMEAgAAAEDgIA=' | base64 -d > "$TMPD/scaled.kraken"
+printf '%s' 'QAAAAAwGAAAviAAtQUJDREVGR0gAAAZJSktMTU4AAATa4P7qgQAABAQICgQAAAQBAAAAAAABAwCA' | base64 -d > "$TMPD/scaled2.kraken"
+printf '%s' 'ABCDEFGHIJBCDEFGHICDEFGHIJBCKLGHIJBCDEFGHICDEFGHIJMNEFGHIJMNEFGH' > "$TMPD/scaled.expected"
+cp "$TMPD/scaled.expected" "$TMPD/scaled2.expected"
+printf '%s' 'ZAAAAEwGCzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYar0PUaP2SJrtP4HUJnjLHW+yBFao+02f4jSG2St9wBJktwlbrfBClOc5i94gcsUXabwOUKL1R5nsPoDTJXfKHG6xA1Wg==' | base64 -d > "$TMPD/stored.kraken"
+printf '%s' 'CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYar0PUaP2SJrtP4HUJnjLHW+yBFao+02f4jSG2St9wBJktwlbrfBClOc5i94gcsUXabwOUKL1R5nsPoDTJXfKHG6xA1Wg==' | base64 -d > "$TMPD/stored.expected"
+printf '%s' 'kAEAAAwGAACkUAY8AKCCIAL0ADkBCg0Kh0SAEAARw5x8xiCAoeYqCy4Wj3b444IBlvsjcmKeezQeIAlVOAwqZEN1SCDFMmR79LxqLAIgA0QAPwEKDQqHRIASAE03XDefkkxWapk7t4j7am71AOHEPfquCsdSPo2Bj9c54LtEBgBx+JdOfrLeFymIb941uIR0twYAAAAIAQIBAgECAQAAAAcGBwYHBgYGyjt8wEON' | base64 -d > "$TMPD/multi.kraken"
+printf '%s' 'Q0JEQUFBQ0FCQUFEREFCQURBQUJBREFCQUJDREJBQ0JBQkNBQUFCRERDRERDQ0JCQkFDRENEQ0FBREJDQkREQUFDQ0NEREFBQ0RBQUNEQ0RDQURDQkFEQUJDQkJERERBQkREQ0JEQ0RDREJCQUJCQkJBREJDQ0FCRENDQkFEREREREFEREFCQUJEQkFDQUFBQkFDQUFCREJDQ0NEQUFEREREQ0FCQUNDREJBQkNCQUNBQ0NCQ0JDQkJCREJCRENBQUNEQ0JDRENDQUJBQkRCQ0JEQURDQUFEQkRCRENBREREQUJCQkFCREJEQ0JCQUFBQkRCQkFDQkNCQ0NEQkFDRERCQkFEQkFCQkJEQUFDREFBQkJDQUFEQUFEQ0JDRERCQ0JEQkRBRERDQUJEQUJDQUJDQkNCREJBRERCQkJERENEQkNDQUNBQ0REQURDQ0FBQkFBQ0NBQkNCRENEQkRDQUNBQkRBQ0FBQ0FCQUNBREFDRENCQUJBQkNBQkJDQ0JDREJDQ0FDQUFBQkRCREFERA==' | base64 -d > "$TMPD/multi.expected"
+# stored quantum (فرم ویژه‌ی ۲ در هدر کوانتوم: 0xBFFFF + بایت خام) — از ELF مرجع
+{ for i in $(seq 1 200); do printf 'KRAKEN-STORED-QNTM!'; done; } | head -c 1000 > "$TMPD/storedq.expected"
+{ printf '\xe8\x03\x00\x00\x0c\x06\x0b\xff\xff'; cat "$TMPD/storedq.expected"; } > "$TMPD/storedq.kraken"
+for fx in memset type2 tansr2 scaled scaled2 stored multi storedq; do
+  check "استخراج KRAKEN $fx" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/$fx.kraken&dst=$TMPD/$fx.out&verify=1"
+  if cmp -s "$TMPD/$fx.expected" "$TMPD/$fx.out/$fx"; then
+    echo "PASS  KRAKEN $fx byte-exact"; PASS=$((PASS+1))
+  else echo "FAIL  KRAKEN $fx roundtrip"; FAIL=$((FAIL+1)); fi
+done
+# --- Kraken encoder: fmt=kraken build (فایل تکی) + unpack رفت‌وبرگشت ---
+{ for i in $(seq 1 2000); do printf 'Oodle Kraken quanta chunks lanes stream check 12345\n'; done; } > "$TMPD/encplain.bin"
+check "ساخت KRAKEN (fmt=kraken, verify)" '"engine":"kraken"' -X POST "$BASE/api/build" -d "source=$TMPD/encplain.bin&format=kraken&out=$TMPD/encplain.bin.kraken&verify=1&kraken=3"
+mkdir -p "$TMPD/encgui"
+check "ساخت KRAKEN با نام GUI (out+name)" '"engine":"kraken"' -X POST "$BASE/api/build" -d "source=$TMPD/encplain.bin&format=kraken&out=$TMPD/encgui&name=enc.bin.kraken&kraken=9"
+check "استخراج KRAKEN ساخته‌شده (verify)" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/encplain.bin.kraken&dst=$TMPD/encdec&verify=1"
+if cmp -s "$TMPD/encplain.bin" "$TMPD/encdec/encplain.bin" && cmp -s "$TMPD/encplain.bin.kraken" "$TMPD/encgui/enc.bin.kraken"; then
+  echo "PASS  KRAKEN encoder رفت‌وبرگشت byte-exact (و خروجی GUI-style یکسان)"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN encoder roundtrip"; FAIL=$((FAIL+1)); fi
+printf 'Q' > "$TMPD/enc1.bin"
+check "ساخت KRAKEN یک‌بایتی" '"engine":"kraken"' -X POST "$BASE/api/build" -d "source=$TMPD/enc1.bin&format=kraken&out=$TMPD/enc1.kraken"
+check "استخراج KRAKEN یک‌بایتی" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/enc1.kraken&dst=$TMPD/enc1dec"
+if cmp -s "$TMPD/enc1.bin" "$TMPD/enc1dec/enc1"; then
+  echo "PASS  KRAKEN encoder یک‌بایتی byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN encoder 1-byte roundtrip"; FAIL=$((FAIL+1)); fi
+# --- Kraken CLI: پسوند .kraken + سطح kraken= (خروجی CLI با API یکی است) ---
+if ./onix-hub-host kraken=3 "$TMPD/encplain.bin" "$TMPD/cli.kraken" >/dev/null 2>&1 && cmp -s "$TMPD/cli.kraken" "$TMPD/encplain.bin.kraken"; then
+  echo "PASS  KRAKEN CLI (.kraken + kraken=3) byte-exact با API"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN CLI fmt"; FAIL=$((FAIL+1)); fi
+check "استخراج KRAKEN ساخته‌شده با CLI" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/cli.kraken&dst=$TMPD/clidec&verify=1"
+if cmp -s "$TMPD/encplain.bin" "$TMPD/clidec/cli"; then
+  echo "PASS  KRAKEN CLI → API unpack byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN CLI unpack roundtrip"; FAIL=$((FAIL+1)); fi
+if ./onix-hub-host "$TMPD/enc1.bin" >/dev/null 2>&1 && [ -f "$TMPD/enc1.bin.kraken" ]; then
+  echo "PASS  KRAKEN CLI نام خروجی پیش‌فرض (.bin.kraken)"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN CLI default out name"; FAIL=$((FAIL+1)); fi
+if ./onix-hub-host "$TMPD/fsroot" "$TMPD/dir.kraken" >/dev/null 2>&1; then
+  echo "FAIL  KRAKEN CLI پوشه را رد نکرد"; FAIL=$((FAIL+1))
+else echo "PASS  KRAKEN CLI پوشه → خطای تمیز"; PASS=$((PASS+1)); fi
 check "lz4runtime واقعی" '"ready":true' "$BASE/api/lz4runtime"
 check "ورودی ناموجود → خطای تمیز" 'source folder not found' -X POST "$BASE/api/build" -d "src=/nonexistent&format=pkg"
 

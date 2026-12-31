@@ -9,7 +9,7 @@
  *   pkg.c   — بازرسی/استخراج/ساخت PKG دیباگ PS5 (فرمت FIH/CNT/PFS — clean-room
  *              بر اساس سند PS5-PKG-FORMAT-SPEC.md، با SHA3-256 و AES-XTS و Merkle)
  *   sha3.c  — SHA3-256 (Keccak) برای EKPFS و digestهای PKG
- *   kraken.c — دیکامپرسر Oodle Kraken (فاز ۱: اسکلت صادقانه؛ فرمت در docs/KRAKEN_FORMAT_NOTES.md)
+ *   kraken.c — دیکامپرسر Oodle Kraken (فاز ۱: پیاده‌سازی‌شده، Update 6)
  */
 #ifndef ONIX_ENGINE_H
 #define ONIX_ENGINE_H
@@ -103,43 +103,161 @@ void aes_xts_encrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t se
 void aes_xts_decrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t sector,
                      uint8_t *data, size_t len);
 
-/* ---------- kraken.c ----------
- * دو کدک Kraken در مرجع وجود دارد (تحلیل اول‌شخص 2026-12-31،
- * docs/EMBEDDED_MODULES.md):
- *   1) Oodle Kraken رسمی (کدک PKG/PFS ریتیل) — هنوز بازتولید نشده؛
- *      eng_kraken_decompress صادقانه شکست می‌خورد.
- *   2) «Onix Kraken» — کدک اختصاصی خود مرجع (PKGB_SDK_META=kraken)،
- *      پیاده‌شده در ماژول جاسازی‌شده‌ی ampr-emu-ng داخل .rodata‌ی
- *      موتور مرجع. لایه‌های framing آن با دیس‌اسمبلی تأیید و در
- *      kraken.c به‌صورت اعتبارسنج با همین پیام‌های خطای مرجع
- *      پیاده شده‌اند؛ لایه‌ی entropy هنوز بازتولید نشده است.
- */
+/* ---------- kraken.c (decoder; see docs/KRAKEN_FORMAT_NOTES.md Updates 6-7) ---------- */
 int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                           uint8_t *dst, size_t dst_cap, size_t dst_len,
                           char *err, size_t errcap);
 
-/* Onix Kraken — طبقه‌بند بلوک (ref VA 0x75d00): dst_len باید در
- * [1,0x40000] باشد؛ chunk_span در [half_span,0x80000]؛ سپان صفر فقط
- * برای نیمه‌ی all-zero (sparse) مجاز است؛ نیمه‌ها 0x20000. */
-int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span,
-                             size_t *half_len, char *err, size_t errcap);
+/* ---------- kraken_enc.c (encoder, bare stream: no u32 wrapper) ---------- */
+int eng_kraken_compress(const uint8_t *src, size_t src_len,
+                        uint8_t *dst, size_t dst_cap, size_t *dst_len,
+                        int level, char *err, size_t errcap);
 
-/* Onix Kraken — هدر نیمه‌بلوک (ref VA 0x75ed0): seed هشت‌بایتی،
- * بایت H0 (excess = H0&0x3F یا +b1<<5)، و گارد سرریز excess. */
+/* ---------- Onix Kraken (reference's own codec, embedded mod-b) ----------
+ * The reference engine embeds two SCE modules in its .rodata
+ * (docs/EMBEDDED_MODULES.md, tools/extract_embedded.py); mod-b
+ * ("ampr-emu-ng 0.4.0") contains the reference author's own Kraken
+ * codec. Its framing layers were disassembly-verified in the parallel
+ * Z.ai session (PR #16) and are implemented below with the reference's
+ * exact diagnostics. The entropy layer (Huffman split + bit reader +
+ * offset/length streams) is mapped to mod-b functions but not yet
+ * reconstructed — the type-2 validator stops honestly there. The
+ * official Oodle codec above is a separate, complete implementation.
+ */
+
+/* Onix Kraken — block classifier (mod-b ref VA 0x75d00): dst_len in
+ * [1,0x40000]; sparse (chunk_span==0) only with half_span==0 && flags==0;
+ * chunk_span in [half_span,0x80000]; odd-half rule for single-half dst. */
+int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span,
+                             size_t flags, size_t *half_len, char *err, size_t errcap);
+
+/* Onix Kraken — half-payload header (mod-b ref VA 0x75ed0):
+ * 8-byte seed, H0 excess header (1/2-byte forms), overrun guards. */
 typedef struct {
-    uint8_t  seed[8];    /* ۸ بایت اول خروجی (وقتی has_seed) */
-    unsigned excess_len; /* طول استریم excess */
-    size_t   hdr_len;    /* بایت مصرفی هدر (۸+۱ یا ۸+۲ با seed؛ ۱/۲ بدون آن) */
+    uint8_t  seed[8];    /* first 8 output bytes (when has_seed) */
+    unsigned excess_len; /* excess stream length in bytes */
+    size_t   hdr_len;    /* header bytes consumed */
 } eng_kraken_onix_hdr;
 int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
                              eng_kraken_onix_hdr *out, char *err, size_t errcap);
 
-/* Onix Kraken — هدر آرایه (ref VA 0x77d30): نوع 0 خام (۲ فرم) و
- * نوع ۲ entropy (جفت ۱۸بیتی + جدول Huffman). برای نوع ۲ هنوز
- * صادقانه شکست می‌خورد (جدول بازتولید نشده). */
+/* Onix Kraken — array header (mod-b ref VA 0x77d30): type 0 raw
+ * (2/3-byte forms), type 2 entropy (full builder validation). */
 int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
                              size_t half_len, size_t *consumed, size_t *size_out,
                              int *is_entropy, char *err, size_t errcap);
+
+/* Onix Kraken — Huffman table builder + stream split (mod-b refs
+ * 0x79090 / 0x7aa80), fully reconstructed (Update 16). Bit7 of the
+ * first byte -> "unsupported Huffman table form"; bit6 selects the
+ * PAIRS form (count8: 0 empty, 1 single-symbol with an exactly
+ * 3-byte table that memsets dst, >1 (sym,len-code) records, len =
+ * code+1 <= 11) or the RUNS form (2-bit class + flag, Exp-Golomb
+ * skip/run groups, implicit symbols 0..255, delta-coded lengths
+ * under an adaptive predictor). Canonical Kraft checks
+ * ("incomplete"/"oversubscribed Huffman code") precede the split
+ * decode (u16LE A-length; readers A-forward / B-backward /
+ * B-forward round-robin; "Huffman streams do not meet"). dst==NULL
+ * validates without writing. */
+int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
+                              uint8_t *dst, char *err, size_t errcap);
+
+/* Onix Kraken — bit reader state shared by the half-decoder streams
+ * (mod-b refs 0x780b0 / 0x78620): MSB-first bit order; dir=0 reads
+ * bytes forward from `start`, dir=1 backward from `start` (first
+ * bit = MSB of src[start-1]). `bits` counts consumed bits. */
+typedef struct {
+    const uint8_t *src;
+    size_t len;
+    size_t start;
+    size_t bits;
+    uint8_t dir;
+} eng_kraken_onix_br;
+
+/* Onix Kraken — length stream (mod-b ref 0x780b0), one length per
+ * call: byte b<0xFF -> b+3+base; b==0xFF escapes to an
+ * Exp-Golomb-style read on alternating embedded readers (selected
+ * by the old escape-counter parity: even -> rd[0], odd -> rd[1]):
+ * z leading zeros (z>=13 -> "kraken: bad
+ * length code"), value = (1<<(z+6))+info(z+6 bits)+0xC2+base.
+ * pos past the array -> "kraken: length missing". Callers pass
+ * base 0 (literal lengths) or 14 (match lengths). */
+typedef struct {
+    const uint8_t *src;
+    size_t len;
+    size_t pos;
+    size_t escapes;
+    eng_kraken_onix_br rd[2];
+} eng_kraken_onix_lenctx;
+int eng_kraken_onix_lenstream(eng_kraken_onix_lenctx *ctx, size_t pos, size_t base,
+                              size_t *out_len, size_t *out_pos, char *err, size_t errcap);
+
+/* Onix Kraken — offset stream (mod-b ref 0x78620): decodes up to 64
+ * offsets per call into the ctx ring; each entry's code byte picks
+ * a bit count read from alternating readers (entry parity).
+ * dir==0: n=(b>>4)+4, off=(b&15)+(((1<<n)|info)<<4)-0xF8,
+ * b>0xEF -> "kraken: offset beyond a block".
+ * dir!=0: n=b>>3, off=(((b&7)+8)<<n|info)-8,
+ * b>0xD7 -> "kraken: bad offset code".
+ * When none remain: ring[0]=0xFFFFFFFF, finished=1 (done state). */
+typedef struct {
+    uint32_t offsets[64];
+    const uint8_t *codebuf;
+    size_t total;      /* offsets to decode in all */
+    size_t done;       /* decoded so far */
+    size_t scratch;    /* ctx+0x118 mirror (zeroed on exit) */
+    size_t last_batch; /* ctx+0x120 */
+    eng_kraken_onix_br rd[2];
+    uint8_t dir;       /* ctx+0x1b8 variant selector */
+    uint8_t finished;  /* ctx+0x1b9 */
+} eng_kraken_onix_offctx;
+int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t errcap);
+
+/* Onix Kraken — half decoder (mod-b ref 0x75ed0): decodes one half
+ * (<=128KiB) of a block into dst[dst_off .. dst_off+half_len).
+ * dst_end is the absolute end offset (bounds checks compare
+ * against it). excess_mode!=0: 8-byte seed on the first half
+ * (dst_off==0), 1/2-byte excess header, then four arrays —
+ * literals, commands, offset codes, lengths — bounded by
+ * span_len-excess (the excess bitstream trailer is consumed from
+ * both ends by the length-stream escape readers; offset-stream
+ * readers partition the gap after the last array header). flagB
+ * selects delta literals (each byte added to the output byte
+ * prev_offset back; prev_offset starts at 8 and tracks the last
+ * match offset). excess_mode==0: span==half_len is a raw copy;
+ * otherwise a single array (entropy decodes straight into dst and
+ * consumed must equal half_len). scratch layout (excess mode):
+ * [0,0x20000) literals+commands, [0x20000,0x38000) offset codes +
+ * lengths; the Huffman builder's work buffers are internal.
+ * Divergences: the reference asserts (0x7b738/0x7b746) on dst
+ * overrun / resolve bounds in the excess_mode==0 path; the port
+ * returns "kraken: half overruns the block" instead. Delta reads
+ * before the half start yield 0 (the reference reads the previous
+ * half's tail when dst_off>0 — matched via the signed index when
+ * the caller's buffer covers it, 0 only below byte 0). */
+int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
+                               uint8_t *dst, size_t dst_end, size_t dst_off,
+                               size_t half_len, int excess_mode, int flagB,
+                               uint8_t *scratch, size_t scratch_cap,
+                               char *err, size_t errcap);
+
+/* Onix Kraken — block decoder (mod-b ref 0x75d00 with real decode):
+ * dst_len in [1,0x40000] else "a block of this length is not a
+ * Kraken block"; sparse (chunk_span==0) requires half_span==0 &&
+ * flags==0 else "a block stored in no bytes is not a sparse
+ * block", and zero-fills dst; chunk_span in [half_span,0x80000]
+ * else "a block's stored span is not a Kraken block". Decodes
+ * half#1 (excess=(flags&2)>>1, flagB=flags&1), then half#2 at
+ * dst_off=0x20000 when dst_len>0x20000 (excess=(flags>=0x10),
+ * flagB=(flags>>3)&1); for single-half blocks chunk_span must
+ * equal half_span, checked after half#1 ("kraken: unexpected odd
+ * half"). scratch is forwarded to the half decoder. */
+int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
+                                size_t half_span, size_t flags,
+                                uint8_t *dst, size_t dst_len,
+                                uint8_t *scratch, size_t scratch_cap,
+                                char *err, size_t errcap);
+
 
 /* ---------- ampr.c ----------
  * اعتبارسنج‌های خانواده‌ی فرمت AMPR (تحلیل اول‌شخص 2026-12-31،

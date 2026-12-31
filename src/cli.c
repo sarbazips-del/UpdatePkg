@@ -21,7 +21,8 @@
  *   می‌فرستد — argv همین رشته است.)
  * [INFERRED] کدهای خروج: 0 موفق، 22 خطای آرگومان (کلاس ARGS)، 31/32/51 همان
  *   کلاس‌های خطای API، 1 خطای کلی — آرگومان‌های exit مرجع قابل اثبات نیستند.
- * [INFERRED] ساخت: با پسوند out → format (.zip→zip، .exfat→exfat، وگرنه pkg).
+ * [INFERRED] ساخت: با پسوند out → format (.zip→zip، .exfat→exfat،
+ *   .kraken→kraken (تک‌فایل، سطح از kraken=)، وگرنه pkg).
  *
  * رفتار: بدون آرگومان → ادامه‌ی راه‌اندازی عادی (سرور). فقط settings → اعمال+ذخیره
  *   و ادامه‌ی سرو. با src → حالت build (مرحله‌های مرجع چاپ می‌شوند) و خروج.
@@ -185,17 +186,129 @@ static int cli_cb(uint64_t done, uint64_t total, const char *stage, void *u)
     return 1;
 }
 
+/* kraken تک‌فایل: همان قرارداد pack_kraken_file در api_eng.c — جریان
+ * فشرده‌ی eng_kraken_compress پشت wrapper چهاربایتی طول خام LE؛ همیشه
+ * قبل از نوشتن یک دور رفت‌وبرگشت در حافظه بررسی می‌شود. */
+static int cli_kraken_pack(const char *src, const char *out, int level,
+                           char *err, size_t errcap)
+{
+    FILE *f = fopen(src, "rb");
+    long fsz_l;
+    size_t fsz, cap, clen = 0;
+    uint8_t *inb, *compb;
+    int ok = 0;
+
+    if (!f) { snprintf(err, errcap, "kraken: cannot open source"); return 0; }
+    if (fseek(f, 0, SEEK_END) != 0 || (fsz_l = ftell(f)) < 0 ||
+        fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        snprintf(err, errcap, "kraken: cannot size source");
+        return 0;
+    }
+    fsz = (size_t)fsz_l;
+    if (fsz > 0x7FFFFFFFu) {
+        fclose(f);
+        snprintf(err, errcap, "kraken: source too large");
+        return 0;
+    }
+    inb = (uint8_t *)malloc(fsz ? fsz : 1);
+    if (!inb) { fclose(f); snprintf(err, errcap, "out of memory"); return 0; }
+    if (fsz && fread(inb, 1, fsz, f) != fsz) {
+        free(inb); fclose(f);
+        snprintf(err, errcap, "kraken: cannot read source");
+        return 0;
+    }
+    fclose(f);
+
+    /* بدترین حالت هر بلاک ۲۵۶ KiB برابر block_size + 4 است (kraken_enc.c) */
+    cap = fsz + 8 * ((fsz >> 18) + 1) + 64;
+    compb = (uint8_t *)malloc(cap);
+    if (!compb) { free(inb); snprintf(err, errcap, "out of memory"); return 0; }
+    if (!eng_kraken_compress(inb, fsz, compb, cap, &clen, level, err, errcap))
+        goto done;
+
+    if (fsz) {
+        uint8_t *decb = (uint8_t *)malloc(fsz);
+        int vok;
+        if (!decb) { snprintf(err, errcap, "out of memory"); goto done; }
+        vok = eng_kraken_decompress(compb, clen, decb, fsz, fsz, err, errcap) &&
+              memcmp(decb, inb, fsz) == 0;
+        free(decb);
+        if (!vok) {
+            if (!err[0]) snprintf(err, errcap, "kraken: verification roundtrip mismatch");
+            goto done;
+        }
+    }
+
+    f = fopen(out, "wb");
+    if (!f) { snprintf(err, errcap, "kraken: cannot create output"); goto done; }
+    {
+        uint8_t hdr[4];
+        hdr[0] = (uint8_t)fsz;
+        hdr[1] = (uint8_t)(fsz >> 8);
+        hdr[2] = (uint8_t)(fsz >> 16);
+        hdr[3] = (uint8_t)(fsz >> 24);
+        if (fwrite(hdr, 1, 4, f) != 4 ||
+            (clen && fwrite(compb, 1, clen, f) != clen)) {
+            fclose(f);
+            snprintf(err, errcap, "kraken: cannot write output");
+            goto done;
+        }
+    }
+    if (fclose(f) != 0) {
+        snprintf(err, errcap, "kraken: cannot write output");
+        goto done;
+    }
+    ok = 1;
+done:
+    free(inb);
+    free(compb);
+    return ok;
+}
+
 static int cli_build(const cli_cfg *c)
 {
     char out[2100], err[512] = "";
     if (c->out[0]) snprintf(out, sizeof(out), "%s", c->out);
-    else snprintf(out, sizeof(out), "%s.pkg", c->src);
+    else {
+        /* منبعِ فایلِ معمولی و بدونِ out → خروجی .kraken [INFERRED] */
+        struct stat sst;
+        if (stat(c->src, &sst) == 0 && S_ISREG(sst.st_mode))
+            snprintf(out, sizeof(out), "%s.kraken", c->src);
+        else
+            snprintf(out, sizeof(out), "%s.pkg", c->src);
+    }
 
     /* format از پسوند out [INFERRED] */
     size_t ol = strlen(out);
     const char *fmt = "pkg";
     if (ol > 4 && !strcasecmp(out + ol - 4, ".zip")) fmt = "zip";
     else if (ol > 6 && !strcasecmp(out + ol - 6, ".exfat")) fmt = "exfat";
+    else if (ol > 7 && !strcasecmp(out + ol - 7, ".kraken")) fmt = "kraken";
+
+    if (!strcmp(fmt, "kraken")) {
+        struct stat kst, ost;
+        long long osz = -1;
+        int klvl;
+        if (stat(c->src, &kst) != 0 || !S_ISREG(kst.st_mode)) {
+            fprintf(stderr, "[onix] source file not found: %s\n", c->src);
+            return 30;
+        }
+        klvl = c->kraken[0] ? atoi(c->kraken) : 0;
+        if (klvl < -4) klvl = -4;
+        if (klvl > 9) klvl = 9;
+        onix_log("stage 1/3 checks passed");
+        if (!cli_kraken_pack(c->src, out, klvl, err, sizeof(err))) {
+            onix_log("PKG build failed (see log)");
+            fprintf(stderr, "[onix] %s\n", err);
+            return 51;
+        }
+        if (stat(out, &ost) == 0) osz = (long long)ost.st_size;
+        onix_log("KRAKEN OK: %s (%lld -> %lld bytes)", out,
+                 (long long)kst.st_size, osz);
+        onix_log("KRAKEN written to %s", out);
+        return 0;
+    }
 
     /* ── مرحله ۱/۳: چک‌ها (عین رشته‌های مرجع) ── */
     struct stat st;
