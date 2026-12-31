@@ -43,10 +43,26 @@ void  onix_url_decode(char *s);
 int   onix_qparam(const char *query, const char *key, char *out, size_t cap);
 int   onix_form_param(const char *body, const char *key, char *out, size_t cap);
 void  onix_json_escape(const char *in, char *out, size_t cap);
+size_t onix_snfmt(char *buf, size_t cap, size_t off, const char *fmt, ...);   /* audit دور۱۰: الحاق امن — off هرگز از cap رد نمی‌شود */
 void  onix_rand_hex(char *out, size_t nbytes);   /* 2*nbytes کاراکتر + NUL */
 const char *onix_mime(const char *path);
 long  onix_now_ms(void);
 const char *onix_data_dir(void);
+/* ---------- debuglog.c (سیستم دیباگ: خطا روی دیسک + گزارش خودتشخیصی) ---------- */
+void onix_debug_init(void);
+void onix_debug_write(const char *level, const char *tag, const char *fmt, ...);
+void onix_debug_error(const char *tag, const char *fmt, ...);
+void onix_debug_warn(const char *tag, const char *fmt, ...);
+int  onix_debug_write_report(const char *path);   /* NULL = مسیر پیش‌فرض در data dir */
+int  onix_debug_read_tail(char *buf, size_t cap);
+long onix_debug_error_count(void);
+long onix_debug_error_count_in_log(void);   /* audit دور۶: شمارش دقیق خطاهای روی دیسک (جاری + .1) */
+long onix_debug_line_count(void);
+long onix_debug_dropped_count(void);   /* خط‌های گم‌شده (خطای نوشتن) */
+long onix_debug_crash_count(void);
+const char *onix_debug_log_path(void);
+const char *onix_debug_report_path(void);
+void onix_debug_set_max_bytes(long n);
 /* استخراج JSON (util.c) — برای update feed، ژورنال resume و param.json */
 int    onix_json_get_str(const char *js, const char *key, char *out, size_t cap);
 long   onix_json_get_num(const char *js, const char *key, long dflt);
@@ -185,7 +201,7 @@ typedef struct {
     char   path[2048];
     char   query[2048];
     char  *body;
-    size_t body_len;
+    long   body_len;   /* -1 = بدنه ناقص/بزرگ‌تر از سقف (httpd) */
     char   client_ip[64];
     int    is_local;          /* از 127.0.0.1 — همیشه مجاز */
     int    paired;            /* توکن/کوکی معتبر دارد */

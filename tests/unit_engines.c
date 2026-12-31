@@ -5,12 +5,16 @@
  * متعلق به ورودی دیگری بود — موتور با اوراکل لایه‌ای اثبات شد درست).
  * قرارداد بازگشتی موتورهای eng_*:‏ ۱=موفق، ۰=خطا (مطابق همه‌ی call-siteهای API). */
 #include "engine/engine.h"
+#include "onix.h"   /* سیستم دیباگ (debuglog.c) */
 #include "lz4/lz4.h"
 #include "zstd/zstd.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <unistd.h>
+#include <pthread.h>
+#include <sys/stat.h>   /* audit دور۷: stat برای پین اندازه .1 */
 
 static int PASS, FAIL;
 #define CHK(name, cond) do { \
@@ -24,6 +28,8 @@ static void tohex(const uint8_t *p, size_t n, char *out)
     for (size_t i = 0; i < n; i++) { out[i*2] = h[p[i] >> 4]; out[i*2+1] = h[p[i] & 15]; }
     out[n*2] = 0;
 }
+
+static void *dbg_rep_thread(void *arg) { (void)arg; onix_debug_write_report(NULL); return NULL; }
 
 static int file_eq(const char *a, const char *b)
 {
@@ -190,6 +196,333 @@ int main(void)
         system("printf 'KEEPME' > /tmp/ut-dstfile.bin && printf 'KEEPME' > /tmp/ut-keepme.ref");
         CHK("zip extract dst-is-file rejected", eng_zip_extract("/tmp/ut.zip", "/tmp/ut-dstfile.bin", err, sizeof err) == 0);
         CHK("zip extract dst-is-file untouched", file_eq("/tmp/ut-dstfile.bin", "/tmp/ut-keepme.ref"));
+    }
+
+    /* ── RAR5 store create + extract round-trip (C) ── */
+    {
+        char rerr[256] = "";
+        char rb[4096] = "";
+        system("rm -rf /tmp/ut-rar-src /tmp/ut-rar-out && mkdir -p /tmp/ut-rar-src/sub");
+        system("printf 'hello rar store' > /tmp/ut-rar-src/a.txt");
+        system("python3 -c \"open('/tmp/ut-rar-src/sub/b.bin','wb').write(bytes((i*31)%256 for i in range(100000)))\"");
+        system(": > /tmp/ut-rar-src/sub/empty");
+        CHK("rar store create",
+            eng_rar_create_store("/tmp/ut-rar-src", "/tmp/ut.rar", rerr, sizeof rerr) == 1);
+        CHK("rar list json has entries",
+            eng_rar_list_json("/tmp/ut.rar", rb, sizeof rb) > 0 &&
+            strstr(rb, "a.txt") && strstr(rb, "sub/b.bin"));
+        CHK("rar extract round-trip",
+            eng_rar_extract("/tmp/ut.rar", "/tmp/ut-rar-out", rerr, sizeof rerr) == 1 &&
+            file_eq("/tmp/ut-rar-src/a.txt", "/tmp/ut-rar-out/a.txt") &&
+            file_eq("/tmp/ut-rar-src/sub/b.bin", "/tmp/ut-rar-out/sub/b.bin") &&
+            file_eq("/tmp/ut-rar-src/sub/empty", "/tmp/ut-rar-out/sub/empty"));
+        CHK("rar store bad src dir rejected",
+            eng_rar_create_store("/tmp/ut-nope-dir", "/tmp/ut2.rar", rerr, sizeof rerr) == 0);
+        CHK("rar extract dst-is-file rejected (cleanup path)",
+            eng_rar_extract("/tmp/ut.rar", "/tmp/ut-rar-src/a.txt", rerr, sizeof rerr) == 0);
+    }
+
+    /* ── سیستم دیباگ: لاگ خطا روی دیسک + گزارش خودتشخیصی + چرخش ── */
+    {
+        char db[65536] = "";
+        FILE *f;
+        size_t r;
+        setenv("ONIX_DATA_DIR", "/tmp/ut-debugdir", 1);
+        system("rm -rf /tmp/ut-debugdir && mkdir -p /tmp/ut-debugdir");
+        onix_debug_init();
+        onix_debug_set_max_bytes(1048576);
+        onix_debug_error("ut", "boom %d", 42);
+        onix_debug_warn("ut", "careful %s", "now");
+        onix_log("hello %s", "logline");
+        f = fopen(onix_debug_log_path(), "r");
+        if (f) { r = fread(db, 1, sizeof(db) - 1, f); db[r] = 0; fclose(f); }
+        CHK("debug log ERR+WARN+INFO on disk",
+            strstr(db, "[ERROR] [ut] boom 42") && strstr(db, "[WARN] [ut] careful now") &&
+            strstr(db, "hello logline") && strstr(db, "session start"));
+        CHK("debug error counter", onix_debug_error_count() >= 1);
+        {
+            int rn = onix_debug_write_report(NULL);
+            char rb2[65536] = "";
+            f = fopen(onix_debug_report_path(), "r");
+            if (f) { r = fread(rb2, 1, sizeof(rb2) - 1, f); rb2[r] = 0; fclose(f); }
+            CHK("debug report sections + outstanding list",
+                rn > 1000 && strstr(rb2, "DEBUG REPORT") &&
+                strstr(rb2, "برای تکمیل ۱۰۰٪") && strstr(rb2, "onix-debug.txt") &&
+                strstr(rb2, "compiled-in"));
+        }
+        onix_debug_set_max_bytes(2048);
+        for (int i = 0; i < 40; i++)
+            onix_debug_error("rot", "line %d padding padding padding padding padding", i);
+        {
+            char bak[1300];
+            char tb[4096] = "";
+            int tn = onix_debug_read_tail(tb, sizeof(tb));
+            snprintf(bak, sizeof(bak), "%s.1", onix_debug_log_path());
+            f = fopen(bak, "r");
+            CHK("debug log rotated (.1 backup)", f != NULL);
+            if (f) fclose(f);
+            CHK("debug tail read", tn > 100 && strstr(tb, "[rot]") != NULL);
+        }
+        CHK("debug log path uses env data dir",
+            strstr(onix_debug_log_path(), "/tmp/ut-debugdir") != NULL);
+        CHK("debug report onto log path rejected",
+            onix_debug_write_report(onix_debug_log_path()) == -1);
+        {
+            /* probe نباید symlink کاشته‌شده در مسیر probe را دنبال کند */
+            char pl[1300], victim[64] = "", rb3[65536] = "";
+            const char *vpath = "/tmp/ut-debugdir/victim.txt";
+            snprintf(pl, sizeof(pl), "/tmp/ut-debugdir/.debug_probe_%ld_0", (long)getpid());
+            system("printf 'VICTIM-DATA' > /tmp/ut-debugdir/victim.txt");
+            unlink(pl);
+            int sr = symlink(vpath, pl);
+            int rn2 = onix_debug_write_report(NULL);
+            FILE *vf = fopen(vpath, "r");
+            if (vf) { size_t r = fread(victim, 1, sizeof(victim) - 1, vf); victim[r] = 0; fclose(vf); }
+            FILE *f2 = fopen(onix_debug_report_path(), "r");
+            if (f2) { size_t r = fread(rb3, 1, sizeof(rb3) - 1, f2); rb3[r] = 0; fclose(f2); }
+            CHK("debug probe never follows planted symlink",
+                sr == 0 && rn2 > 1000 && !strcmp(victim, "VICTIM-DATA") &&
+                strstr(rb3, "data dir writable : OK") != NULL);
+        }
+        {
+            /* تولید هم‌زمان گزارش: خروجی واحد و بدون اینترلیو */
+            pthread_t th[4];
+            int created = 0, i;
+            for (i = 0; i < 4; i++)
+                if (pthread_create(&th[i], NULL, dbg_rep_thread, NULL) == 0) created++;
+            for (i = 0; i < created; i++) pthread_join(th[i], NULL);
+            char rb4[65536] = "";
+            FILE *f3 = fopen(onix_debug_report_path(), "r");
+            if (f3) { size_t r = fread(rb4, 1, sizeof(rb4) - 1, f3); rb4[r] = 0; fclose(f3); }
+            const char *p1 = strstr(rb4, "DEBUG REPORT");
+            CHK("concurrent debug reports serialized",
+                created == 4 && p1 && !strstr(p1 + 1, "DEBUG REPORT") &&
+                strstr(rb4, "--- پایان گزارش ---") != NULL);
+        }
+        {
+            /* یکپارچگی چرخش: هیچ خطی گم/تکراری نشود (backup + فایل جاری) */
+            onix_debug_set_max_bytes(16 * 1024 * 1024);
+            for (int i = 0; i < 60; i++)
+                onix_debug_error("seq", "seq %d padding padding padding padding padding", i);
+            long cursz = 0;
+            FILE *sf = fopen(onix_debug_log_path(), "r");
+            if (sf) { fseek(sf, 0, SEEK_END); cursz = ftell(sf); fclose(sf); }
+            onix_debug_set_max_bytes(cursz - 10);
+            onix_debug_error("seq", "seq final-marker padding");
+            char bakp[1300];
+            snprintf(bakp, sizeof(bakp), "%s.1", onix_debug_log_path());
+            char *all = (char *)malloc(262144);
+            size_t ao = 0;
+            FILE *bf = fopen(bakp, "r");
+            if (bf && all) { size_t r = fread(all, 1, 131000, bf); ao += r; fclose(bf); }
+            FILE *mf = fopen(onix_debug_log_path(), "r");
+            if (mf && all) { size_t r = fread(all + ao, 1, 131000, mf); ao += r; fclose(mf); }
+            int seqok = (bf != NULL && all != NULL);
+            if (all) {
+                all[ao] = 0;
+                for (int i = 0; i < 60 && seqok; i++) {
+                    char pat[64];
+                    snprintf(pat, sizeof(pat), "seq %d padding", i);
+                    int cnt = 0;
+                    const char *p = all;
+                    while ((p = strstr(p, pat)) != NULL) { cnt++; p += strlen(pat); }
+                    if (cnt != 1) seqok = 0;
+                }
+            }
+            CHK("debug rotation keeps every line exactly once", seqok);
+            free(all);
+        }
+        {
+            char tiny[4] = "xyz";
+            CHK("debug read_tail cap guards",
+                onix_debug_read_tail(NULL, 100) == -1 &&
+                onix_debug_read_tail(tiny, 1) == -1 &&
+                onix_debug_read_tail(tiny, 0) == -1 &&
+                onix_debug_read_tail(tiny, sizeof(tiny)) >= 0);
+        }
+        {
+            /* خط بسیار بلند: برش امن، خط بعدی سالم */
+            char big[10001];
+            memset(big, 'A', sizeof(big) - 1);
+            big[sizeof(big) - 1] = 0;
+            onix_log("LONG %s", big);
+            onix_debug_error("afterlong", "still intact");
+            char *lb = (char *)malloc(262144);
+            size_t lr = 0;
+            FILE *lf = fopen(onix_debug_log_path(), "r");
+            if (lf && lb) { lr = fread(lb, 1, 262143, lf); fclose(lf); }
+            int longok = 0;
+            if (lb) {
+                lb[lr] = 0;
+                const char *lp = strstr(lb, "LONG AAAA");
+                if (lp) {
+                    const char *le = strchr(lp, '\n');
+                    longok = le && (le - lp) < 3400 && strstr(lb, "still intact") != NULL;
+                }
+            }
+            CHK("debug long line truncated safely, next line intact", longok);
+            free(lb);
+        }
+        {
+            /* حذف خارجی فایل لاگ وسط اجرا: خط بعدی باید فایل را بازسازی کند */
+            char rb5[8192] = "";
+            unlink(onix_debug_log_path());
+            onix_debug_error("recreate", "back again after unlink");
+            FILE *f4 = fopen(onix_debug_log_path(), "r");
+            if (f4) { size_t r = fread(rb5, 1, sizeof(rb5) - 1, f4); rb5[r] = 0; fclose(f4); }
+            CHK("debug log recreated after external unlink",
+                strstr(rb5, "back again after unlink") != NULL);
+        }
+        {
+            /* دقت زمانی (دور۶): timestamp با میلی‌ثانیه — قالب YYYY-MM-DD HH:MM:SS.mmm */
+            char rb6[65536] = "";
+            onix_debug_error("msprobe", "msprobe987");
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb6, 1, sizeof(rb6) - 1, f); rb6[r] = 0; fclose(f); }
+            char *mp = strstr(rb6, "msprobe987");
+            int msok = 0;
+            if (mp) {
+                char *ls = mp;
+                while (ls > rb6 && ls[-1] != '\n') ls--;
+                msok = (mp - ls) > 23 && ls[4] == '-' && ls[7] == '-' && ls[10] == ' ' &&
+                       ls[13] == ':' && ls[16] == ':' && ls[19] == '.' &&
+                       ls[20] >= '0' && ls[20] <= '9' && ls[21] >= '0' && ls[21] <= '9' &&
+                       ls[22] >= '0' && ls[22] <= '9' && ls[23] == ' ';
+            }
+            CHK("debug timestamp has millisecond precision", msok);
+        }
+        {
+            /* دقت/یکپارچگی (دور۶): newline داخل پیام یک خط فیزیکی می‌ماند و
+             * خط جعلی نمی‌سازد */
+            char rb7[65536] = "";
+            onix_debug_error("nltest", "first-part\nsecond-part forged-tail");
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb7, 1, sizeof(rb7) - 1, f); rb7[r] = 0; fclose(f); }
+            CHK("debug newline in message cannot forge a log line",
+                strstr(rb7, "first-part?second-part forged-tail") != NULL &&
+                strstr(rb7, "\nsecond-part forged-tail") == NULL);
+        }
+        {
+            /* شمارش دقیق (دور۶): تابع جدید، گزارش و محتوای واقعی فایل یک عدد */
+            char bakp2[1300];
+            char *all2 = (char *)malloc(262144);
+            size_t ao2 = 0;
+            snprintf(bakp2, sizeof(bakp2), "%s.1", onix_debug_log_path());
+            {
+                /* دور۸: انتظار تست هم همه‌ی نسل‌ها (.1/.2/.3) را می‌شمارد */
+                int gen2;
+                for (gen2 = 1; gen2 <= 3 && all2; gen2++) {
+                    char gp2[1300];
+                    FILE *gf2;
+                    snprintf(gp2, sizeof(gp2), "%s.%d", onix_debug_log_path(), gen2);
+                    gf2 = fopen(gp2, "r");
+                    if (gf2) {
+                        size_t room = 262143 - ao2;
+                        if (room) ao2 += fread(all2 + ao2, 1, room, gf2);
+                        fclose(gf2);
+                    }
+                }
+            }
+            FILE *mf2 = fopen(onix_debug_log_path(), "r");
+            if (mf2 && all2) { size_t room = 262143 - ao2; if (room) ao2 += fread(all2 + ao2, 1, room, mf2); fclose(mf2); }
+            long expect_err = -1;
+            if (all2) {
+                const char *p;
+                all2[ao2] = 0;
+                expect_err = 0;
+                p = all2;
+                while ((p = strstr(p, " [ERROR] [")) != NULL) { expect_err++; p += 10; }
+            }
+            int rn3 = onix_debug_write_report(NULL);
+            char rb8[65536] = "";
+            FILE *rf = fopen(onix_debug_report_path(), "r");
+            if (rf) { size_t rr = fread(rb8, 1, sizeof(rb8) - 1, rf); rb8[rr] = 0; fclose(rf); }
+            char pat[96];
+            snprintf(pat, sizeof(pat), "error lines (log file)   : %ld", expect_err);
+            CHK("debug report error count matches log file exactly",
+                rn3 > 0 && expect_err >= 0 &&
+                onix_debug_error_count_in_log() == expect_err &&
+                strstr(rb8, pat) != NULL);
+            {
+                /* اندازه‌ی فایل چرخش در گزارش با stat واقعی دقیقاً یکی است (دور۷) */
+                const char *b1 = strstr(rb8, "onix-debug.txt.1");
+                long b1sz = -1;
+                struct stat bst;
+                int b1ok = 0;
+                if (b1 && sscanf(b1, "onix-debug.txt.1 : %ld bytes", &b1sz) == 1 &&
+                    stat(bakp2, &bst) == 0)
+                    b1ok = (b1sz == (long)bst.st_size);
+                CHK("debug report .1 size matches file exactly", b1ok);
+            }
+            free(all2);
+        }
+        {
+            /* دقت دم لاگ (دور۶): آخرین خط تنها و بلند — دم خالی برنگردد */
+            char bigm[256];
+            char tb2[128] = "";
+            memset(bigm, 'B', 200);
+            memcpy(bigm + 200, "TAILENDMARKER", 14);
+            onix_debug_error("tailprobe", "%s", bigm);
+            int tn2 = onix_debug_read_tail(tb2, 64);
+            CHK("debug tail of single long last line not empty",
+                tn2 > 0 && strstr(tb2, "TAILENDMARKER") != NULL);
+        }
+        {
+            /* دور۷: onix_log بلند هم نشان برش می‌گیرد (در stderr و فایل یکی) */
+            char big2[5001];
+            char rb9[65536] = "";
+            memset(big2, 'C', 5000);
+            big2[5000] = 0;
+            onix_log("LOGTRUNC %s", big2);
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb9, 1, sizeof(rb9) - 1, f); rb9[r] = 0; fclose(f); }
+            const char *lp2 = strstr(rb9, "LOGTRUNC CCCC");
+            int tok2 = 0;
+            if (lp2) {
+                const char *le2 = strchr(lp2, '\n');
+                tok2 = le2 && (le2 - lp2) < 3400 && (le2 - lp2) > 13 &&
+                       !strncmp(le2 - 11, "[truncated]", 11);
+            }
+            CHK("debug onix_log truncation marker", tok2);
+        }
+        {
+            /* دور۸: اگر rename چرخش شکست بخورد (هر سه نسل دایرکتوریِ پر)، لاگ
+             * بی‌نهایت رشد نمی‌کند — truncate با خط نشان و ادامه‌ی سالم */
+            char bakp8[1300], inner8[1400], rb10[65536] = "";
+            struct stat st8;
+            int gen8;
+            for (gen8 = 1; gen8 <= 3; gen8++) {
+                char gp8[1300], ip8[1400];
+                snprintf(gp8, sizeof(gp8), "%s.%d", onix_debug_log_path(), gen8);
+                unlink(gp8);
+                mkdir(gp8, 0755);
+                snprintf(ip8, sizeof(ip8), "%s/blocker", gp8);
+                { FILE *bf8 = fopen(ip8, "w"); if (bf8) { fputs("x", bf8); fclose(bf8); } }
+            }
+            snprintf(bakp8, sizeof(bakp8), "%s.1", onix_debug_log_path());
+            snprintf(inner8, sizeof(inner8), "%s/blocker", bakp8);
+            onix_debug_set_max_bytes(2048);
+            for (int i = 0; i < 40; i++)
+                onix_debug_error("rotfail", "fill line %d padding padding padding padding", i);
+            onix_debug_error("rotfail", "after-truncate-marker-check");
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb10, 1, sizeof(rb10) - 1, f); rb10[r] = 0; fclose(f); }
+            int tok8 = stat(onix_debug_log_path(), &st8) == 0 && st8.st_size < 65536 &&
+                       strstr(rb10, "log truncated: rotation failed") != NULL &&
+                       strstr(rb10, "after-truncate-marker-check") != NULL;
+            CHK("debug rotation failure truncates instead of growing forever", tok8);
+            for (gen8 = 1; gen8 <= 3; gen8++) {
+                char gp8[1300], ip8[1400];
+                snprintf(gp8, sizeof(gp8), "%s.%d", onix_debug_log_path(), gen8);
+                snprintf(ip8, sizeof(ip8), "%s/blocker", gp8);
+                unlink(ip8);
+                rmdir(gp8);
+            }
+            onix_debug_set_max_bytes(512 * 1024);
+        }
+        CHK("debug dropped-lines counter = 0 on healthy disk",
+            onix_debug_dropped_count() == 0);
+        onix_debug_set_max_bytes(512 * 1024);
     }
 
     /* ── exFAT مرزها ── */
@@ -1014,6 +1347,88 @@ int main(void)
                     CHK("onix chunkword decode: single half",
                         eng_kraken_onix_chunkword_decode(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
                         memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    /* R26-28: product-level unpack wrapper. */
+                    CHK("onix unpack: bs1 via chunkword",
+                        eng_kraken_onix_unpack(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, 16, kerr, sizeof kerr) == 1 &&
+                        memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    {
+                        size_t zi;
+                        int uok;
+                        memset(bdst, 0xAB, 100);
+                        uok = eng_kraken_onix_unpack(NULL, 0, 0, 100, bdst, 100, kerr, sizeof kerr);
+                        ballzero = (uok == 1);
+                        for (zi = 0; zi < 100; zi++) if (bdst[zi]) ballzero = 0;
+                        CHK("onix unpack: sparse zero-fill", ballzero);
+                    }
+                    CHK("onix unpack: dst_len 0 rejected by classifier",
+                        eng_kraken_onix_unpack(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 0, bdst, 0, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "a block of this length is not a Kraken block") == 0);
+                    CHK("onix unpack: small dst_cap rejected by wrapper",
+                        eng_kraken_onix_unpack(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, 8, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: output buffer too small") == 0);
+                    {
+                        /* R29: deterministic mutation pin over the
+                         * wired entry (external 50k ASan/UBSan run
+                         * clean); exact success count for this seed.
+                         * Fully sequenced RNG steps (compiler-proof). */
+                        uint32_t ur = 0x9E3779B9u;
+                        long uok = 0, uit;
+                        uint8_t ubuf[64];
+                        for (uit = 0; uit < 2000; uit++) {
+                            size_t un = sizeof bs1, ui, udl, ucap;
+                            uint32_t ucw;
+                            unsigned umode, ucnt;
+                            memcpy(ubuf, bs1, un);
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            umode = ur % 4;
+                            switch (umode) {
+                                case 0:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ui = ur % un;
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ubuf[ui] ^= (uint8_t)(1u << (ur % 8));
+                                    break;
+                                case 1:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    un = ur % (sizeof bs1 + 1);
+                                    break;
+                                case 2:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ucnt = ur % 4 + 1;
+                                    for (ui = 0; ui < ucnt; ui++) {
+                                        ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                        ubuf[ur % sizeof bs1] = (uint8_t)ur;
+                                    }
+                                    break;
+                                default:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ui = ur % un;
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ubuf[ui] = (uint8_t)ur;
+                                    if (un > 0) {
+                                        ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                        un -= ur % 3;
+                                    }
+                                    break;
+                            }
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            ucw = ur;
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            if ((ur & 1) && un) {
+                                ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                ucw = ((ur % 32u) << 19) | (uint32_t)(un & 0x7FFFFu);
+                            }
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            udl = (size_t[]){0,1,16,100,0x20000,0x40000,0x40001}[ur % 7];
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            ucap = udl + (ur % 64);
+                            if (ucap > 0x40000) ucap = 0x40000;
+                            memset(bdst, 0x5A, sizeof bdst);
+                            if (eng_kraken_onix_unpack(ubuf, un, ucw, udl, bdst, ucap, kerr, sizeof kerr))
+                                uok++;
+                        }
+                        CHK("onix unpack: 2000-case mutation pin", uok == 17);
+                    }
                     CHK("onix chunkword decode: odd-half propagates",
                         eng_kraken_onix_chunkword_decode(bs1, sizeof bs1 + 1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: unexpected odd half") == 0);
@@ -1409,6 +1824,30 @@ int main(void)
             strstr(err, "could not be opened"));
         CHK("install path empty rejected",
             onix_install_path_ok("", cid, err, sizeof err) == 0);
+    }
+
+    /* ── audit دور۱۰: onix_snfmt saturation — append امن (باگ سرریز واقعی) ──
+     * الگوی قدیمی «off += snprintf(buf+off, cap-off, …)» طولِ «قصد» را جمع
+     * می‌کرد؛ off از cap رد می‌شد و نوشتن بعدی با اندازه‌ی سرریز‌شده روی
+     * هیپ می‌نوشت (PoC ASan: longnames4.zip در eng_zip_list_json).
+     * helper جدید off را همیشه ≤ cap-1 نگه می‌دارد. */
+    {
+        char b[16]; size_t o = 0;
+        o = onix_snfmt(b, sizeof(b), o, "abcdefghij");
+        CHK("snfmt basic append", o == 10 && !strcmp(b, "abcdefghij"));
+        o = onix_snfmt(b, sizeof(b), o, "0123456789ABCDEF");
+        CHK("snfmt saturates at cap-1", o == sizeof(b) - 1 && b[sizeof(b) - 1] == '\0'
+            && !strncmp(b, "abcdefghij01234", 15));
+        /* off فراتر از cap: clamp شود، چیزی بیرون از بافر نوشته نشود */
+        b[sizeof(b) - 1] = '\0';
+        o = onix_snfmt(b, sizeof(b), 9999, "XX");
+        CHK("snfmt off>cap clamped", o == sizeof(b) - 1 && b[sizeof(b) - 1] == '\0');
+        /* cap==1: فقط NUL */
+        char t[1]; t[0] = 'x';
+        CHK("snfmt cap=1 only NUL", onix_snfmt(t, 1, 0, "ab") == 0 && t[0] == '\0');
+        /* cap==0 / buf NULL: no-op ایمن */
+        CHK("snfmt cap=0 safe", onix_snfmt(b, 0, 0, "ab") == 0);
+        CHK("snfmt NULL buf safe", onix_snfmt(NULL, 16, 0, "ab") == 0);
     }
 
     printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);

@@ -27,13 +27,16 @@ static int g_shutdown_req = 0;
 
 static void settings_json(char *buf, size_t cap)
 {
-    char pe[80], le[300];
+    /* audit دور۱۰: sdk/drm هم escape شوند — قبلاً کوتیشن داخلشان JSON را می‌شکست */
+    char pe[80], le[300], se[128], de[128];
     onix_json_escape(g_settings.passcode, pe, sizeof(pe));
     onix_json_escape(g_settings.playgo_langs, le, sizeof(le));
+    onix_json_escape(g_settings.sdk, se, sizeof(se));
+    onix_json_escape(g_settings.drm, de, sizeof(de));
     snprintf(buf, cap,
         "{\"ok\":true,\"passcode\":\"%s\",\"chunks\":%d,\"playgo_langs\":\"%s\","
         "\"sdk\":\"%s\",\"drm\":\"%s\"}",
-        pe, g_settings.chunks, le, g_settings.sdk, g_settings.drm);
+        pe, g_settings.chunks, le, se, de);
 }
 
 /* --- آپلود بدنه‌ی خام: POST /api/fs/upload?path=/full/dst --- */
@@ -45,33 +48,46 @@ static void handle_upload(onix_req_t *req)
         onix_send_error(req, 403, "Upload path is outside writable user storage");
         return;
     }
-    FILE *f = fopen(path, "wb");
+    if (req->body_len < 0) {
+        onix_send_error(req, 413, "Upload body incomplete or too large");
+        return;
+    }
+    /* audit ایمنی: نوشتن اتمیک — اول فایل موقت کنار مقصد، بعد rename.
+     * قطع برق/پرشدن دیسک وسط آپلود هرگز فایل قبلی را خراب نمی‌کند. */
+    char tmp[4200];
+    {
+        static volatile int up_counter = 0;
+        int ctr = __sync_fetch_and_add(&up_counter, 1);
+        if (snprintf(tmp, sizeof(tmp), "%s.onix-up-%ld-%d.tmp", path,
+                     (long)getpid(), ctr) >= (int)sizeof(tmp)) {
+            onix_send_error(req, 500, "Upload path too long");
+            return;
+        }
+    }
+    FILE *f = fopen(tmp, "wb");
     if (!f) {
         char err[256];
         snprintf(err, sizeof(err), "Write error: %s (errno %d)", strerror(errno), errno);
         onix_send_error(req, 500, err);
         return;
     }
+    int bad = 0, be = 0;
     if (req->body && req->body_len &&
-        fwrite(req->body, 1, req->body_len, f) != req->body_len) {
-        int e = errno;
-        fclose(f);
+        fwrite(req->body, 1, req->body_len, f) != req->body_len) { bad = 1; be = errno; }
+    if (!bad && fflush(f) != 0) { bad = 1; be = errno; }
+    if (!bad && fsync(fileno(f)) != 0) { bad = 1; be = errno; }
+    if (fclose(f) != 0 && !bad) { bad = 1; be = errno; }
+    if (bad) {
+        remove(tmp);
         char err[256];
-        snprintf(err, sizeof(err), "Upload write failed: %s (errno %d)", strerror(e), e);
+        snprintf(err, sizeof(err), "Upload write failed: %s (errno %d)", strerror(be), be);
         onix_send_error(req, 500, err);
         return;
     }
-    if (fflush(f) != 0) {
-        int e = errno;
-        fclose(f);
+    if (rename(tmp, path) != 0) {
         char err[256];
-        snprintf(err, sizeof(err), "Upload flush failed: %s (errno %d)", strerror(e), e);
-        onix_send_error(req, 500, err);
-        return;
-    }
-    if (fclose(f) != 0) {
-        char err[256];
-        snprintf(err, sizeof(err), "Upload close failed: %s (errno %d)", strerror(errno), errno);
+        snprintf(err, sizeof(err), "Upload publish failed: %s (errno %d)", strerror(errno), errno);
+        remove(tmp);
         onix_send_error(req, 500, err);
         return;
     }
@@ -169,9 +185,44 @@ void onix_api_dispatch(onix_req_t *req)
 
     /* ---------- وضعیت موتور ---------- */
     if (!strcmp(req->path, "/api/status")) {
-        static char sbuf[65536];
+        static _Thread_local char sbuf[65536];
         onix_job_status_json(sbuf, sizeof(sbuf));
         onix_send_json(req, 200, sbuf);
+        return;
+    }
+
+    /* ---------- سیستم دیباگ: گزارش خودتشخیصی + دم لاگ خطا ---------- */
+    if (!strcmp(req->path, "/api/debug/report")) {
+        int n = onix_debug_write_report(NULL);
+        char esc[1200];
+        onix_json_escape(onix_debug_report_path(), esc, sizeof(esc));
+        snprintf(buf, sizeof(buf),
+                 "{\"ok\":%s,\"path\":\"%s\",\"bytes\":%d,\"errors\":%ld}",
+                 n >= 0 ? "true" : "false", esc, n, onix_debug_error_count_in_log());
+        onix_send_json(req, 200, buf);
+        return;
+    }
+    if (!strcmp(req->path, "/api/debug/log")) {
+        /* audit دور۷ (صداقت دم لاگ): برش ساکت ممنوع — اگر فایل از سقف بزرگ‌تر
+         * بود ابتدای پاسخ نشان صریح می‌آید تا خواننده بداند بخشی از لاگ را
+         * نمی‌بیند (قبلاً کاربر تصور می‌کرد کل لاگ را دیده است). */
+        char *lt = (char *)malloc(262144 + 160);
+        if (!lt) { onix_send_error(req, 500, "debug log: out of memory"); return; }
+        struct stat lst;
+        long presz = (stat(onix_debug_log_path(), &lst) == 0) ? (long)lst.st_size : -1;
+        int n = onix_debug_read_tail(lt + 160, 262144);
+        if (n < 0) n = 0;
+        if (presz > 262143) {
+            char marker[128];
+            int ml = snprintf(marker, sizeof(marker),
+                              "[... truncated: last %d of %ld bytes ...]\n", n, presz);
+            if (ml > 120) ml = 120;
+            memcpy(lt + 160 - ml, marker, (size_t)ml);
+            onix_send_bytes(req, 200, "text/plain; charset=utf-8", lt + 160 - ml, (size_t)(ml + n));
+        } else {
+            onix_send_bytes(req, 200, "text/plain; charset=utf-8", lt + 160, (size_t)n);
+        }
+        free(lt);
         return;
     }
 
@@ -231,7 +282,12 @@ void onix_api_dispatch(onix_req_t *req)
             if (onix_form_param(req->body, "lang", v, sizeof(v)) && v[0]) {
                 snprintf(g_settings.lang, sizeof(g_settings.lang), "%.7s", v);
                 g_settings.lang_chosen = 1;
-                onix_settings_save();
+                /* audit دور۹: قبلاً خطای ذخیره نادیده گرفته می‌شد و ok:true
+                 * دروغین برمی‌گشت (تغییر در ریستارت گم می‌شد) */
+                if (onix_settings_save() != 0) {
+                    onix_send_errc(req, 500, 90, "", "cannot save settings");
+                    return;
+                }
             }
             onix_send_json(req, 200, "{\"ok\":true}");
             return;
@@ -298,7 +354,7 @@ void onix_api_dispatch(onix_req_t *req)
     }
     if (!strcmp(req->path, "/api/fs/job")) {
         /* وضعیت زنده: عملیات فایل‌منیجر اولویت دارد، بعد batch، بعد job موتور */
-        static char jb[65536];
+        static _Thread_local char jb[65536];
         if (onix_fsjob_running()) {
             if (onix_fsjob_json(jb, sizeof(jb))) { onix_send_json(req, 200, jb); return; }
         }
@@ -308,7 +364,7 @@ void onix_api_dispatch(onix_req_t *req)
             return;
         }
         if (onix_job_running()) {
-            static char sj[65536];
+            static _Thread_local char sj[65536];
             onix_job_status_json(sj, sizeof(sj));
             onix_send_json(req, 200, sj);
             return;
@@ -401,9 +457,9 @@ void onix_api_dispatch(onix_req_t *req)
             }
             if (nids > 0) {
                 size_t o = 0;
-                o += (size_t)snprintf(buf + o, sizeof(buf) - o, "{\"ok\":true,\"queued\":%d,\"ids\":[", nids);
+                o = onix_snfmt(buf, sizeof(buf), o, "{\"ok\":true,\"queued\":%d,\"ids\":[", nids);
                 for (int i = 0; i < nids; i++)
-                    o += (size_t)snprintf(buf + o, sizeof(buf) - o, "%s%d", i ? "," : "", ids[i]);
+                    o = onix_snfmt(buf, sizeof(buf), o, "%s%d", i ? "," : "", ids[i]);
                 snprintf(buf + o, sizeof(buf) - o, "]}");
                 onix_send_json(req, 200, buf);
             } else onix_send_error(req, 500, "install queue full");
@@ -422,7 +478,7 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/fs/installs")) {
-        static char ibuf[65536];
+        static _Thread_local char ibuf[65536];
         onix_installs_json(ibuf, sizeof(ibuf));
         onix_send_json(req, 200, ibuf);
         return;
@@ -488,7 +544,7 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/resumeinfo")) {
-        static char rb[131072];
+        static _Thread_local char rb[131072];
         char source[2048] = "", kind[32] = "";
         onix_qparam(req->query, "source", source, sizeof(source));
         if (!source[0]) onix_qparam(req->query, "path", source, sizeof(source));
@@ -500,7 +556,7 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/resumelatest")) {
-        static char rb[131072];
+        static _Thread_local char rb[131072];
         char kind[32] = "";
         onix_qparam(req->query, "kind", kind, sizeof(kind));
         if (!kind[0]) onix_form_param(req->body, "kind", kind, sizeof(kind));

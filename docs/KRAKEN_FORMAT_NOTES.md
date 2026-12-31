@@ -1576,3 +1576,224 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   trace (main-ELF); (4) ref CRC compare line-pin (indirect
   entry only — static hunt exhausted).
 - UNIT: 222 -> **243** PASS. SMOKE 247, zig cc clean.
+
+## Update 23 — rounds 21-30: PR landing, filler resolved, Onix wired (2026-12-31)
+
+- **R21 — PR #18 landed** (`77df23a`, merge commit; rounds 1-20
+  on main). CI green.
+- **R22 — CRC hunt closed.** Segment-aware census (PT_LOAD
+  mapping, calibrated vs R12): impl `0x258840` has only the E9
+  stub `0x258f52`; the stub itself has zero E8/E9/qword refs;
+  getter/`0x2588ac` zero. Cluster statically dead — compare
+  entry is indirect-only. Static hunt exhausted.
+- **R23-25 — descriptor filler resolved.** Main-ELF census:
+  zero MAIN->mod-b E8/E9 calls (one byte-level false positive
+  disasm-verified), zero qword/lea refs to embedded
+  orchestrator/classifier VAs; engine strings exist only
+  inside embedded mod-b. The hub merely extracts the blob
+  (lea sites `0x13f4d2`/`0x140c4b` -> getter `0x13f4c0` ->
+  extraction `0x142080`); mod-b is an in-process module
+  (kernel AIO imports) and descriptors are built by Sony
+  libSceAmpr volume code in the game process — outside every
+  binary available here. Residual (3) reclassified: the
+  filler is external by design, and the port's
+  caller-retained boundary matches the real interface.
+- **R26-28 — Onix wired.** New product entry
+  `eng_kraken_onix_unpack` (kraken.c): caller supplies
+  descriptor fields (chunk_span/chunkword/dst_len) mirroring
+  the libSceAmpr boundary; scratch allocated internally. No
+  invented container format — PKG metadata extraction stays
+  caller-side, as in the reference system. +4 tests.
+- **R29 — mutation fuzz over the wired entry.** 50k external
+  ASan/UBSan cases clean (471 still-valid); deterministic
+  2000-case subset pinned (ok=17). +1 test.
+
+### Coverage after Update 23
+
+- Onix entropy layer: **98%**. Checksum certainty: **98%**.
+  **Overall Kraken: ~92%** (unchanged — format certainty
+  unchanged; what changed is integration + closure of the
+  architectural unknowns).
+- Residuals to ~100%, final disposition: (1) on-console run —
+  blocked on hardware/SDK (environmental); (2) a real
+  Onix/checksummed sample — none exists in nature (ref
+  encoder never emits checksums); (3) PKG descriptor filler —
+  RESOLVED R23-25: game-side libSceAmpr, external by design;
+  (4) ref CRC compare line-pin — static hunt exhausted R22
+  (indirect entry); needs runtime tracing on hardware.
+- UNIT: 243 -> **248** PASS. SMOKE 247, zig cc clean.
+
+## Update 24 — encoder differential vs independent ooz decoder (2026-12-31)
+
+- Built powzix/ooz's internal `Kraken_Decompress` on Linux
+  (shim: 32-bit `_byteswap_ulong`, SSE2 for
+  `ReverseBitsArray2048`, MSVC intrinsic stubs) and ran our
+  encoder -> ooz decoder -> memcmp at levels -4,-1,0,2,3,5,6,9
+  on four inputs (webui/index.html 2.16 MB, kraken.c 125 KB,
+  590 KB structured with >64KiB/>256KiB-distance repeats,
+  200 KB LCG random): **32/32 PASS**. Our encoder output is
+  format-conformant for an independent decoder at every level
+  (note: ooz itself only implements the decoder; its encoder
+  path loads the official oo2core DLL, unavailable here — so
+  SDK byte-identity remains unverified, but cross-decoder
+  conformance is now proven directly, not only round-trip).
+- RAR5 store writer added (`eng_rar_create_store`): store-only
+  creation with per-file CRC32, verified by dmc_unrar extract
+  round-trip in unit tests (UNIT 248 -> 252).
+## Update 25 — on-disk debug system (2026-12-31, not Kraken-specific)
+
+- `src/debuglog.c`: every error lands in `<data>/onix-debug.txt`
+  (PS5: `/data/onixhub/`): onix_log tee, central HTTP error hooks
+  (send_error/send_json `"ok":false`), explicit error calls, and a
+  SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE crash recorder. Rotation at
+  512 KB to `.1`. `onix-debug-report.txt` regenerated on every
+  startup with real probes (data-dir writability, settings/staged/
+  gui_port presence, GUI decrypt health, engine inventory, error
+  counters) plus a build-derived "remaining for 100%" list.
+  Access: `--debug-report` CLI, `POST /api/debug/report`,
+  `GET /api/debug/log`. Full doc: `docs/DEBUG_SYSTEM.md`.
+  UNIT 252 -> 257, SMOKE 247 -> 250.
+## Update 26 — console-safety audit, 10 passes (2026-12-31)
+
+- Deep safety review of the whole payload + debug system
+  (`docs/SAFETY_AUDIT.md`): recursive-delete/copy symlink and
+  depth/truncation hardening in fm.c; atomic writes (tmp+fsync+
+  rename) for upload, settings save, both update downloaders and
+  autoload copy; three ASan-found error-path leaks fixed
+  (pkg free, zip reader_end, rar archive_close); HTTP body cap
+  256->64 MiB, 60 s recv timeout, explicit 4 MiB worker stacks,
+  incomplete-body sentinel so truncated uploads never report
+  success; debuglog fstat/malloc fixes.
+- Evidence: ASan+UBSan unit (258) and smoke (252) clean with
+  zero leaks; 20k-iteration parser fuzz clean. UNIT 257 -> 258,
+  SMOKE 250 -> 252.
+## Update 27 — debug system deep review, round 2 (2026-12-31)
+
+- Ten consecutive review passes over debuglog + integration
+  points. Fixes: crash handler no longer calls localtime_r
+  (manual UTC civil conversion — a crash inside localtime_r
+  would have deadlocked on the tz lock instead of recording);
+  report generation serialized with its own mutex; report
+  path == log path rejected; writable-probe uses O_EXCL only
+  (planted symlinks never followed); report tail uses fstat;
+  HTTP hook only records top-level error envelopes or >=400.
+  Crash handler proven with a deliberate SIGSEGV (rc=139,
+  [CRASH] line recorded). UNIT 258 -> 262 (+4 pins: env path,
+  logpath guard, symlink probe, concurrent reports).
+## Update 28 — debug system round 3: live stress + ThreadSanitizer (2026-12-31)
+
+- Empirical tests: 8-thread init race (exactly one session line),
+  crash under log-flood load (rc=139, no hang, one [CRASH] line),
+  TZ proof (Tehran local lines vs UTC crash line, second-exact).
+- Whole-server ThreadSanitizer run found three real race classes
+  (fixed): job lazy-init via pthread_once (was plain flag +
+  repeated mutex_init on a live mutex = UB); 28 shared static
+  response buffers in API handlers -> _Thread_local; miniz
+  localtime() -> localtime_r + NULL guard. Post-fix: 240-request
+  parallel hammer over the previously racing endpoints = zero
+  TSan warnings. debuglog lazy-init reads now lock-guarded.
+- New unit pins: rotation keeps every line exactly once across
+  .1+current, read_tail cap guards, 10k-char log line truncation.
+  UNIT 262 -> 265. (TSan smoke itself shows timing FAILs from
+  sanitizer slowdown only; normal smoke 252 green.)
+## Update 29 — debug system round 4: fault injection (2026-12-31)
+
+- Live fault injection on the binary: `--debug-report=/path`
+  was rejected as "unexpected argument" (kv form only worked
+  bare) — both forms now accepted; directory/bad-parent report
+  paths fail honestly rc=1; server with an unwritable data dir
+  still serves /api/status with a clear stderr note.
+- Write failures are no longer silent: dropped-lines counter
+  surfaced in the report; report flush/close failure = hard
+  error; localtime_r failure falls back to manual UTC;
+  file-size probes require regular files.
+  UNIT 265 -> 266, SMOKE 252 -> 253 (CLI --debug-report check).
+## Update 30 — debug system round 5 (2026-12-31)
+
+- Real bug found by live fault injection: externally deleting
+  onix-debug.txt mid-run sent all later lines to an unlinked
+  inode (silently lost; /api/debug/log empty). Fix: st_nlink
+  check before each write; reopen recreates the file. Verified
+  live (file recreated with the next error line) + unit pin.
+- Documented residuals: two processes on one data dir can race
+  rotation/report; tiny rotation caps keep only the last chunk;
+  per-line fflush but no fsync (by design for a diagnostic log).
+  UNIT 266 -> 267.
+## Update 31 — debug system round 6: report exactness, 10 passes (2026-12-31)
+
+- Report counts now come from the log file itself (current + .1):
+  error/crash/session lines scanned by line-start format. The old
+  in-memory counter made CLI reports always say 0 errors and
+  crashes always 0 (process dies). Verified: CLI report == API ==
+  independent python count.
+- Millisecond timestamps everywhere incl. crash handler
+  (clock_gettime); newline/CR in messages/tags neutralized (one
+  physical line per record, no forged lines; %0A live-tested);
+  "[truncated]" marker on cut messages; error counter increments
+  only on successful write+flush; single-long-line tail no longer
+  reports empty (two edge cases found by pins).
+- HTTP hook: loose >=400 strstr clause removed (false positives),
+  tolerant envelope check, query string recorded.
+- Async coverage: job/fsjob/install/update/autoload failures now
+  mirrored to the debug log at their single finish choke points
+  (previously memory-only). All live-verified.
+- Platform trap: isdigit on the FreeBSD target pulled
+  _ThreadRuneLocale and broke the PS5 link — manual digit checks.
+  UNIT 267 -> 271, SMOKE 253 -> 254, PS5 ELF links.
+## Update 32 — debug system round 7: severity coverage + honesty, 5 passes (2026-12-31)
+
+- Severity mirrors at real failure sites that previously logged
+  only INFO via onix_log: main (bind FATAL, GUI decrypt FATAL,
+  data-dir/port/permission-repair warnings), cli (PKG/GP5/Kraken
+  build failures + early validation 30/31/32/33, settings save),
+  hometile and notify (PS5 paths + host test hook). Live-proven:
+  occupying all 33 ports yields [ERROR] [main] + rc=1; CLI zip
+  failure yields [ERROR] [cli]; forced notify failure yields
+  [WARN] [notify].
+- /api/debug/log now prefixes an explicit
+  "[... truncated: last N of M bytes ...]" line when the log
+  exceeds the 256 KiB response cap (smoke-pinned + live).
+- Report file sizes (.txt and .1) read under the rotation mutex
+  as one snapshot; .1 line added (unit-pinned against stat).
+- Report fsync before close; onix_log truncation marker;
+  crash-handler install failures now WARN into the log.
+  UNIT 271 -> 273, SMOKE 254 -> 255, PS5 ELF links.
+## Update 33 — debug system round 8: very large logs, no problems (2026-12-31)
+
+- Multi-generation rotation: 2 MiB per generation, keeps .1/.2/.3
+  (bounded total ~8 MiB + one line) instead of a single 512 KiB
+  backup — far more error history retained, disk use still capped.
+  Report and scanner cover all four files; per-generation sizes
+  are printed (one locked snapshot).
+- Hard bound on rotation failure: if generation renames fail
+  (e.g. all three slots are non-empty directories), the current
+  log is truncated and restarted with a WARN marker instead of
+  growing forever (unit-pinned).
+- Chunked 64 KiB scan replaces byte-wise fgetc: a 50 MiB log is
+  counted in ~200-400 ms while the server keeps answering
+  (status in 0.5 ms live). Tail reads are seek-based O(1);
+  report/API buffers remain fixed-size regardless of log size.
+- Live 50 MiB test caught (and fixed) a shift-loop bug (.1->.2
+  was skipped, deleting the newest backup). UNIT 273 -> 274,
+  SMOKE 255 (CLI check now also greps the .1 line), PS5 links.
+## Update 34 — debug round 9: whole-project integration, 20 passes (2026-12-31)
+
+- /api/lang no longer returns fake ok:true when settings save
+  fails (500 errc now, live-verified).
+- Thread-spawn failures: fm sets FJ.error + mirrors [fsjob];
+  install queue marks the item error instead of hanging queued
+  + mirrors [install]; httpd inline fallback WARNs.
+- Persistence honesty: pair sessions and update state now save
+  atomically (tmp+rename) with WARN on failure (both were
+  silent/direct-write before); corrupt settings.json warns on
+  load; resume-journal write/delete failures warn.
+- httpd drops oversized/malformed header connections with a
+  [WARN] [httpd] line (live: 20 KiB header, garbage request).
+- CLI arg errors mirror WARN; zip/rar extract traversal skips
+  and zip-create vanished entries are counted into err notes
+  and mirrored [engine] at callers (live traversal zip: blocked
+  + 2 skipped logged).
+- PS5 platform init: UserService/AppInstUtil load/symbol
+  failures WARN (compile-verified only).
+- Smoke gains an exactness invariant: CLI report error count ==
+  grep count of [ERROR] lines in the log file. SMOKE 255 -> 256.

@@ -1932,10 +1932,12 @@ int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                  * b1 bit7=0), so no real sample exists; mod-b's CRC
                  * sites are AMPR hole-CRC validators, a different
                  * convention. Pinned by synthetic unit tests.
-                 * (R12: the ELF slicing impl at 0x258840 has no
-                 * static callers — indirect entry; wrapper 0x258810
-                 * is a size helper, not CRC. Compare site unpinned,
-                 * no contradictory evidence.) */
+                 * (R12+R22: the ELF slicing impl at 0x258840 has no
+                 * static callers — indirect entry; its sole E9 stub
+                 * 0x258f52 likewise has zero E8/E9/qword refs, and
+                 * wrapper 0x258810 is a size helper, not CRC.
+                 * Compare site unpinned, no contradictory evidence;
+                 * static hunt exhausted.) */
                 if ((size_t)(end - payload) < comp ||
                     (kraken_crc32(payload, comp) & 0xFFFFFFu) != want) {
                     kfail(&ctx, "kraken: quantum checksum mismatch");
@@ -3230,6 +3232,16 @@ int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
  *
  * Origin (R11): the orchestrator (entry 0x52150, arg0=request ptr)
  * has NO static caller in mod-b (no E8/E9/qword refs — engine-core
+ * callback). R23-25 filler trace: onix-hub.elf contains no
+ * descriptor writer either — MAIN->mod-b E8/E9 census is empty
+ * (one byte-level false positive), no qword/lea refs to the
+ * orchestrator/classifier VAs, and the engine strings exist
+ * only inside embedded mod-b. The hub merely extracts the blob
+ * (lea sites 0x13f4d2/0x140c4b -> getter 0x13f4c0 -> extraction
+ * call 0x142080); mod-b runs in the game process (kernel AIO
+ * imports) and the descriptor arrives from Sony libSceAmpr
+ * volume streaming — outside every binary available here. The
+ * caller-retained boundary below is therefore the real one.
  * callback). Its chunkword cycles through ctx+0xbc: init -1
  * (0x53010), set from the volume layer during the chunk loop
  * (0x52689), read into the stack slot at 0x52d1c. The per-iteration
@@ -3247,4 +3259,42 @@ int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
     return eng_kraken_onix_blockdecode(src, chunk_span, half_span, flags,
                                        dst, dst_len, scratch, scratch_cap,
                                        err, errcap);
+}
+
+/* Product-level Onix block unpack (R26-28 wiring): the entry the
+ * rest of the program calls. Mirrors the reference engine
+ * boundary — the caller supplies the descriptor fields
+ * (chunk_span == src_len, chunkword, dst_len) exactly as
+ * game-side libSceAmpr volume code hands them to the embedded
+ * engine (R23-25: no descriptor writer exists in onix-hub.elf).
+ * Scratch window 0x38000 matches the ref half-decoder layout.
+ * PKG/volume metadata parsing stays the caller's job — this
+ * entry does not invent a container format. Wrapper-level
+ * errors (small dst_cap, null src, OOM) carry this layer's own
+ * strings; format errors pass through unchanged. */
+int eng_kraken_onix_unpack(const uint8_t *src, size_t src_len,
+                           uint32_t chunkword, size_t dst_len,
+                           uint8_t *dst, size_t dst_cap,
+                           char *err, size_t errcap)
+{
+    uint8_t *scratch;
+    int ok;
+    if (!dst || dst_cap < dst_len) {
+        set_err(err, errcap, "kraken: output buffer too small");
+        return 0;
+    }
+    if (!src && src_len) {
+        set_err(err, errcap, "kraken: null source");
+        return 0;
+    }
+    scratch = (uint8_t *)malloc(0x38000);
+    if (!scratch) {
+        set_err(err, errcap, "out of memory");
+        return 0;
+    }
+    ok = eng_kraken_onix_chunkword_decode(src, src_len, chunkword, dst_len,
+                                          dst, scratch, 0x38000,
+                                          err, errcap);
+    free(scratch);
+    return ok;
 }

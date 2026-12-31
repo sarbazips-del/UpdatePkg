@@ -13,6 +13,7 @@
  * و در اجرا رمزگشایی می‌شوند (نگاه کنید به obf_decode_str).
  */
 #include "onix.h"
+#include <errno.h>   /* audit دور۹ */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -80,14 +81,26 @@ void onix_pair_init(void)
 
 static void sessions_save(void)
 {
-    char path[1024];
+    /* audit دور۹: اتمیک (tmp+rename) + شکست با WARN ثبت می‌شود — قبلاً قطع
+     * وسط نوشتن نشست‌ها را بی‌صدا خراب/گم می‌کرد. */
+    char path[1024], tmp[1100];
     onix_data_path(path, sizeof(path), "pair_sessions.txt");
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-    for (int i = 0; i < g_pair.count; i++)
-        fprintf(f, "%s|%s|%s|%ld\n", g_pair.dev[i].token, g_pair.dev[i].ip,
-                g_pair.dev[i].name, g_pair.dev[i].since);
-    fclose(f);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) {
+        onix_debug_write("WARN", "pair", "cannot save pair sessions to %s (errno %d)", tmp, errno);
+        return;
+    }
+    int ok = 1;
+    for (int i = 0; i < g_pair.count && ok; i++)
+        ok = fprintf(f, "%s|%s|%s|%ld\n", g_pair.dev[i].token, g_pair.dev[i].ip,
+                     g_pair.dev[i].name, g_pair.dev[i].since) >= 0;
+    if (ok && fflush(f) != 0) ok = 0;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok || rename(tmp, path) != 0) {
+        remove(tmp);
+        onix_debug_write("WARN", "pair", "cannot save pair sessions to %s (errno %d)", path, errno);
+    }
 }
 
 static int pair_notify_code_locked(void)

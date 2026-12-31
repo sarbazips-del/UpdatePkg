@@ -78,6 +78,7 @@ int onix_platform_install_home_tile(int port)
 
     if (onix_mkdirs(sys_dir) != 0) {
         onix_log("Home tile: cannot create %s", sys_dir);
+        onix_debug_error("hometile", "Home tile: cannot create %s", sys_dir);
         return -1;
     }
     const size_t icon_size = (size_t)(onix_home_icon_end - onix_home_icon);
@@ -88,6 +89,7 @@ int onix_platform_install_home_tile(int port)
         if (write_atomic(param_path, param, (size_t)plen) != 0 ||
             write_atomic(icon_path, onix_home_icon, icon_size) != 0) {
             onix_log("Home tile: failed to write app metadata or icon");
+            onix_debug_error("hometile", "Home tile: failed to write app metadata or icon");
             return -1;
         }
     } else if (file_matches(marker, "ok", 2)) {
@@ -98,6 +100,7 @@ int onix_platform_install_home_tile(int port)
     int rc = sceAppInstUtilInitialize();
     if (rc != 0) {
         onix_log("Home tile: AppInstUtil initialize failed (0x%08x)", (unsigned)rc);
+        onix_debug_error("hometile", "Home tile: AppInstUtil initialize failed (0x%08x)", (unsigned)rc);
         return -1;
     }
     /* Same Shell refresh fallback used by PS5 Payload Manager's installer.
@@ -105,10 +108,13 @@ int onix_platform_install_home_tile(int port)
     rc = sceAppInstUtilAppInstallAll(NULL);
     if (rc != 0) {
         onix_log("Home tile: AppInstallAll failed (0x%08x)", (unsigned)rc);
+        onix_debug_error("hometile", "Home tile: AppInstallAll failed (0x%08x)", (unsigned)rc);
         return -1;
     }
-    if (write_atomic(marker, "ok", 2) != 0)
+    if (write_atomic(marker, "ok", 2) != 0) {
         onix_log("Home tile: registered, but could not write install marker");
+        onix_debug_write("WARN", "hometile", "Home tile: registered, but could not write install marker");
+    }
     onix_log("Home tile ready: http://127.0.0.1:%d/", port);
     onix_notify("Onix Hub: Home Screen shortcut ready");
     return 0;

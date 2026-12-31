@@ -36,6 +36,7 @@ static iq_t IQ = { PTHREAD_MUTEX_INITIALIZER, {{0, "", "", 0, "", ""}}, 0, 1, 0 
 
 static void *iq_worker(void *arg);
 static int iq_ensure_worker(void);
+static iq_item *iq_find_by_id(int id);   /* audit دور۹: اعلان جلو برای مسیر خطای spawn در enqueue */
 
 int onix_install_enqueue(const char *path)
 {
@@ -59,7 +60,20 @@ int onix_install_enqueue(const char *path)
     int need_worker = !IQ.running;
     if (need_worker) IQ.running = 1;
     pthread_mutex_unlock(&IQ.mx);
-    if (need_worker) iq_ensure_worker();
+    if (need_worker && iq_ensure_worker() != 0) {
+        /* audit دور۹: spawn شکست خورد — مورد روی «queued» آویزان نماند؛ خطای
+         * صادقانه در وضعیتش بنشیند (GUI می‌بیند) و روی دیسک هم ثبت شود. */
+        pthread_mutex_lock(&IQ.mx);
+        iq_item *it2 = iq_find_by_id(id);
+        if (it2) {
+            snprintf(it2->state, sizeof(it2->state), "error");
+            it2->error_code = 90;
+            snprintf(it2->error_arg, sizeof(it2->error_arg), "%s", "cannot start install worker");
+            snprintf(it2->detail, sizeof(it2->detail), "%s", "cannot start install worker");
+        }
+        pthread_mutex_unlock(&IQ.mx);
+        onix_debug_error("install", "cannot start install worker for %s", path);
+    }
     return id;
 }
 
@@ -124,6 +138,9 @@ static void *iq_worker(void *arg)
             }
         }
         pthread_mutex_unlock(&IQ.mx);
+        /* audit دور۶ (دقت پوشش): شکست نصب async هم روی دیسک ثبت می‌شود. */
+        if (!ok)
+            onix_debug_error("install", "install failed for %s: %s", path, err[0] ? err : "install failed");
     }
 }
 
@@ -145,20 +162,20 @@ int onix_installs_json(char *out, size_t cap)
 {
     pthread_mutex_lock(&IQ.mx);
     size_t o = 0;
-    o += (size_t)snprintf(out + o, cap - o, "{\"ok\":true,\"tasks\":[");
+    o = onix_snfmt(out, cap, o, "{\"ok\":true,\"tasks\":[");
     for (int i = 0; i < IQ.n; i++) {
         iq_item *it = &IQ.items[i];
         char pe[4300], ae[600], de[1300];
         onix_json_escape(it->path, pe, sizeof(pe));
         onix_json_escape(it->error_arg, ae, sizeof(ae));
         onix_json_escape(it->detail, de, sizeof(de));
-        o += (size_t)snprintf(out + o, cap - o,
+        o = onix_snfmt(out, cap, o,
             "%s{\"id\":%d,\"state\":\"%s\",\"path\":\"%s\","
             "\"error_code\":%d,\"error_arg\":\"%s\",\"detail\":\"%s\"}",
             i ? "," : "", it->id, it->state, pe, it->error_code, ae, de);
         if (o >= cap - 256) break;
     }
-    o += (size_t)snprintf(out + o, cap - o, "]}");
+    o = onix_snfmt(out, cap, o, "]}");
     pthread_mutex_unlock(&IQ.mx);
     return 1;
 }

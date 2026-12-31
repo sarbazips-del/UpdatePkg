@@ -510,21 +510,21 @@ int onix_api_extra(onix_req_t *req)
         /* dlc: اسکن واقعی زیردایرکتوری‌های DLC (job.c) برای پوشه‌های بازی؛
          * برای PKG/پک آرایه‌ی خالی (DLC داخل بازی است، نه کنار آن) */
         {
-            static char dlcbuf[8192];
+            static _Thread_local char dlcbuf[8192];
             dlcbuf[0] = 0;
             int appended = 0;
             if (S_ISDIR(st.st_mode)) {
-                static char dpaths[16][2048], dids[16][160];
-                static int ddatas[16];
+                static _Thread_local char dpaths[16][2048], dids[16][160];
+                static _Thread_local int ddatas[16];
                 int nd = onix_dlc_list(path, dpaths, dids, ddatas, 16);
                 if (nd > 0) {
                     size_t doff = 0;
-                    doff += (size_t)snprintf(dlcbuf + doff, sizeof(dlcbuf) - doff, ",\"dlc\":[");
+                    doff = onix_snfmt(dlcbuf, sizeof(dlcbuf), doff, ",\"dlc\":[");
                     for (int i = 0; i < nd; i++) {
                         char ie[400], pe2[4300];
                         onix_json_escape(dids[i], ie, sizeof(ie));
                         onix_json_escape(dpaths[i], pe2, sizeof(pe2));
-                        doff += (size_t)snprintf(dlcbuf + doff, sizeof(dlcbuf) - doff,
+                        doff = onix_snfmt(dlcbuf, sizeof(dlcbuf), doff,
                             "%s{\"id\":\"%s\",\"data\":%s,\"path\":\"%s\"}",
                             i ? "," : "", ie, ddatas[i] ? "true" : "false", pe2);
                         if (doff >= sizeof(dlcbuf) - 64) break;
@@ -539,7 +539,7 @@ int onix_api_extra(onix_req_t *req)
                 snprintf(extra + strlen(extra), sizeof(extra) - strlen(extra), ",\"dlc\":[]");
             }
         }
-        static char jb[32768];
+        static _Thread_local char jb[32768];
         snprintf(jb, sizeof(jb),
                  "{\"ok\":true,\"title\":\"%s\",\"kind\":\"%s\",\"size\":%llu,"
                  "\"archive\":%s,\"arcBytes\":%llu,\"files\":%llu%s}",
@@ -568,9 +568,9 @@ int onix_api_extra(onix_req_t *req)
         char base[2048] = "";
         onix_qparam(req->query, "path", base, sizeof(base));
         if (!base[0]) snprintf(base, sizeof(base), "%s", onix_data_dir());
-        static char sb[16384];
+        static _Thread_local char sb[16384];
         size_t o = 0;
-        o += (size_t)snprintf(sb + o, sizeof(sb) - o, "{\"ok\":true,\"parts\":[");
+        o = onix_snfmt(sb, sizeof(sb), o, "{\"ok\":true,\"parts\":[");
         int nparts = 0, truncated = 0, first = 1;
         DIR *d = opendir(base);
         if (d) {
@@ -587,7 +587,7 @@ int onix_api_extra(onix_req_t *req)
                 if (stat(sub, &st) != 0) continue;
                 char ne[600];
                 onix_json_escape(e->d_name, ne, sizeof(ne));
-                o += (size_t)snprintf(sb + o, sizeof(sb) - o, "%s{\"name\":\"%s\",\"dir\":%s,\"size\":%llu}",
+                o = onix_snfmt(sb, sizeof(sb), o, "%s{\"name\":\"%s\",\"dir\":%s,\"size\":%llu}",
                     first ? "" : ",", ne, S_ISDIR(st.st_mode) ? "true" : "false",
                     (unsigned long long)(S_ISDIR(st.st_mode) ? 0 : st.st_size));
                 first = 0;

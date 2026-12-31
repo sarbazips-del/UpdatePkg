@@ -141,16 +141,16 @@ typedef struct {
 } job_t;
 
 static job_t J;
-/* راه‌اندازی تنبل (pthread_mutex/cond روی هواست پُتندشل): بار اول lock گرفتن مقداردهی می‌کند */
-#define JOB_INIT() do { \
-    static int job_inited = 0; \
-    if (!job_inited) { \
-        pthread_mutex_init(&J.mx, NULL); \
-        pthread_cond_init(&J.cv, NULL); \
-        snprintf(J.state, sizeof(J.state), "idle"); \
-        job_inited = 1; \
-    } \
-} while (0)
+/* راه‌اندازی تنبل امن (TSan: پرچم int ساده race داشت و mutex زنده
+ * دوباره-init می‌شد = UB) — pthread_once دقیقاً یک بار اجرا می‌شود. */
+static void job_init_once(void)
+{
+    pthread_mutex_init(&J.mx, NULL);
+    pthread_cond_init(&J.cv, NULL);
+    snprintf(J.state, sizeof(J.state), "idle");
+}
+static pthread_once_t job_once = PTHREAD_ONCE_INIT;
+#define JOB_INIT() pthread_once(&job_once, job_init_once)
 
 /* ---------------- ژورنال resume ---------------- */
 
@@ -193,7 +193,10 @@ static void journal_write(const char *reskind, const char *source, const char *d
     onix_json_escape(name ? name : "", sn, sizeof(sn));
     onix_json_escape(source ? source : "", ss, sizeof(ss));
     FILE *f = fopen(path, "wb");
-    if (!f) return;
+    if (!f) {
+        onix_debug_write("WARN", "journal", "cannot write resume journal %s (errno %d)", path, errno);
+        return;
+    }
     fprintf(f,
         "{\"kind\":\"%s\",\"source\":\"%s\",\"out\":\"%s\",\"name\":\"%s\",\"t\":%ld,\"body\":\"%s\"}",
         reskind, ss, so, sn, (long)time(NULL), se);
@@ -204,7 +207,9 @@ static void journal_delete(const char *reskind, const char *source)
 {
     char path[2200];
     journal_path(reskind, source, path, sizeof(path));
-    unlink(path);
+    /* audit دور۹: ژورنالِ جاافتاده یعنی پیشنهاد resume اشتباه — حذف ناموفق ثبت شود */
+    if (unlink(path) != 0 && errno != ENOENT)
+        onix_debug_write("WARN", "journal", "cannot delete resume journal %s (errno %d)", path, errno);
 }
 
 /* خواندن کل فایل (سقف 1MiB) — NULL در خطا */
@@ -385,6 +390,11 @@ void onix_job_finish(int ok, const char *result, const char *pkg, int error_code
     pthread_cond_broadcast(&J.cv);
     pthread_mutex_unlock(&J.mx);
 
+    /* audit دور۶ (دقت پوشش): شکست jobهای async (build/extract/convert)
+     * قبلاً فقط در وضعیت حافظه‌ای job بود — روی دیسک هم ثبت شود. */
+    if (!ok)
+        onix_debug_error("job", "job failed (src=%s): %s", src_copy, result ? result : "failed");
+
     if (ok && had_journal && reskind[0])
         journal_delete(reskind, src_copy);
 }
@@ -476,14 +486,14 @@ int onix_job_status_json(char *out, size_t cap)
     onix_json_escape(J.lc_dst, lc_dst, sizeof(lc_dst));
     size_t o = 0;
     logs[0] = 0;
-    o += (size_t)snprintf(logs + o, sizeof(logs) - o, "[");
+    o = onix_snfmt(logs, sizeof(logs), o, "[");
     for (int i = 0; i < J.nlog; i++) {
         char le[JOB_LOG_LEN * 2 + 16];
         onix_json_escape(J.log_lines[i], le, sizeof(le));
-        o += (size_t)snprintf(logs + o, sizeof(logs) - o, "%s\"%s\"", i ? "," : "", le);
+        o = onix_snfmt(logs, sizeof(logs), o, "%s\"%s\"", i ? "," : "", le);
         if (o >= sizeof(logs) - 32) break;
     }
-    o += (size_t)snprintf(logs + o, sizeof(logs) - o, "]");
+    o = onix_snfmt(logs, sizeof(logs), o, "]");
     char lc[16000] = "null";
     if (J.lc_seq)
         snprintf(lc, sizeof(lc),

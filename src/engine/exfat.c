@@ -800,11 +800,12 @@ int eng_exfat_list_json(const char *img_path, const char *inner_dir, char *buf, 
     parse_dir(dbuf, dlen, &ents, &cnt);
     free(dbuf);
     size_t o = 0;
-    o += (size_t)snprintf(buf + o, cap - o, "{\"ok\":true,\"entries\":[");
-    for (int i = 0; i < cnt && o + 600 < cap; i++) {
+    o = onix_snfmt(buf, cap, o, "{\"ok\":true,\"entries\":[");
+    int i;
+    for (i = 0; i < cnt && o + 600 < cap; i++) {
         char ne[600];
         onix_json_escape(ents[i].name, ne, sizeof(ne));
-        o += (size_t)snprintf(buf + o, cap - o,
+        o = onix_snfmt(buf, cap, o,
             "%s{\"n\":\"%s\",\"d\":%s,\"s\":%llu,\"t\":0,\"m\":493}",
             i ? "," : "", ne,
             ents[i].is_dir ? "true" : "false",
@@ -812,7 +813,8 @@ int eng_exfat_list_json(const char *img_path, const char *inner_dir, char *buf, 
     }
     free(ents);
     fclose(r.f);
-    snprintf(buf + o, cap - o, "]}");
+    if (i < cnt) snprintf(buf + o, cap - o, "],\"truncated\":true}");
+    else snprintf(buf + o, cap - o, "]}");
     return 1;
 }
 

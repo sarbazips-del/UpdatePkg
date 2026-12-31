@@ -51,6 +51,8 @@ int eng_rar_list_json(const char *path, char *buf, size_t cap);
 int eng_rar_extract(const char *rar_path, const char *dst_dir, char *err, size_t errcap);
 int eng_rar_extract_cb(const char *rar_path, const char *dst_dir, eng_progress_cb cb, void *u,
                        char *err, size_t errcap);
+int eng_rar_create_store(const char *src_dir, const char *rar_path,
+                         char *err, size_t errcap);  /* RAR5 store-only create */
 
 /* ---------- exfat.c ---------- */
 int eng_exfat_build(const char *src_dir, const char *img_path, const char *label,
@@ -297,14 +299,31 @@ uint64_t eng_ampr_path_hash(const char *path, int fold_backslash);
  * & 0x1F immediately before calling the classifier, with
  * chunk_span and dst_len carried in the chunk descriptor (dst_len
  * is 0x40000 when descriptor byte+0x13 bit4 is set, else the
- * descriptor dword at +0x0c — that selection stays the caller's).
+ * descriptor dword at +0x0c — that selection stays the caller's;
+ * R23-25: the filler is game-side libSceAmpr volume code (the hub
+ * only extracts the embedded module; no descriptor writer exists
+ * in onix-hub.elf — see kraken.c chunkword entry).).
  * This entry mirrors the derivation exactly and forwards to
- * eng_kraken_onix_blockdecode. Status (R19): engine-level only,
- * no product caller yet (see blockdecode note). */
+ * eng_kraken_onix_blockdecode. Status: engine-level entry;
+ * product wiring via eng_kraken_onix_unpack (kraken.c, R26). */
 int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
                                      uint32_t chunkword, size_t dst_len,
                                      uint8_t *dst,
                                      uint8_t *scratch, size_t scratch_cap,
                                      char *err, size_t errcap);
+
+/* Onix Kraken — product-level block unpack (R26-28 wiring,
+ * implemented in kraken.c next to the engine entry): mirrors the reference engine
+ * boundary — the caller supplies the descriptor fields
+ * (chunk_span == src_len, chunkword, dst_len) exactly as
+ * game-side libSceAmpr volume code hands them to the embedded
+ * engine (R23-25). Scratch (0x38000) is allocated internally.
+ * This does NOT parse PKG/volume metadata itself: extracting
+ * chunkword/chunk_span/dst_len from a PKG remains the caller's
+ * job, as in the real system. Returns 1 on success. */
+int eng_kraken_onix_unpack(const uint8_t *src, size_t src_len,
+                           uint32_t chunkword, size_t dst_len,
+                           uint8_t *dst, size_t dst_cap,
+                           char *err, size_t errcap);
 
 #endif

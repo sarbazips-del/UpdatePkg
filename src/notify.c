@@ -28,8 +28,10 @@ int onix_notify(const char *fmt, ...)
     vsnprintf(req.message, sizeof(req.message), fmt, ap);
     va_end(ap);
     int rc = sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
-    if (rc < 0)
+    if (rc < 0) {
         onix_log("notification syscall failed (%d)", rc);
+        onix_debug_write("WARN", "notify", "notification syscall failed (%d)", rc);
+    }
     return rc < 0 ? rc : 0;
 }
 #else
@@ -42,6 +44,7 @@ int onix_notify(const char *fmt, ...)
     if (forced_failure && *forced_failure && strcmp(forced_failure, "0") != 0) {
         va_end(ap);
         fprintf(stderr, "[notify] simulated notification failure\n");
+        onix_debug_write("WARN", "notify", "notification syscall failed (simulated)");
         return -1;
     }
 #endif

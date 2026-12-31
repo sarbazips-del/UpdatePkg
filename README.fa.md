@@ -18,8 +18,8 @@
 | پکیج مرجع | ✅ ‏۷۷ ورودی (۶۸ فایل + ۹ پوشه)؛ هش ELF جاسازی‌شده منطبق |
 | بلاب GUI مرجع | ✅ **رمزگشایی شد** (HTML ‏۲٬۱۶۴٬۹۹۲ بایتی، SHA-256 ‏`d44ed260…03495`) |
 | برابری روت‌های API | ✅ مجموعه‌ی `/api/` در GUI مرجع و GUI ما **دقیقاً یکی** است (۷۴ = ۷۴)؛ سرور ما همه را پیاده کرده (۷۹ لیترال روت شامل aliasها) |
-| تست smoke | ✅ **PASS ‏۲۴۷ / FAIL ‏۰** (`make smoke`) |
-| تست unit | ✅ **PASS ‏۲۴۳ / FAIL ‏۰** (`make unit`) |
+| تست smoke | ✅ **PASS ‏۲۵۶ / FAIL ‏۰** (`make smoke`) |
+| تست unit | ✅ **PASS ‏۲۷۴ / FAIL ‏۰** (`make unit`) |
 | ماژول‌های SCE جاسازی‌شده | ✅ از `.rodata` موتور مرجع **کشف و استخراج** شدند (نشست موازی Z.ai، PR ‏#16): ران‌تایم AMPR + «ampr-emu-ng 0.4.0» شامل کدک Kraken اختصاصی مرجع ([docs/EMBEDDED_MODULES.md](docs/EMBEDDED_MODULES.md)) |
 | Kraken رسمی Oodle | ✅ **دیکودر + انکودر کامل** (تأییدشده با اوراکل، بایت‌به‌بایت؛ `fmt=kraken` و CLI با پسوند `.kraken`) |
 | Sanitizerها | ✅ تمیز زیر ASan+UBSan |
@@ -49,12 +49,12 @@
 
 - **شکل ELF:** ‏ELF64 لیتل‌اندین، OSABI ‏FreeBSD (9)، ‏DYN/PIE، ‏entry ‏۰، ‏۴ هدر برنامه، ‏۲۱ سکشن (`.text` ‏0x4da67d در VA ‏۰، ‏`.rodata` ‏0x6d07c0 در ‏0x52be40، ‏`.bss` ‏0x4ca49c)، ‏BIND_NOW و FLAGS_1 ‏با مقدار ‏`NOW|PIE`، صفحات ‏0x4000. ‏Build ID: ‏`702b67b4f2f1ca696100c90243fb2c8d`. ‏Stripped (بدون `.symtab`).
 - **کتابخانه‌ها (۹ تا، با اسپلینگ لودر):** ‏`libSceIpmi.sprx`، ‏`libSceAppInstUtil.sprx`، ‏`libSceSystemService.sprx`، ‏`libSceUserService.sprx`، ‏`libSceVideoOut.sprx`، ‏`libScePad.sprx`، ‏`libkernel_web.sprx`، ‏`libSceLibcInternal.sprx`، ‏`libSceNet.sprx`. **بدون SceHttp2/SceSsl** — مرجع برای HTTPS از OpenSSL/curl داخلی استفاده می‌کند.
-- **سیمبل‌ها:** ‏`.dynsym` ‏۲۴۸ ورودی = **۲۴۰ ایمپورت** (۲۳۰ ‏UND + ‍۱۰ ‏weak-UND) + **۷ اکسپورت** (`dup`, `gmtime`, `strcasecmp`, `mprotect`, `mmap`, `localeconv`, `_DefaultRuneLocale`).
+- **سیمبل‌ها:** ‏`.dynsym` ‏۲۵۲ ورودی = **۲۴۰ ایمپورت** (۲۳۰ ‏UND + ‍۱۰ ‏weak-UND) + **۷ اکسپورت** (`dup`, `gmtime`, `strcasecmp`, `mprotect`, `mmap`, `localeconv`, `_DefaultRuneLocale`).
 - **رشته‌ها:** ‏`strings -n 6` = **۴۶٬۹۴۴**. در باینری فقط **۱۲ رشته‌ی `/api/`** به‌صورت متن خام هست (مثل `/api/control/quit` و `/api/shutdown`)؛ بقیه‌ی سطح اندپوینت داخل بلاب رمز‌شده‌ی GUI است یا در runtime ساخته می‌شود (سازنده‌ی رشته‌ی ۱۲بایتی با XOR‏0x5A حوالی `0x1c95e0` تکه‌هایی مثل `/api/shuH` و `/api/staH` را توضیح می‌دهد).
 - **رمزگشایی بلاب GUI (تابع `0x1d1e90`):** مقداردهی تنبل با قفل mutex؛ ‏`malloc(0x210911)`؛ ‏`memcpy` از VA ‏`0x775a40` به طول `0x210910` ‏(۲٬۱۶۵٬۰۰۸ بایت)؛ ‏AES-128-CBC با کلید در VA ‏`0x555f10` ‏(`9ba091cecc9dddf2d7249ea4445858cf`) و IV در VA ‏`0x554e60` ‏(`f2038d6a85a7ca6012a5c9cf7474528c`) — هر دو بایت‌به‌بایت از `.rodata` تأیید شدند؛ unpad ‏PKCS7؛ سپس XOR زنجیره‌ای با کلید `0xA3577267` ‏(`mov $0xa3577267,%r8d` در `0x1d2153`؛ دم scalar با ‎`+0xa7/+0x9d/shrx/^0x5a` و بدنه‌ی AVX2 با ثابت broadcast ‏0x5a در `0x55a4c0`). خروجی: **HTML ‏۲٬۱۶۴٬۹۹۲ بایتی** با SHA-256 ‏`d44ed2606d14bffd4bc8f3a71029b365615b7a700b1518f898388a2e09803495` و شروع ‏`<!doctype html><html lang="az" data-mode="dark" data-theme="onix">`.
 - **برابری روت‌ها:** GUI رمزگشایی‌شده‌ی مرجع و ‏`webui/index.html` ما مجموعه‌ی **دقیقاً یکسان** ۷۴ لیترال `/api/` دارند (تفاضل متقارن خالی)؛ سرور ما همه را پیاده کرده (۷۹ لیترال شامل aliasهایی مثل `/api/xconv` ≡ `/api/convert`).
 - **پکیج (`PPSA01959.7z`):** ‏۷۷ ورودی = ۶۸ فایل + ۹ پوشه، مجموع داده‌ی فایل‌ها ۷۰٬۴۲۲٬۴۵۲ بایت. ‏`onix-hub.elf` جاسازی‌شده دقیقاً به همان هش آپلود مستقل می‌رسد. در مقایسه با مانیفست ZIP اصلی، ۶۶ فایل اندازه‌به‌اندازه منطبق‌اند؛ دو فایل notices در 7z صفر شده‌اند (`VK-GL-CTS.txt` ‏۱۱٬۵۶۰ بایت و `ps5-react-LICENSE-ATTRIBUTION` ‏۱٬۲۱۷ بایت — روی‌هم دقیقاً اختلاف ۱۲٬۷۷۷ بایتی جمع کل). ‏`sce_sys/param.json`: ‏contentId ‏`UP9000-PPSA01959_00-ONIXHUB000000000`، ‏titleName ‏«Onix Hub»، ‏vaRange ‏۵۱۲GiB. ‏`lapy-manifest.json`: فریمور تأییدشده‌ی `["12.02"]` و ‏`console_validated: false`. هر شش ELF کمکی اجراهای معمولی ELF64/DYN هستند؛ ‏`eboot.bin` ‏(۴۲٬۳۹۰٬۳۱۱ بایت) فرمت SCE است، نه ELF.
-- **سرشماری کلیدواژه** (شمارش substring روی `strings -n 6`): ‏ampr ‏۶۳۴، ‏oodle ‏۲۹۱، ‏patch ‏۲۷۰، ‏playgo ‏۲۴۸، ‏rar ‏۲۴۲، ‏kraken ‏۹۷، ‏lz4 ‏۹۱، ‏exfat ‏۵۸، ‏zstd ‏۵۸، ‏openssl ‏۵۱، ‏ufs ‏۳۵، ‏7z ‏۲۶، ‏ntfs ‏۱۴، ‏curl ‏۴، ‏http2 ‏۱. ‏**`ffmpeg`/`ffprobe`/`ffplay`: صفر** در ELF و در هر دو GUI.
+- **سرشماری کلیدواژه** (شمارش substring روی `strings -n 6`): ‏ampr ‏۶۳۴، ‏oodle ‏۲۹۱، ‏patch ‏۲۷۰، ‏playgo ‏۲۵۲، ‏rar ‏۲۴۲، ‏kraken ‏۹۷، ‏lz4 ‏۹۱، ‏exfat ‏۵۸، ‏zstd ‏۵۸، ‏openssl ‏۵۱، ‏ufs ‏۳۵، ‏7z ‏۲۶، ‏ntfs ‏۱۴، ‏curl ‏۴، ‏http2 ‏۱. ‏**`ffmpeg`/`ffprobe`/`ffplay`: صفر** در ELF و در هر دو GUI.
 
 جزئیات کامل: [REVERSE_ENGINEERING_REPORT.md](REVERSE_ENGINEERING_REPORT.md) (بخش ۱۹ تحلیل اول‌شخص باینری و بخش ۲۰ دور ۲۰۲۶-۱۲-۳۱ با کشف ماژول‌های جاسازی‌شده است)، گزارش آرشیوشده‌ی نشست موازی در [docs/external/](docs/external/)، سند ماژول‌های جاسازی‌شده در [docs/EMBEDDED_MODULES.md](docs/EMBEDDED_MODULES.md) و کارگاه مرورگری در [webui-workshop/](webui-workshop/).
 

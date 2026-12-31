@@ -650,6 +650,79 @@ fi
 kill "$UPDSRV_PID" 2>/dev/null || true
 
 
+# ── سیستم دیباگ: گزارش خودتشخیصی + ثبت خطا روی دیسک ──
+echo "== debug system =="
+DBG1=$(curl -s -m 5 -X POST "$BASE/api/debug/report")
+if grep -q '"ok":true' <<<"$DBG1" && [ -f "$TMPD/data/onix-debug-report.txt" ] && grep -q 'DEBUG REPORT' "$TMPD/data/onix-debug-report.txt" && grep -q 'MISSING-ON-HOST' "$TMPD/data/onix-debug-report.txt"; then
+  echo "PASS  debug/report گزارش خودتشخیصی روی دیسک می‌سازد"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug/report — got: $DBG1"; FAIL=$((FAIL+1))
+fi
+curl -s -m 5 "$BASE/api/zz-no-such-route" > /dev/null
+curl -s -m 5 "$BASE/api/debug/log" -o "$TMPD/dbglog.txt" > /dev/null
+if grep -q 'zz-no-such-route' "$TMPD/dbglog.txt" && grep -q '\[ERROR\] \[http\]' "$TMPD/dbglog.txt" && grep -q 'zz-no-such-route' "$TMPD/data/onix-debug.txt"; then
+  echo "PASS  خطای HTTP در onix-debug.txt و /api/debug/log ثبت می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug log capture"; FAIL=$((FAIL+1))
+fi
+if grep -q 'session start' "$TMPD/data/onix-debug.txt"; then
+  echo "PASS  لاگ دیسک از استارت‌آپ سرور شروع شده (session start)"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug log session marker"; FAIL=$((FAIL+1))
+fi
+ONIX_DATA_DIR="$TMPD/data" ./onix-hub-host --debug-report="$TMPD/cli-report.txt" > "$TMPD/cli_dbg.out" 2>&1
+if grep -q 'DEBUG REPORT' "$TMPD/cli-report.txt" 2>/dev/null && grep -q 'dropped log lines' "$TMPD/cli-report.txt" && grep -q 'onix-debug.txt.1' "$TMPD/cli-report.txt"; then
+  echo "PASS  CLI --debug-report=path گزارش می‌سازد"; PASS=$((PASS+1))
+else
+  echo "FAIL  CLI debug-report"; FAIL=$((FAIL+1))
+fi
+# دور۶ (دقت گزارش): گزارش CLI باید خطاهای واقعی فایل را نشان دهد، نه صفرِ حافظه‌ی پروسس خودش
+if grep -Eq 'error lines \(log file\) +: [1-9][0-9]*' "$TMPD/cli-report.txt" 2>/dev/null; then
+  echo "PASS  گزارش CLI شمارش خطای فایل لاگ را دقیق نشان می‌دهد"; PASS=$((PASS+1))
+else
+  echo "FAIL  CLI report file-error count"; FAIL=$((FAIL+1))
+fi
+
+
+# دور۹ (یکپارچگی شمارش): عدد گزارش CLI باید دقیقاً با شمارش خطاهای فایل یکی باشد
+EXP_ERR=$(sed -n 's/^error lines (log file)[ ]*: \([0-9]*\).*/\1/p' "$TMPD/cli-report.txt" | head -1)
+ACT_ERR=$(grep -c '\[ERROR\]' "$TMPD/data/onix-debug.txt")
+if [ -n "$EXP_ERR" ] && [ "$EXP_ERR" = "$ACT_ERR" ]; then
+  echo "PASS  شمارش خطای گزارش CLI دقیقاً با فایل لاگ یکی است"; PASS=$((PASS+1))
+else
+  echo "FAIL  report/file error count mismatch (report=$EXP_ERR file=$ACT_ERR)"; FAIL=$((FAIL+1))
+fi
+
+# دور۷ (صداقت دم لاگ): فایل بزرگ‌تر از سقف پاسخ باید نشان برش داشته باشد
+yes | tr -d '\n' | head -c 300000 >> "$TMPD/data/onix-debug.txt"
+curl -s -m 5 "$BASE/api/debug/log" -o "$TMPD/dbglog2.txt"
+if head -n 1 "$TMPD/dbglog2.txt" | grep -q 'truncated: last'; then
+  echo "PASS  /api/debug/log روی فایل بزرگ نشان برش دارد"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug/log truncation marker"; FAIL=$((FAIL+1))
+fi
+
+
+# ── ایمنی: traversal و آپلود بیرون از ریشه‌ی مجاز رد شوند ──
+echo "== safety guards =="
+printf 'SECRET-DO-NOT-DELETE' > "$TMPD/secret.txt"
+curl -s -m 5 -X POST "$BASE/api/fs/op" -d "op=delete&path=$TMPD/fsroot/../../secret.txt" > /dev/null
+sleep 1
+JOB=$(curl -s -m 5 "$BASE/api/fs/job")
+if [ "$(cat "$TMPD/secret.txt" 2>/dev/null)" = 'SECRET-DO-NOT-DELETE' ] && grep -q 'writable' <<<"$JOB"; then
+  echo "PASS  حذف با ../ (traversal) رد می‌شود و فایل سالم می‌ماند"; PASS=$((PASS+1))
+else
+  echo "FAIL  traversal delete — job: $JOB"; FAIL=$((FAIL+1))
+fi
+rm -f /tmp/onix-evil-outside-root.bin
+UPX=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST "$BASE/api/fs/upload?path=/tmp/onix-evil-outside-root.bin" --data-binary 'evil')
+if [ "$UPX" = '403' ] && [ ! -f /tmp/onix-evil-outside-root.bin ]; then
+  echo "PASS  آپلود بیرون از ریشه‌ی مجاز با 403 رد می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  upload outside root — code=$UPX"; FAIL=$((FAIL+1))
+fi
+
+
 # ── patchmap / playgo / lz4trace ──
 echo "== patchmap / playgo / lz4trace =="
 mkdir -p "$TMPD/pm-img/sub/deep" "$TMPD/pm-patch/sub/deep" "$TMPD/pm-patch2"
@@ -1234,6 +1307,42 @@ if [ "$CODE" = 200 ]; then
   echo "PASS  سرور پس از درخواست‌های HTTP بدشکل/حجیم زنده و پاسخگو می‌ماند"; PASS=$((PASS+1))
 else
   echo "FAIL  malformed HTTP — alive check HTTP $CODE"; FAIL=$((FAIL+1))
+fi
+
+# ── audit دور۱۰: بدنه‌ی ناقص → 413 مرکزی (قبلاً فقط آپلود چک می‌شد و فرم‌های POST
+# ── بدنه‌ی بریده را «کامل» فرض و اعمال می‌کردند) ──
+echo "== incomplete-body 413 (audit10) =="
+RESP413=$(python3 - "$PORT" <<'EOF'
+import socket, sys
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+s.sendall(b"POST /api/lang HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nlang=")
+s.shutdown(socket.SHUT_WR); s.settimeout(5)
+try: print(s.recv(4096).decode(errors="replace").splitlines()[0])
+except Exception as e: print("ERR", e)
+s.close()
+EOF
+)
+if grep -q "413" <<<"$RESP413"; then
+  echo "PASS  بدنه‌ی ناقص POST به‌صورت مرکزی 413 می‌گیرد ($RESP413)"; PASS=$((PASS+1))
+else
+  echo "FAIL  incomplete-body 413 — got: $RESP413"; FAIL=$((FAIL+1))
+fi
+
+# ── audit دور۱۰: فهرست آرشیوِ بریده‌شده با truncated:true علامت می‌خورد (قبلاً ساکت کم می‌شد) ──
+echo "== archive list truncated flag (audit10) =="
+python3 - "$TMPD/longlist.zip" <<'EOF'
+import zipfile, sys
+z = zipfile.ZipFile(sys.argv[1], "w")
+for i in range(300):
+    z.writestr(("f%03d-%s" % (i, "x" * 540)), "d")
+z.close()
+EOF
+ARC_TRUNC=$(curl -s -m 10 "$BASE/api/fmls?path=$TMPD/longlist.zip")
+ALIVE2=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "$BASE/api/status")
+if grep -q '"truncated":true' <<<"$ARC_TRUNC" && [ "$ALIVE2" = 200 ]; then
+  echo "PASS  فهرست بریده‌شده truncated:true دارد و سرور زنده است"; PASS=$((PASS+1))
+else
+  echo "FAIL  truncated flag — alive=$ALIVE2 tail=${ARC_TRUNC: -60}"; FAIL=$((FAIL+1))
 fi
 
 echo "---------------------------------------------"

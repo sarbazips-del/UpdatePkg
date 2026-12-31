@@ -58,8 +58,39 @@ int onix_send_bytes(onix_req_t *req, int code, const char *ctype,
     return 0;
 }
 
+/* سیستم دیباگ: همه‌ی پاسخ‌های خطا اینجا متمرکز ثبت می‌شوند تا هیچ خطای
+ * API از قلم نیفتد. گارد thread-local از ثبت مضاعف send_error جلوگیری می‌کند. */
+static _Thread_local int g_send_error_active = 0;
+
+/* audit دیباگ + دور۶ (دقت ثبت): فقط envelope خطای سطح‌بالای واقعی
+ * {"ok":false} (با تحمل فاصله دور توکن‌ها) ثبت می‌شود — داده‌ی تو‌در‌تو با
+ * فیلد ok:false خطای API نیست. شرط سستِ قبلی (≥400 و strstr روی کل بدنه)
+ * حذف شد چون روی داده‌ی عادیِ پاسخ‌های خطا false-positive می‌ساخت. */
+static int json_is_error_envelope(const char *json)
+{
+    const char *p = json;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '{') return 0;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strncmp(p, "\"ok\"", 4) != 0) return 0;
+    p += 4;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ':') return 0;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    return !strncmp(p, "false", 5);
+}
+
 int onix_send_json(onix_req_t *req, int code, const char *json)
 {
+    if (json && !g_send_error_active && json_is_error_envelope(json)) {
+        /* audit دور۶ (دقت): query هم ثبت می‌شود — خطای /api/fs/op?op=.. بدون
+         * query عملاً قابل بازتولید نبود. */
+        const char *q = (req->query && *req->query) ? req->query : "";
+        onix_debug_error("http", "%s %s%s%s -> %d %.280s",
+                         req->method, req->path, *q ? "?" : "", q, code, json);
+    }
     return onix_send_bytes(req, code, "application/json; charset=utf-8",
                            json, strlen(json));
 }
@@ -69,7 +100,15 @@ int onix_send_error(onix_req_t *req, int code, const char *error)
     char esc[512], buf[600];
     onix_json_escape(error, esc, sizeof(esc));
     snprintf(buf, sizeof(buf), "{\"ok\":false,\"error\":\"%s\"}", esc);
-    return onix_send_json(req, code, buf);
+    {
+        const char *q = (req->query && *req->query) ? req->query : "";
+        onix_debug_error("http", "%s %s%s%s -> %d %s", req->method, req->path,
+                         *q ? "?" : "", q, code, error ? error : "");
+    }
+    g_send_error_active = 1;
+    int rc = onix_send_json(req, code, buf);
+    g_send_error_active = 0;
+    return rc;
 }
 
 /* خطا با قرارداد کدگذاری اصلی: error_code = کلاس ERR NN (جدول GUI: 22 ARGS,
@@ -226,7 +265,11 @@ static int handle_request(onix_req_t *req)
         buf[got] = 0;
         if (strstr(buf, "\r\n\r\n")) break;
     }
-    if (!strstr(buf, "\r\n\r\n")) return -1;
+    if (!strstr(buf, "\r\n\r\n")) {
+        /* audit دور۹: هدر سرریز (یا قطع وسط هدر) — قبلاً اتصال بی‌صدا بسته می‌شد */
+        onix_debug_write("WARN", "httpd", "request headers incomplete/oversized from %s; connection dropped", req->client_ip);
+        return -1;
+    }
 
     /* ابتدا جداکننده‌ی هدر/بدنه را پیدا کن (پیش از هر تغییری در بافر) */
     char *hend = strstr(buf, "\r\n\r\n");
@@ -236,7 +279,10 @@ static int handle_request(onix_req_t *req)
 
     /* خط درخواست */
     char method[8] = "", url[4096] = "";
-    if (sscanf(buf, "%7s %4095s", method, url) != 2) return -1;
+    if (sscanf(buf, "%7s %4095s", method, url) != 2) {
+        onix_debug_write("WARN", "httpd", "malformed request line from %s; connection dropped", req->client_ip);
+        return -1;
+    }
     snprintf(req->method, sizeof(req->method), "%s", method);
 
     char *qm = strchr(url, '?');
@@ -261,7 +307,9 @@ static int handle_request(onix_req_t *req)
     /* بدنه */
     req->body = NULL;
     req->body_len = 0;
-    if (clen > 0 && clen <= 256L * 1024 * 1024) {
+    /* audit ایمنی: سقف بدنه 64MiB — هر اتصال در بدترین حالت همین‌قدر RAM
+     * می‌گیرد؛ سقف قبلی 256MiB روی کنسول با چند اتصال هم‌زمان OOM می‌داد. */
+    if (clen > 0 && clen <= 64L * 1024 * 1024) {
         req->body = (char *)malloc((size_t)clen + 1);
         if (req->body) {
             size_t have = body_in_buf_len;
@@ -273,8 +321,22 @@ static int handle_request(onix_req_t *req)
                 have += (size_t)r;
             }
             req->body[have] = 0;
-            req->body_len = have;
+            /* audit ایمنی: بدنه‌ی ناقص (قطع اتصال وسط ارسال) با -1 علامت می‌خورد
+             * تا آپلود هرگز فایل ناقص را «موفق» گزارش نکند. */
+            req->body_len = (have < (size_t)clen) ? -1 : (long)have;
+        } else {
+            req->body_len = -1;   /* malloc شکست خورد */
         }
+    } else if (clen > 0) {
+        req->body_len = -1;       /* بزرگ‌تر از سقف 64MiB */
+    }
+
+    /* audit دور۱۰ (باگ واقعی): بدنه‌ی ناقص/سرریز هرگز به handler نرسد —
+     * تا امروز فقط آپلود چک می‌کرد و همه‌ی فرم‌های POST بدنه‌ی بریده را
+     * «کامل» فرض و اعمال می‌کردند (مثلاً settings نیمه‌کاره ذخیره می‌شد). */
+    if (req->body_len < 0) {
+        onix_send_error(req, 413, "incomplete or oversized body");
+        return 0;
     }
 
     /* استخراج توکن و بررسی pairing */
@@ -358,6 +420,7 @@ int onix_httpd_serve(int port)
 #ifdef PS5_PAYLOAD
     if (onix_platform_install_home_tile(bound) != 0)
         onix_log("Home Screen shortcut unavailable; HTTP service remains active");
+        onix_debug_write("WARN", "httpd", "Home Screen shortcut unavailable; HTTP service remains active");
 #endif
     onix_ui_start(bound);   /* native UI now displays and opens the actual port */
     char portfile[1024];
@@ -379,13 +442,33 @@ int onix_httpd_serve(int port)
         }
         onix_req_t *req = (onix_req_t *)calloc(1, sizeof(onix_req_t));
         if (!req) { close(cfd); continue; }
+        /* audit ایمنی: timeout دریافت — اتصال نیمه‌کاره نخ سرور را برای همیشه گرو نمی‌گیرد */
+        { struct timeval tv; tv.tv_sec = 60; tv.tv_usec = 0;
+          setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)); }
         req->fd = cfd;
         inet_ntop(AF_INET, &ca.sin_addr, req->client_ip, sizeof(req->client_ip));
         req->is_local = (ca.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
         pthread_t th;
-        if (pthread_create(&th, NULL, conn_thread, req) == 0)
+        /* audit ایمنی: استک صریح 4MiB برای نخ‌های اتصال (dispatch بافرهای
+         * 64KiB روی استک دارد)؛ اگر ساخت با attr نشد، پیش‌فرض وگرنه inline. */
+        int created = 0;
+        {
+            pthread_attr_t attr;
+            if (pthread_attr_init(&attr) == 0) {
+                if (pthread_attr_setstacksize(&attr, 4u * 1024u * 1024u) == 0)
+                    created = (pthread_create(&th, &attr, conn_thread, req) == 0);
+                pthread_attr_destroy(&attr);
+            }
+            if (!created)
+                created = (pthread_create(&th, NULL, conn_thread, req) == 0);
+        }
+        if (created)
             pthread_detach(th);
         else {
+            /* audit دور۹: هر دو تلاش spawn شکست خورد — اتصال inline سرویس
+             * می‌شود (گرسنگی منابع) ولی رویداد باید در لاگ باشد. */
+            onix_log("httpd: thread spawn failed; serving connection inline on %s", req->client_ip);
+            onix_debug_write("WARN", "httpd", "thread spawn failed; serving connection inline");
             conn_thread(req);
         }
     }

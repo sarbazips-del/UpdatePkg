@@ -16,7 +16,7 @@ ENG_SRCS := src/engine/sha3.c src/engine/aes_xts.c src/engine/zip.c \
             src/engine/ampr.c
 TP_SRCS  := third_party/miniz/miniz.c third_party/lz4/lz4.c \
             third_party/lz4/lz4hc.c third_party/zstd/zstd.c
-SRCS := src/main.c src/cli.c src/util.c src/crypto.c src/notify.c src/settings.c \
+SRCS := src/main.c src/cli.c src/util.c src/debuglog.c src/crypto.c src/notify.c src/settings.c \
         src/pair.c src/fm.c src/httpd.c src/api.c src/api_eng.c src/api_extra.c \
         src/job.c src/installq.c src/update.c \
         src/platform_ps5.c src/home_tile.c src/ui/native_ui.c src/embed_gui_blob.c \
@@ -112,7 +112,7 @@ smoke: host
 
 # ---------- تست واحد موتورها (بدون HTTP) ----------
 unit:
-	$(HOST_CC) $(HOST_CFLAGS) tests/unit_engines.c $(ENG_SRCS) src/crypto.c src/util.c src/platform_ps5.c src/embed_gui_blob.c $(TP_SRCS) -o /tmp/onix_unit_engines -lpthread
+	$(HOST_CC) $(HOST_CFLAGS) tests/unit_engines.c $(ENG_SRCS) src/crypto.c src/util.c src/debuglog.c src/platform_ps5.c src/embed_gui_blob.c $(TP_SRCS) -o /tmp/onix_unit_engines -lpthread
 	/tmp/onix_unit_engines
 
 clean:

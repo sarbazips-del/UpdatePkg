@@ -14,12 +14,22 @@
 
 void onix_log(const char *fmt, ...)
 {
+    char buf[3300];
     va_list ap;
+    int r;
     va_start(ap, fmt);
-    fprintf(stderr, "[onix] ");
-    vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
+    r = vsnprintf(buf, sizeof(buf), fmt ? fmt : "", ap);
     va_end(ap);
+    /* audit دور۷: هم‌قالب با debuglog — برش پیام در stderr/فایل نشان بگیرد */
+    if (r >= (int)sizeof(buf) && sizeof(buf) > 16) {
+        const char *m = " [truncated]";
+        size_t ml = strlen(m);
+        memcpy(buf + sizeof(buf) - 1 - ml, m, ml);
+        buf[sizeof(buf) - 1] = 0;
+    }
+    fprintf(stderr, "[onix] %s\n", buf);
+    /* سیستم دیباگ: هر خط لاگ روی دیسک هم ثبت می‌شود (tee) */
+    onix_debug_write("INFO", NULL, "%s", buf);
 }
 
 const char *onix_data_dir(void)
@@ -139,10 +149,29 @@ void onix_json_escape(const char *in, char *out, size_t cap)
         else if (c == '\n') { out[o++] = '\\'; out[o++] = 'n'; }
         else if (c == '\r') { out[o++] = '\\'; out[o++] = 'r'; }
         else if (c == '\t') { out[o++] = '\\'; out[o++] = 't'; }
-        else if (c < 0x20) { o += (size_t)snprintf(out + o, cap - o, "\\u%04x", c); }
+        else if (c < 0x20) { o = onix_snfmt(out, cap, o, "\\u%04x", c); }
         else out[o++] = (char)c;
     }
     out[o] = 0;
+}
+
+/* audit دور۱۰ (رفع باگ سرریز واقعی): جایگزین امن الگوی
+ * «off += snprintf(buf+off, cap-off, ...)"» — طولِ برگشتی snprintf «قصد» را
+ * می‌گوید نه «نوشتن» را؛ جمع‌کردنشان off را از cap رد می‌کرد و نوشتن بعدی
+ * با اندازه‌ی سرریز‌شده (size_t) روی هیپ/استک می‌نوشت (PoC با ASan ثابت شد).
+ * این helper off را همیشه ≤ cap-1 نگه می‌دارد. */
+size_t onix_snfmt(char *buf, size_t cap, size_t off, const char *fmt, ...)
+{
+    va_list ap;
+    int w;
+    if (!buf || cap == 0) return off;
+    if (off >= cap) off = cap - 1;
+    va_start(ap, fmt);
+    w = vsnprintf(buf + off, cap - off, fmt ? fmt : "", ap);
+    va_end(ap);
+    if (w < 0) return off;
+    if ((size_t)w >= cap - off) return cap - 1;
+    return off + (size_t)w;
 }
 
 void onix_rand_hex(char *out, size_t nbytes)

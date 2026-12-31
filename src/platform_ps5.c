@@ -152,6 +152,8 @@ void onix_platform_init(void)
         int uid = -1;
         if (sceUserServiceGetInitialUser(&uid) == 0 && uid >= 0)
             g_user_id = uid;
+    } else {
+        onix_debug_write("WARN", "platform", "sceUserServiceInitialize failed; user id unknown");
     }
     onix_log("platform: splash hidden, userId=0x%x", (unsigned)g_user_id);
 
@@ -177,6 +179,12 @@ void onix_platform_init(void)
              g_install_by_pkg ? "ok" : "no",
              g_install_status ? "ok" : "no",
              g_app_uninstall ? "ok" : "no");
+    /* audit دور۹: نبود ماژول/نماد باید در لاگ دیسک WARN داشته باشد، نه فقط INFO — روی کنسول اولین سرنخ است */
+    if (g_appinst_handle < 0)
+        onix_debug_write("WARN", "platform", "libSceAppInstUtil module load failed");
+    else if (!g_appinst_initialize || !g_install_by_pkg || !g_install_status || !g_app_uninstall)
+        onix_debug_write("WARN", "platform", "AppInstUtil symbols incomplete (init=%d install=%d status=%d uninstall=%d)",
+                         !!g_appinst_initialize, !!g_install_by_pkg, !!g_install_status, !!g_app_uninstall);
 }
 
 int onix_platform_user_id(void) { return g_user_id; }
