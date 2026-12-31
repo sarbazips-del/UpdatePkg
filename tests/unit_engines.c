@@ -315,13 +315,18 @@ int main(void)
                 CHK("onix arrayhdr: avail<2 -> truncated array",
                     eng_kraken_onix_arrayhdr(arr, 32, 31, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
                     strcmp(kerr, "kraken: truncated array") == 0);
-                /* type 2, 5-byte form (ref 0x77dc9): b0=0x20, W=BE32(01 90 00 04)
-                 * -> v_lo=4 (table len), v_hi=100; valid header, honest stop */
-                arr[0] = 0x20; arr[1] = 0x01; arr[2] = 0x90; arr[3] = 0x00; arr[4] = 0x04;
-                CHK("onix arrayhdr: type2 5-byte valid header, honest stop",
+                /* type 2, 5-byte form (ref 0x77dc9): b0=0x20, W=BE32(00 3C 00 09)
+                 * -> v_lo=9 (payload), v_hi=15 (out_len-1); valid pairs payload */
+                static const uint8_t pairfull[] = {0x00, 0x8a, 0x09, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00};
+                arr[0] = 0x20; arr[1] = 0x00; arr[2] = 0x3C; arr[3] = 0x00; arr[4] = 0x09;
+                memcpy(arr + 5, pairfull, sizeof pairfull);
+                CHK("onix arrayhdr: type2 5-byte valid payload",
+                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 1 &&
+                    used == 14 && sz == 16 && ent == 1);
+                arr[5] = 0x80;   /* payload bit7 set -> builder error propagates */
+                CHK("onix arrayhdr: type2 builder error propagates",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
-                    used == 9 && sz == 100 && ent == 1 &&
-                    strstr(kerr, "Huffman table not yet reconstructed") != NULL);
+                    strcmp(kerr, "kraken: unsupported Huffman table form") == 0);
                 arr[1] = 0x00; arr[2] = 0xC8; arr[3] = 0x00; arr[4] = 0x64;  /* v_lo=100 > v_hi=50 */
                 CHK("onix arrayhdr: type2 v_lo>v_hi -> bad Huffman array size",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
@@ -334,13 +339,13 @@ int main(void)
                 CHK("onix arrayhdr: type2 table overrun -> bad Huffman array size",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
                     strcmp(kerr, "kraken: bad Huffman array size") == 0);
-                /* type 2, compact 3-byte form (ref 0x77e81): b0=0xA1,B1=0,B2=4
-                 * -> q=4, pv=4+64=68; valid header, honest stop */
-                arr[0] = 0xA1; arr[1] = 0x00; arr[2] = 0x04;
-                CHK("onix arrayhdr: type2 compact valid header, honest stop",
-                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
-                    used == 7 && sz == 68 && ent == 1 &&
-                    strstr(kerr, "Huffman table not yet reconstructed") != NULL);
+                /* type 2, compact 3-byte form (ref 0x77e81): b0=0xA0,B1=0x18,B2=9
+                 * -> q=9 (payload), pv=15 (out_len-1); valid pairs payload */
+                arr[0] = 0xA0; arr[1] = 0x18; arr[2] = 0x09;
+                memcpy(arr + 3, pairfull, sizeof pairfull);
+                CHK("onix arrayhdr: type2 compact valid payload",
+                    eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 1 &&
+                    used == 12 && sz == 16 && ent == 1);
                 arr[30] = 0xA1;
                 CHK("onix arrayhdr: type2 compact avail<3 -> truncated array",
                     eng_kraken_onix_arrayhdr(arr, 32, 30, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
@@ -352,41 +357,76 @@ int main(void)
                 CHK("onix huffbuild: len 0 -> empty table",
                     eng_kraken_onix_huffbuild(arr, 0, 8, NULL, kerr, sizeof kerr) == 0 &&
                     strcmp(kerr, "kraken: empty Huffman table") == 0);
-                arr[0] = 0x80; arr[1] = 0x41;
-                CHK("onix huffbuild: form bit7 -> unsupported form",
-                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
-                    strcmp(kerr, "kraken: unsupported Huffman table form") == 0);
-                arr[0] = 0x00;
-                CHK("onix huffbuild: form 0 -> empty table",
-                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
-                    strcmp(kerr, "kraken: empty Huffman table") == 0);
-                arr[0] = 0x01;
-                CHK("onix huffbuild: single-symbol len 1 -> wrong size",
-                    eng_kraken_onix_huffbuild(arr, 1, 8, NULL, kerr, sizeof kerr) == 0 &&
-                    strcmp(kerr, "kraken: single-symbol Huffman table has the wrong size") == 0);
-                CHK("onix huffbuild: single-symbol len 3 -> wrong size",
-                    eng_kraken_onix_huffbuild(arr, 3, 8, NULL, kerr, sizeof kerr) == 0 &&
-                    strcmp(kerr, "kraken: single-symbol Huffman table has the wrong size") == 0);
                 {
-                    uint8_t hdst[8]; int hall = 1, hi;
-                    arr[0] = 0x01; arr[1] = 0x41; memset(hdst, 0, sizeof hdst);
-                    CHK("onix huffbuild: single-symbol fills dst",
-                        eng_kraken_onix_huffbuild(arr, 2, 8, hdst, kerr, sizeof kerr) == 1);
-                    for (hi = 0; hi < 8; hi++) if (hdst[hi] != 0x41) hall = 0;
-                    CHK("onix huffbuild: single-symbol bytes filled", hall == 1);
+                    static const uint8_t v_bit7[] = {0x80, 0x00};
+                    static const uint8_t v_empty[] = {0x00, 0x00};
+                    static const uint8_t v_single2[] = {0x00, 0x50};
+                    static const uint8_t v_f3[] = {0x00, 0xa8, 0x00, 0x00};
+                    static const uint8_t v_code11[] = {0x00, 0xa2, 0x0d, 0xa1, 0x00, 0x00, 0x00};
+                    static const uint8_t v_incomp[] = {0x00, 0x92, 0x08, 0x84, 0x80, 0x00, 0x00};
+                    static const uint8_t v_over[] = {0x00, 0xca, 0x09, 0x08, 0x86, 0x00, 0x00};
+                    static const uint8_t v_badrun[] = {0x48, 0x00};
+                    static const uint8_t v_badsplit[] = {0x00, 0x8a, 0x09, 0x08, 0xff, 0xff, 0x00, 0x00};
+                    static const uint8_t v_trunc[] = {0x00, 0x8a, 0x09, 0x08, 0x01};
+                    static const uint8_t v_meet[] = {0x00, 0x8a, 0x09, 0x08, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00};
+                    static const uint8_t v_single_v[] = {0x00, 0x50, 0x40};
+                    static const uint8_t v_runs_v[] = {0x48, 0x1f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x01, 0x00, 0x40, 0x20, 0xc0};
+                    uint8_t hdst[16]; int hall, hi;
+                    CHK("onix huffbuild: bit7 -> unsupported form",
+                        eng_kraken_onix_huffbuild(v_bit7, sizeof v_bit7, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: unsupported Huffman table form") == 0);
+                    CHK("onix huffbuild: count8=0 pairs -> empty table",
+                        eng_kraken_onix_huffbuild(v_empty, sizeof v_empty, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: empty Huffman table") == 0);
+                    CHK("onix huffbuild: single-symbol len 2 -> wrong size",
+                        eng_kraken_onix_huffbuild(v_single2, sizeof v_single2, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: single-symbol Huffman table has the wrong size") == 0);
+                    memset(hdst, 0, sizeof hdst);
+                    CHK("onix huffbuild: single-symbol len 3 fills dst",
+                        eng_kraken_onix_huffbuild(v_single_v, sizeof v_single_v, 16, hdst, kerr, sizeof kerr) == 1);
+                    hall = 1;
+                    for (hi = 0; hi < 16; hi++) if (hdst[hi] != 0x41) hall = 0;
+                    CHK("onix huffbuild: single-symbol bytes are 0x41", hall == 1);
+                    CHK("onix huffbuild: f3=5 -> bad Huffman table",
+                        eng_kraken_onix_huffbuild(v_f3, sizeof v_f3, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: bad Huffman table") == 0);
+                    CHK("onix huffbuild: len code 11 -> bad code length",
+                        eng_kraken_onix_huffbuild(v_code11, sizeof v_code11, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: bad Huffman code length") == 0);
+                    CHK("onix huffbuild: Kraft 3/4 -> incomplete",
+                        eng_kraken_onix_huffbuild(v_incomp, sizeof v_incomp, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: incomplete Huffman code") == 0);
+                    CHK("onix huffbuild: 3x len1 -> oversubscribed",
+                        eng_kraken_onix_huffbuild(v_over, sizeof v_over, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: oversubscribed Huffman code") == 0);
+                    CHK("onix huffbuild: runs z>=8 -> bad table run",
+                        eng_kraken_onix_huffbuild(v_badrun, sizeof v_badrun, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: bad Huffman table run") == 0);
+                    CHK("onix huffbuild: nA past end -> bad split",
+                        eng_kraken_onix_huffbuild(v_badsplit, sizeof v_badsplit, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: bad Huffman split") == 0);
+                    CHK("onix huffbuild: short split -> truncated array",
+                        eng_kraken_onix_huffbuild(v_trunc, sizeof v_trunc, 8, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: truncated Huffman array") == 0);
+                    CHK("onix huffbuild: A unconsumed -> streams do not meet",
+                        eng_kraken_onix_huffbuild(v_meet, sizeof v_meet, 3, NULL, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: Huffman streams do not meet") == 0);
+                    {
+                        static const uint8_t v_pairs2[] = {0x00, 0x8a, 0x09, 0x08, 0x01, 0x00, 0x00, 0x00, 0x1f};
+                        memset(hdst, 0, sizeof hdst);
+                        CHK("onix huffbuild: pairs table + split decodes",
+                            eng_kraken_onix_huffbuild(v_pairs2, sizeof v_pairs2, 16, hdst, kerr, sizeof kerr) == 1);
+                    }
+                    hall = 1;
+                    for (hi = 0; hi < 16; hi++) if (hdst[hi] != (uint8_t)((hi % 3 == 1) ? 0x42 : 0x41)) hall = 0;
+                    CHK("onix huffbuild: pairs split bytes round-robin", hall == 1);
+                    memset(hdst, 0, sizeof hdst);
+                    CHK("onix huffbuild: runs table + split decodes",
+                        eng_kraken_onix_huffbuild(v_runs_v, sizeof v_runs_v, 3, hdst, kerr, sizeof kerr) == 1);
+                    CHK("onix huffbuild: runs split bytes [0,1,2]",
+                        hdst[0] == 0 && hdst[1] == 1 && hdst[2] == 2);
                 }
-                arr[0] = 0x02; arr[1] = 0x20;
-                CHK("onix huffbuild: general form f3<=4 -> honest stop at body",
-                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
-                    strstr(kerr, "body not yet reconstructed") != NULL);
-                arr[1] = 0xA0;
-                CHK("onix huffbuild: general form f3>4 -> bad Huffman table",
-                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
-                    strcmp(kerr, "kraken: bad Huffman table") == 0);
                 arr[0] = 0x7F; arr[1] = 0xFF;
-                CHK("onix huffbuild: form 0x7f f3=7 -> bad Huffman table",
-                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
-                    strcmp(kerr, "kraken: bad Huffman table") == 0);
             }
         }
         {   /* kraken encoder: compress -> decompress byte-exact roundtrips */

@@ -1131,3 +1131,78 @@ diagnostic cleanly.
 - UNIT 93 PASS (+10 huffbuild vectors); SMOKE 247 PASS; PS5 build OK.
 - Open: body reconstruction (unify the two loop variants; exact
   Kraft accumulation; split semantics) — next round.
+
+## Update 16 — mod-b Huffman builder + stream split fully reconstructed
+
+The builder body (ref 0x79090), its Exp-Golomb run helper (0x7a700)
+and the stream split (0x7aa80) are now reconstructed end-to-end and
+implemented in `eng_kraken_onix_huffbuild`; `eng_kraken_onix_arrayhdr`
+validates type-2 arrays through it. This corrects Update 15's
+header-phase reading (the "form byte" is really a 2-bit dispatch).
+
+**Entry dispatch:** s0 (byte0 bit7) set → "kraken: unsupported
+Huffman table form". s1 (byte0 bit6) clear → PAIRS form; set → RUNS
+form.
+
+**PAIRS form:** count8 = next 8 bits (byte0 low 6 bits + byte1 top
+2). 0 → "kraken: empty Huffman table". 1 → single-symbol: next 8
+bits are the symbol; the table must be exactly 3 bytes (18 grammar
+bits) else "kraken: single-symbol Huffman table has the wrong
+size"; success memsets dst for out_len bytes. >1 → f3 = next 3 bits
+(>4 → "kraken: bad Huffman table"), then count8 records
+[sym:8][code:f3]; len = code+1, code>10 → "kraken: bad Huffman
+code length".
+
+**RUNS form:** class = next 2 bits, flag = next 1 bit. Symbols are
+implicit (0,1,...,255). (skip,run) groups are Exp-Golomb values via
+helper 0x7a700 — fully decoded: z leading zeros (z>=8 → "kraken:
+bad Huffman table run"), V = (1<<(z+1))-1+info with info = z+1
+bits, consuming 2z+2 bits; V>=1 always. Skip past symbol 256 →
+"kraken: bad Huffman table"; run past 256 → "kraken: Huffman table
+overruns". Each filled symbol's length is delta-coded:
+[z zeros][1][info:class bits], z <= 0x14>>class, u = (z<<class)|
+info, delta = zigzag(u); len = pred+delta must be in [1,11] else
+"kraken: bad Huffman code length". pred comes from an adaptive
+state (init 0x20; pred = (state+2)>>2 arithmetic;
+state = ((3*state+2)>>2)+len). The flag bit suppresses only the
+first skip. Filling stops at symbol 256; <2 pairs → "bad Huffman
+table".
+
+**Kraft checks (both forms):** stable counting sort by length;
+cumulative sum in maxlen scale — exceeding 2^maxlen at any point →
+"kraken: oversubscribed Huffman code"; final sum != 2^maxlen →
+"kraken: incomplete Huffman code".
+
+**Split decode (0x7aa80):** table bytes consumed =
+ceil(grammar_bits/8). split_off+3 > len → "kraken: truncated
+Huffman array". u16LE nA at split_off; B_start = split_off+2+nA
+> len → "kraken: bad Huffman split". Three bit readers (LSB-first
+per byte): A forward over [split_off+2, B_start), B backward from
+the last byte, B forward from B_start. Output position i uses
+reader i%3 (A, B-back, B-fwd) — the reference's 15-symbol batch
+loop is the unrolled form of this round-robin. End checks:
+ceil(A_bits/8) == nA and ceil(Bback_bits/8)+ceil(Bfwd_bits/8) ==
+len-B_start, else "kraken: Huffman streams do not meet". The
+builder returns the split result directly; its direction byte
+[+0x44] is always 0 (init-only), so all backward code in the
+builder/run-helper is dead — only the split's B-back reader runs
+backward.
+
+**Integration:** arrayhdr type-2 (both header forms) now runs the
+builder in validate-only mode (dst=NULL; the split decode still
+runs in full). size_out = out_len (v_hi+1 / pv+1) per the variant
+store at 0x78004 — this fixes the port's earlier v_hi/pv values.
+Divergences recorded: len==0 and mid-grammar bit exhaustion fail
+cleanly with the grammar's diagnostics instead of the reference's
+assert panics (0x7b738/0x7b746, still unread).
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (official path untouched).
+- UNIT 102 PASS (+19: pairs/runs full decodes, single-symbol,
+  every builder/split diagnostic, arrayhdr end-to-end); SMOKE 247
+  PASS; PS5 build OK; 20k-case ASan/UBSan fuzz over random tables
+  clean.
+- Entropy-layer coverage: 35% → 80%. Remaining: half-decoder
+  streams 0x780b0/0x78620 and full Onix half-decode integration;
+  assert helpers 0x7b738/0x7b746.

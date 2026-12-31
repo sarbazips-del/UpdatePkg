@@ -1995,7 +1995,7 @@ fail:
  * Onix Kraken framing validators (embedded mod-b, PR #16 / Z.ai).
  * Disassembly-verified against the reference's own codec inside the
  * embedded ampr-emu-ng module; exact reference diagnostics. The
- * entropy layer stops honestly (see eng_kraken_onix_arrayhdr).
+ * entropy layer (builder + split) is reconstructed — Update 16.
  * ===================================================================== */
 int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span,
                              size_t flags, size_t *half_len, char *err, size_t errcap)
@@ -2127,10 +2127,10 @@ int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
  *       q = ((b1&3)<<8) | b2;  pv = q + (((b0&0xF)<<6) | (b1>>2)).
  *   Checks, in reference order: header truncated -> "kraken: truncated
  *   array"; span-value ordering / >= half_len / table overrun ->
- *   "kraken: bad Huffman array size". The Huffman table body follows
- *   and is decoded by the reference's builder (ref 0x79090 — not
- *   reconstructed yet; this validator stops after the header checks,
- *   with consumed/size_out carrying the pinned values).
+ *   "kraken: bad Huffman array size". The table body is then run
+ *   through the full builder (ref 0x79090, reconstructed — Update 16)
+ *   in validate-only mode; success carries consumed = hdr + v_lo and
+ *   size_out = out_len (v_hi+1 / pv+1, the reference's f8 field).
  */
 int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
                              size_t half_len, size_t *consumed, size_t *size_out,
@@ -2194,13 +2194,13 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
             set_err(err, errcap, "kraken: bad Huffman array size");
             return 0;
         }
+        if (!eng_kraken_onix_huffbuild(p + 3, q, (size_t)pv + 1, NULL,
+                                       err, errcap))
+            return 0;
         if (consumed) *consumed = 3 + (size_t)q;
-        if (size_out) *size_out = pv;
+        if (size_out) *size_out = (size_t)pv + 1;
         if (is_entropy) *is_entropy = 1;
-        set_err(err, errcap,
-                "kraken: Huffman table not yet reconstructed "
-                "(header validated; see docs/EMBEDDED_MODULES.md)");
-        return 0;
+        return 1;
     }
     if (avail < 5) {
         set_err(err, errcap, "kraken: truncated array");
@@ -2215,80 +2215,347 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
             set_err(err, errcap, "kraken: bad Huffman array size");
             return 0;
         }
+        if (!eng_kraken_onix_huffbuild(p + 5, v_lo, (size_t)v_hi + 1, NULL,
+                                       err, errcap))
+            return 0;
         if (consumed) *consumed = 5 + (size_t)v_lo;
-        if (size_out) *size_out = v_hi;
+        if (size_out) *size_out = (size_t)v_hi + 1;
         if (is_entropy) *is_entropy = 1;
-        set_err(err, errcap,
-                "kraken: Huffman table not yet reconstructed "
-                "(header validated; see docs/EMBEDDED_MODULES.md)");
-        return 0;
+        return 1;
     }
 }
 
-/* Huffman table builder, header phase (ref VA 0x79090).
+/* ---- Onix Huffman builder internals (refs 0x79090 / 0x7aa80) ---- */
+
+/* MSB-first bit reader over the table bytes (zero-fill past the end;
+ * see the divergence notes on eng_kraken_onix_huffbuild). */
+typedef struct { const uint8_t *src; size_t len; size_t bitpos; } onix_mr_t;
+
+static unsigned onix_mr_bit(const onix_mr_t *r, size_t pos)
+{
+    size_t byte = pos >> 3;
+    if (byte >= r->len) return 0;
+    return (unsigned)(r->src[byte] >> (7 - (pos & 7))) & 1u;
+}
+
+static uint32_t onix_mr_read(onix_mr_t *r, unsigned n)
+{
+    uint32_t v = 0;
+    unsigned i;
+    for (i = 0; i < n; i++) v = (v << 1) | onix_mr_bit(r, r->bitpos++);
+    return v;
+}
+
+static unsigned onix_mr_z(const onix_mr_t *r)
+{
+    unsigned z = 0;
+    while (z < 64 && onix_mr_bit(r, r->bitpos + z) == 0) z++;
+    return z;
+}
+
+/* Exp-Golomb read of the run helper (ref 0x7a700) — its return value
+ * V is >= 1: codeword [z zeros][1][info : z+1 bits] with
+ * V = (1<<(z+1))-1+info, consuming 2z+2 bits. The helper errors
+ * "kraken: bad Huffman table run" iff the top window byte after
+ * refill is zero, i.e. iff z >= 8. */
+static int onix_eg0(onix_mr_t *r, uint32_t *out)
+{
+    unsigned z = onix_mr_z(r);
+    if (z >= 8) return 0;
+    r->bitpos += z + 1;
+    *out = (1u << (z + 1)) - 1u + onix_mr_read(r, z + 1);
+    return 1;
+}
+
+/* Canonical decode tables built from a (sym,len) list. */
+typedef struct {
+    uint8_t sorted[256];
+    uint32_t first[12];
+    unsigned count[12];
+    unsigned off[12];
+    unsigned maxlen;
+} onix_dec_t;
+
+/* Stable counting sort by length (ref 0x7a240) + Kraft checks in
+ * maxlen scale (ref 0x7a447..0x7a583): cumulative sum over the
+ * limit -> "oversubscribed"; final sum != limit -> "incomplete". */
+static int onix_dec_build(const uint8_t *psym, const uint8_t *plen,
+                          unsigned npairs, onix_dec_t *dec,
+                          char *err, size_t errcap)
+{
+    unsigned i, L, maxlen = 0;
+    uint32_t cum = 0, limit;
+    for (i = 0; i < npairs; i++)
+        if (plen[i] > maxlen) maxlen = plen[i];
+    dec->maxlen = maxlen;
+    memset(dec->count, 0, sizeof dec->count);
+    memset(dec->off, 0, sizeof dec->off);
+    memset(dec->first, 0, sizeof dec->first);
+    if (maxlen == 0 || maxlen > 11) { /* unreachable by construction */
+        set_err(err, errcap, "kraken: incomplete Huffman code");
+        return 0;
+    }
+    for (i = 0; i < npairs; i++) dec->count[plen[i]]++;
+    dec->off[1] = 0;
+    for (L = 2; L <= 11; L++) dec->off[L] = dec->off[L - 1] + dec->count[L - 1];
+    for (L = 1; L <= 11; L++) {
+        unsigned n = 0;
+        for (i = 0; i < npairs; i++)
+            if (plen[i] == L) dec->sorted[dec->off[L] + n++] = psym[i];
+    }
+    limit = 1u << maxlen;
+    /* walk in sorted order for the Kraft accumulation */
+    cum = 0;
+    for (L = 1; L <= 11; L++) {
+        unsigned k;
+        for (k = 0; k < dec->count[L]; k++) {
+            cum += 1u << (maxlen - L);
+            if (cum > limit) {
+                set_err(err, errcap, "kraken: oversubscribed Huffman code");
+                return 0;
+            }
+        }
+    }
+    if (cum != limit) {
+        set_err(err, errcap, "kraken: incomplete Huffman code");
+        return 0;
+    }
+    dec->first[1] = 0;
+    for (L = 2; L <= 11; L++)
+        dec->first[L] = (dec->first[L - 1] + dec->count[L - 1]) << 1;
+    return 1;
+}
+
+/* Stream-split decode (ref 0x7aa80). Layout after the table bytes:
+ * u16LE nA, stream A (forward), stream B (decoded from both ends).
+ * Output position i is decoded by reader i%3: 0 = A forward,
+ * 1 = B backward, 2 = B forward; bits are LSB-first per byte within
+ * each reader (codeword bits arrive MSB-first). Consumption must
+ * meet exactly: ceil(A_bits/8) == nA and
+ * ceil(Bback_bits/8) + ceil(Bfwd_bits/8) == B region length. */
+static int onix_huff_split(const uint8_t *src, size_t len, size_t split_off,
+                           size_t out_len, uint8_t *dst,
+                           const onix_dec_t *dec, char *err, size_t errcap)
+{
+    size_t nA, bstart, blen, i;
+    size_t abits = 0, bbbits = 0, bfbits = 0;
+
+    if (split_off + 3 > len) {
+        set_err(err, errcap, "kraken: truncated Huffman array");
+        return 0;
+    }
+    nA = (size_t)src[split_off] | ((size_t)src[split_off + 1] << 8);
+    bstart = split_off + 2 + nA;
+    if (bstart > len) {
+        set_err(err, errcap, "kraken: bad Huffman split");
+        return 0;
+    }
+    blen = len - bstart;
+    for (i = 0; i < out_len; i++) {
+        unsigned rd = (unsigned)(i % 3);
+        uint32_t code = 0;
+        unsigned clen;
+        int found = 0;
+        uint8_t sym = 0;
+        for (clen = 1; clen <= 11; clen++) {
+            unsigned bit;
+            if (rd == 0) {
+                if (abits >= nA * 8) goto starve;
+                bit = (unsigned)(src[split_off + 2 + (abits >> 3)] >>
+                                 (abits & 7)) & 1u;
+                abits++;
+            } else if (rd == 1) {
+                if (bbbits >= blen * 8) goto starve;
+                bit = (unsigned)(src[len - 1 - (bbbits >> 3)] >>
+                                 (bbbits & 7)) & 1u;
+                bbbits++;
+            } else {
+                if (bfbits >= blen * 8) goto starve;
+                bit = (unsigned)(src[bstart + (bfbits >> 3)] >>
+                                 (bfbits & 7)) & 1u;
+                bfbits++;
+            }
+            code = (code << 1) | bit;
+            if (clen <= dec->maxlen && dec->count[clen] &&
+                code >= dec->first[clen] &&
+                code - dec->first[clen] < dec->count[clen]) {
+                sym = dec->sorted[dec->off[clen] + (code - dec->first[clen])];
+                found = 1;
+                break;
+            }
+        }
+        if (!found) goto starve;
+        if (dst) dst[i] = sym;
+    }
+    if ((abits + 7) / 8 != nA ||
+        (bbbits + 7) / 8 + (bfbits + 7) / 8 != blen) {
+        set_err(err, errcap, "kraken: Huffman streams do not meet");
+        return 0;
+    }
+    return 1;
+starve:
+    set_err(err, errcap, "kraken: Huffman streams do not meet");
+    return 0;
+}
+
+/* Huffman table builder + stream split (ref VA 0x79090 / 0x7aa80).
  *
- * Pinned from disassembly (Update 15): the builder opens a 56-bit
- * MSB-first bit window over the table bytes. The first byte selects:
- *   bit7 set   -> "kraken: unsupported Huffman table form" (0x795db;
- *                 the sign-bit test on the first BE64 word)
- *   0          -> "kraken: empty Huffman table" (0x797c4, after refill)
- *   1          -> single-symbol form: consumed bits must round up to
- *                 exactly the table length (2 bytes: form + symbol),
- *                 else "kraken: single-symbol Huffman table has the
- *                 wrong size" (0x79950); on success dst is memset to
- *                 the symbol byte for out_len bytes and the builder
- *                 returns success (0x7986c..0x798a9)
- *   >1         -> general form: the next 3-bit field must be <= 4,
- *                 else "kraken: bad Huffman table" (0x7993f). The
- *                 body follows: (symbol, length) pairs with lengths
- *                 <= 10 ("bad Huffman code length", 0x79f99), Exp-
- *                 Golomb-0 runs via the helper at 0x7a700 ("bad
- *                 Huffman table run"), symbol count <= 0x100
- *                 ("Huffman table overruns", 0x79fba), Kraft checks
- *                 ("incomplete Huffman code" 0x7a102/0x7a583,
- *                 "oversubscribed Huffman code" 0x7a63b), then the
- *                 stream split at 0x7aa80. None of the body is
- *                 reconstructed yet — this validator stops after the
- *                 3-bit gate and says so.
+ * Full grammar reconstructed from disassembly (Updates 15–16). The
+ * builder opens an MSB-first bit window over the table bytes:
+ *   s0 (byte0 bit7) set      -> "kraken: unsupported Huffman table form"
+ *   s1 (byte0 bit6) clear    -> PAIRS form:
+ *       count8 = next 8 bits; 0 -> "kraken: empty Huffman table";
+ *       1 -> single-symbol: next 8 bits are the symbol; the table
+ *            must be exactly 3 bytes (18 grammar bits) else
+ *            "kraken: single-symbol Huffman table has the wrong
+ *            size"; dst is memset to the symbol for out_len bytes.
+ *       >1 -> count8 records [sym:8][code:f3], f3 = next 3 bits
+ *            (<=4 else "kraken: bad Huffman table"); len = code+1,
+ *            code>10 -> "kraken: bad Huffman code length".
+ *   s1 set                   -> RUNS form:
+ *       class = next 2 bits, flag = next 1 bit. Symbols are implicit
+ *       (0,1,2,...); the stream is (skip,run) groups of Exp-Golomb
+ *       values from the helper at 0x7a700 (V>=1; z>=8 -> "kraken:
+ *       bad Huffman table run"; skip past 256 -> "kraken: bad
+ *       Huffman table"; run past 256 -> "kraken: Huffman table
+ *       overruns"). Each filled symbol's length is delta-coded:
+ *       [z zeros][1][info:class bits], z <= 0x14>>class,
+ *       u=(z<<class)|info, delta = zigzag(u), len = pred+delta in
+ *       [1,11] (else "kraken: bad Huffman code length"), pred from
+ *       the adaptive state (init 0x20; pred=(state+2)>>2;
+ *       state=((3*state+2)>>2)+len). The flag suppresses only the
+ *       first skip. Filling stops at symbol 256; fewer than 2
+ *       pairs -> "kraken: bad Huffman table".
+ * Both forms then run the canonical Kraft checks and the split
+ * decode (see onix_huff_split).
  *
- * Divergence note: with len==0 the reference byte-tail path reads
- * past the buffer before reaching the empty check; we fail cleanly
- * with the same diagnostic instead.
+ * Divergences (clean error instead of reference panic/abort):
+ *  - len==0 (the reference byte-tail path reads out of bounds);
+ *  - bit exhaustion mid-grammar (reference asserts via 0x7b738 /
+ *    0x7b746): bits read as zero, failures surface through the
+ *    grammar's own diagnostics above.
+ * dst==NULL validates without writing (the split decode still runs
+ * in full); arrayhdr uses that mode. With dst set, out_len decoded
+ * bytes are written (single-symbol: memset).
  */
 int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
                               uint8_t *dst, char *err, size_t errcap)
 {
-    unsigned b0, f3;
+    onix_mr_t r;
+    uint8_t psym[256];
+    uint8_t plen[256];
+    unsigned npairs = 0;
+    onix_dec_t dec;
+    size_t split_off;
 
     if (!src || len == 0) {
         set_err(err, errcap, "kraken: empty Huffman table");
         return 0;
     }
-    b0 = src[0];
-    if (b0 & 0x80u) {
+    r.src = src; r.len = len; r.bitpos = 0;
+    if (onix_mr_read(&r, 1)) {
         set_err(err, errcap, "kraken: unsupported Huffman table form");
         return 0;
     }
-    if (b0 == 0) {
-        set_err(err, errcap, "kraken: empty Huffman table");
-        return 0;
-    }
-    if (b0 == 1) {
-        if (len != 2) {
-            set_err(err, errcap,
-                    "kraken: single-symbol Huffman table has the wrong size");
+    if (!onix_mr_read(&r, 1)) {
+        /* PAIRS form */
+        unsigned n = onix_mr_read(&r, 8);
+        if (n == 0) {
+            set_err(err, errcap, "kraken: empty Huffman table");
             return 0;
         }
-        if (dst && out_len) memset(dst, src[1], out_len);
-        return 1;
+        if (n == 1) {
+            unsigned sym = onix_mr_read(&r, 8);
+            if (len != 3) {
+                set_err(err, errcap,
+                        "kraken: single-symbol Huffman table has the wrong size");
+                return 0;
+            }
+            if (dst && out_len) memset(dst, (int)sym, out_len);
+            return 1;
+        }
+        {
+            unsigned f3 = onix_mr_read(&r, 3);
+            unsigned i;
+            if (f3 > 4) {
+                set_err(err, errcap, "kraken: bad Huffman table");
+                return 0;
+            }
+            for (i = 0; i < n; i++) {
+                unsigned sym = onix_mr_read(&r, 8);
+                unsigned code = onix_mr_read(&r, f3);
+                if (code > 10) {
+                    set_err(err, errcap, "kraken: bad Huffman code length");
+                    return 0;
+                }
+                psym[npairs] = (uint8_t)sym;
+                plen[npairs] = (uint8_t)(code + 1);
+                npairs++;
+            }
+        }
+    } else {
+        /* RUNS form */
+        unsigned cls = onix_mr_read(&r, 2);
+        unsigned flag = onix_mr_read(&r, 1);
+        unsigned zlim = 0x14u >> cls;
+        int32_t state = 0x20;
+        unsigned sym = 0;
+        int first = 1;
+        for (;;) {
+            uint32_t v, k;
+            if (!(first && flag)) {
+                if (!onix_eg0(&r, &v)) {
+                    set_err(err, errcap, "kraken: bad Huffman table run");
+                    return 0;
+                }
+                sym += v;
+                if (sym > 0x100) {
+                    set_err(err, errcap, "kraken: bad Huffman table");
+                    return 0;
+                }
+                if (sym == 0x100) break;
+            }
+            first = 0;
+            if (!onix_eg0(&r, &v)) {
+                set_err(err, errcap, "kraken: bad Huffman table run");
+                return 0;
+            }
+            if (sym + v > 0x100) {
+                set_err(err, errcap, "kraken: Huffman table overruns");
+                return 0;
+            }
+            for (k = 0; k < v; k++) {
+                unsigned z = onix_mr_z(&r);
+                uint32_t u;
+                int32_t delta, pred, L;
+                if (z > zlim) {
+                    set_err(err, errcap, "kraken: bad Huffman code length");
+                    return 0;
+                }
+                r.bitpos += z + 1;
+                u = ((uint32_t)z << cls) | onix_mr_read(&r, cls);
+                delta = (int32_t)(u >> 1) ^ -(int32_t)(u & 1u);
+                pred = (int32_t)((state + 2) >> 2);
+                L = pred + delta;
+                if ((uint32_t)(L - 1) > 10u) {
+                    set_err(err, errcap, "kraken: bad Huffman code length");
+                    return 0;
+                }
+                state = (int32_t)(((3 * state + 2) >> 2)) + L;
+                psym[npairs] = (uint8_t)sym;
+                plen[npairs] = (uint8_t)L;
+                npairs++;
+                sym++;
+            }
+            if (sym == 0x100) break;
+        }
+        if (npairs < 2) {
+            set_err(err, errcap, "kraken: bad Huffman table");
+            return 0;
+        }
     }
-    f3 = len > 1 ? (unsigned)(src[1] >> 5) : 0;
-    if (f3 > 4) {
-        set_err(err, errcap, "kraken: bad Huffman table");
-        return 0;
-    }
-    set_err(err, errcap,
-            "kraken: Huffman table body not yet reconstructed "
-            "(header validated; see docs/EMBEDDED_MODULES.md)");
-    return 0;
+    if (!onix_dec_build(psym, plen, npairs, &dec, err, errcap)) return 0;
+    split_off = (r.bitpos + 7) / 8;
+    return onix_huff_split(src, len, split_off, out_len, dst, &dec,
+                           err, errcap);
 }
