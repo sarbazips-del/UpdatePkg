@@ -1,9 +1,36 @@
 # Kraken / AMPR format notes (Phase 1 kickoff, 2026-12-30)
 
-Status: **decoder not yet implemented** — `src/engine/kraken.c` is an honest
-scaffold (fails cleanly, never fakes success). This note records everything
-proven first-hand so the bit-exact format work can resume without redoing
-the recon. Reference material was analyzed in `/tmp/ref2` (not committed).
+> **Update 2026-12-31 — the two-codec picture (Z.ai PR #16, integrated in
+> Update 12 below).** The reference contains **two different Kraken
+> codecs**:
+>
+> 1. **Official Oodle Kraken** — the retail PKG/PFS codec. Oracle: the ooz
+>    corpus below (official-encoder streams). The whole-stream/block-1
+>    observations in this file (u32 size prefix, `8c 06 …` block header +
+>    8-byte seed) belong to **this** codec. **Reconstructed on this
+>    branch** (Updates 3–11): complete decoder + encoder + CLI, oracle-
+>    verified byte-exact.
+> 2. **"Onix Kraken"** — the reference's *own* codec
+>    (`PKGB_SDK_META=kraken`, "SDK mode, Onix Kraken"), implemented inside
+>    an SCE module **embedded in the engine's .rodata** ("ampr-emu-ng
+>    0.4.0"). Extract it with `tools/extract_embedded.py`; the full write-up
+>    — container format, module map, and the disassembly-verified framing —
+>    is in **docs/EMBEDDED_MODULES.md**. The framing layers (block
+>    classifier, half-payload header, array headers) are implemented and
+>    unit-tested in `src/engine/kraken.c` with the reference's exact
+>    diagnostics; the entropy layer (Huffman split, "fuzzy" bit reader,
+>    offset/length streams) is mapped to functions (EMBEDDED_MODULES §5)
+>    and remains open.
+>
+> The "orphaned decoder strings" finding below is **superseded**: the
+> strings are not orphans — they are the data segment of the embedded
+> mod-b module (the code referencing them is inside the module, so no
+> outer-ELF code references them).
+
+Status: **decoder implemented** (Updates 3–7); encoder + CLI in Updates
+9/11; Onix framing validators integrated in Update 12. This note records
+everything proven first-hand. Reference material was analyzed in
+`/tmp/ref2` (not committed).
 
 ## What is proven (measured, not assumed)
 
@@ -854,3 +881,57 @@ API + CLI cover the encoder.
 - UNIT 54 PASS; SMOKE 247 PASS (incl. 5 new CLI checks).
 - Decoder fuzz 4800 cases ASan/UBSan clean; encoder fuzz 123
   cases byte-exact (ours + ooz).
+
+## Update 12 — Z.ai Phase 2 integrated (embedded modules + Onix validators)
+
+The parallel Z.ai session's round (PR #16, merged to main; report §20)
+landed while this branch's official-codec work was in flight. The two
+histories share no merge-base (main was rewritten), so the integration
+is manual and additive; the official decoder/encoder are untouched.
+
+**Discovery (docs/EMBEDDED_MODULES.md, tools/extract_embedded.py).**
+The reference engine embeds two complete PS5 SCE executables in its
+.rodata, each with a length+SHA-256 manifest: mod-a (633,094 B, the
+AMPR runtime — kernel APR/page-remap/AIO worker) and mod-b (775,312 B,
+"ampr-emu-ng 0.4.0" — the reference's own Kraken codec + AMPRZST1 zstd
+volumes). This explains the "orphaned" kraken strings: they are mod-b's
+data segment, referenced only by code inside mod-b.
+
+**Verified first-hand here.** The reference ELF in this environment
+hashes to `a7d72676…` — byte-identical to the doc's ELF. Running
+`tools/extract_embedded.py` reproduces both modules with manifest
+SHA-256 OK (mod-a `b44a986f…`, mod-b `8320eb65…`); a strings spot-check
+finds the documented back-to-back diagnostics at mod-b VA 0xa02eb,
+including "kraken: array overruns its chunk" at 0x9cd00 exactly as
+mapped. The load-image reconstruction (`.img` at true VAs) is what
+future mod-b disassembly should target.
+
+**Ported.** The three Onix framing validators
+(`eng_kraken_onix_classify` ref 0x75d00, `eng_kraken_onix_blockhdr`
+ref 0x75ed0, `eng_kraken_onix_arrayhdr` ref 0x77d30) now live at the
+end of src/engine/kraken.c with their exact diagnostics and +22 unit
+checks (UNIT 54 → 76). The type-2 entropy stop remains honest; its
+5-byte split unpacking is marked provisional in the source.
+
+**Scope correction for Updates 10/11.** Those ELF scans covered only
+the OUTER engine binary. Mod-b was not scanned by us; Z.ai's function
+map (EMBEDDED_MODULES §5) lists no Kraken CRC function inside mod-b —
+the only CRC32C (hardware Castagnoli) use is the AMPRZST1 volume-header
+parser (ref 0x7b350), a different format. This is consistent with, and
+mildly strengthens, our no-consumption verdict for the official path;
+it does not change any decoder behaviour.
+
+**Open question (recorded, not resolved):** is Onix framing
+wire-compatible with official streams? Mod-b array types are 3-bit
+{0 raw, 2 entropy} vs official 4-bit types up to 12, and mod-b expects
+an explicit H0 excess-length byte after the seed. Until mod-b's
+entropy layer is reconstructed (builder 0x79090, split 0x7aa80, stream
+decoders 0x780b0/0x78620) or a mod-b-produced sample surfaces, treat
+the two as separate codecs: official = retail PKG/PFS (ours, complete);
+Onix = reference's own packs (validators only).
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (official decoder unchanged).
+- UNIT 76 PASS; SMOKE 247 PASS; PS5 (zig) build re-verified.
+- Extractor re-run in-environment: both module manifests verify.

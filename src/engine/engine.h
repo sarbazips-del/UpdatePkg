@@ -113,4 +113,36 @@ int eng_kraken_compress(const uint8_t *src, size_t src_len,
                         uint8_t *dst, size_t dst_cap, size_t *dst_len,
                         int level, char *err, size_t errcap);
 
+/* ---------- Onix Kraken (reference's own codec, embedded mod-b) ----------
+ * The reference engine embeds two SCE modules in its .rodata
+ * (docs/EMBEDDED_MODULES.md, tools/extract_embedded.py); mod-b
+ * ("ampr-emu-ng 0.4.0") contains the reference author's own Kraken
+ * codec. Its framing layers were disassembly-verified in the parallel
+ * Z.ai session (PR #16) and are implemented below with the reference's
+ * exact diagnostics. The entropy layer (Huffman split + bit reader +
+ * offset/length streams) is mapped to mod-b functions but not yet
+ * reconstructed — the type-2 validator stops honestly there. The
+ * official Oodle codec above is a separate, complete implementation.
+ */
+
+/* Onix Kraken — block classifier (mod-b ref VA 0x75d00) */
+int eng_kraken_onix_classify(size_t dst_len, size_t chunk_span, size_t half_span,
+                             size_t *half_len, char *err, size_t errcap);
+
+/* Onix Kraken — half-payload header (mod-b ref VA 0x75ed0):
+ * 8-byte seed, H0 excess header (1/2-byte forms), overrun guards. */
+typedef struct {
+    uint8_t  seed[8];    /* first 8 output bytes (when has_seed) */
+    unsigned excess_len; /* excess stream length in bytes */
+    size_t   hdr_len;    /* header bytes consumed */
+} eng_kraken_onix_hdr;
+int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
+                             eng_kraken_onix_hdr *out, char *err, size_t errcap);
+
+/* Onix Kraken — array header (mod-b ref VA 0x77d30): type 0 raw
+ * (2/3-byte forms), type 2 entropy (header validated, then honest stop). */
+int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
+                             size_t half_len, size_t *consumed, size_t *size_out,
+                             int *is_entropy, char *err, size_t errcap);
+
 #endif

@@ -23,8 +23,10 @@ below is present in code and exercised by automated tests.
 | Reference package | ✅ 77 entries (68 files + 9 dirs); embedded ELF hash matches |
 | Reference GUI blob | ✅ **Decrypted** (2,164,992 B HTML, SHA-256 `d44ed260…03495`) |
 | API route parity | ✅ Reference GUI and our GUI expose the **identical** `/api/` set (74 = 74); our server implements all of them (79 route literals incl. aliases) |
-| Smoke tests | ✅ **215 PASS / 0 FAIL** (`make smoke`) |
-| Unit tests | ✅ **41 PASS / 0 FAIL** (`make unit`) |
+| Smoke tests | ✅ **247 PASS / 0 FAIL** (`make smoke`) |
+| Unit tests | ✅ **76 PASS / 0 FAIL** (`make unit`) |
+| Embedded SCE modules | ✅ **Discovered & extracted** from the reference engine's `.rodata` (parallel Z.ai session, PR #16): the AMPR runtime + "ampr-emu-ng 0.4.0" containing the reference's own Kraken codec ([docs/EMBEDDED_MODULES.md](docs/EMBEDDED_MODULES.md)) |
+| Official Oodle Kraken | ✅ **Complete decoder + encoder** (oracle-verified byte-exact; `fmt=kraken`, CLI `.kraken`) |
 | Sanitizers | ✅ ASan+UBSan clean |
 | CI | ✅ clang-18 / prospero toolchain, green on every push |
 | Latest release | `v18-rebuilt.2` (see [Releases](https://github.com/sarbazips-del/UpdatePkg/releases)) |
@@ -156,8 +158,8 @@ release on every `v*` tag.
 ## Testing
 
 ```sh
-make unit       # 41 engine asserts: crypto oracles, LZ4/ZSTD, ZIP, exFAT, PKG round-trips
-make smoke      # 215 end-to-end HTTP checks against the host build (tools/smoke_test.sh)
+make unit       # 76 engine asserts (crypto oracles, LZ4/ZSTD, ZIP, exFAT, PKG round-trips, Kraken official + Onix framing)
+make smoke      # 247 end-to-end HTTP checks against the host build (tools/smoke_test.sh)
 ```
 
 Both suites also pass under ASan+UBSan with zero sanitizer reports.
@@ -176,13 +178,15 @@ src/
   crypto.c embed_gui_blob.c     GUI blob decrypt + embedded blob (generated)
   platform_ps5.c        PS5 install/uninstall (SceAppInstUtil), host stubs
   cli.c pair.c settings.c notify.c home_tile.c util.c
-  engine/               pkg.c zip.c rar.c exfat.c pack.c sha3.c aes_xts.c
+  engine/               pkg.c zip.c rar.c exfat.c pack.c sha3.c aes_xts.c kraken.c kraken_enc.c
 webui/index.html        web GUI source (contract for all audits)
 tools/
   embed_gui.py          GUI -> encrypted blob (AES-128-CBC + XOR chain)
-  smoke_test.sh         215-check end-to-end test suite
-tests/unit_engines.c    41 engine unit asserts
-REVERSE_ENGINEERING_REPORT.md   full 19-section RE report
+  extract_embedded.py   reference-ELF embedded SCE modules -> blobs/images
+  smoke_test.sh         247-check end-to-end test suite
+tests/unit_engines.c    76 engine unit asserts
+REVERSE_ENGINEERING_REPORT.md   full RE report (§20 = embedded-modules round)
+docs/EMBEDDED_MODULES.md  the embedded SCE modules + Kraken decoder map
 docs/external/          archived parallel-session report
 webui-workshop/         React/Vite browser RE workshop (builds & verified)
 BUILDING.md  VERIFICATION.md  HOME_SCREEN.md   project notes

@@ -408,3 +408,102 @@ make ps5                                   # onix-hub.elf
 - **پروب‌های black-box روی اوراکل:** الگوی ‎`8c 06`‎ فقط در ابتدای استریم (بلاک اول) رخ می‌دهد و مرز بلاک‌های بعدی هیچ لنگر بایتی (seed/header) ندارد — پنجره‌ی LZ بین بلاک‌ها پیوسته است. جهش در بایت‌های ۰ تا ۳ هدر خطای سخت می‌دهد؛ بیت ۳ از بایت ۵ هدر یک فلگ mode سراسری است (جهش آن دیکود را موفق ولی از بایت ۸ خروجی متفاوت می‌کند). ‏ooz روی ورودی ناقص هیچ خروجی جزئی نمی‌نویسد، پس پروب truncation ممکن نیست و فقط مقایسه‌ی خروجی کامل در جهش‌های موفق جواب می‌دهد.
 
 جزئیات کامل، آدرس‌ها و گام‌های بعدی در ‎`docs/KRAKEN_FORMAT_NOTES.md`‎ (بخش به‌روزرسانی ‎`oodle_rt`‎) ثبت شد؛ پیاده‌سازی دیکودر هنوز در مرحله‌ی scaffold صادقانه است و پین‌کردن بیت‌به‌بیت فرمت (با نقشه‌ی جهش بیت‌به‌بیت هدر و ناحیه‌ی جدول Huffman) ادامه دارد.
+## ۲۰. دور ۲۰۲۶-۱۲-۳۱ — دریافت مستقیم مرجع، کشف ماژول‌های جاسازی‌شده، و فاز ۲ Kraken
+
+**منشأ:** در این دور، هر دو فایل مرجع مستقیماً از GitHub Releases دانلود و **اول‌شخص** تحلیل شدند
+(برخلاف §۲ که دریافت ناموفق بود و §۱۹ که به آپلود کاربر وابسته بود):
+
+- `onix-hub.elf` — ‏۱۲٬۷۵۸٬۷۴۴ بایت — sha256 `a7d726767f8e275ae1dc55cf60c3df6b89549b76b70594fe3b62cf9f2da77768` ✓ (برابر متادیتای ریلیز)
+- `PPSA01959.zip` — ‏۲۸٬۰۵۱٬۰۶۶ بایت — sha256 `5aeb0794b714aaa91918d268b215e9611e9adbbe53e8c1cb2fd350d387a9d9d0` ✓
+- CRC همه‌ی ۷۷ ورودی ZIP سالم؛ بدون مسیر traversal؛ ‏ELF داخل ZIP با ELF ریلیز **بیت‌به‌بیت یکسان**.
+- helperهای ZIP همگی ELF64/FreeBSD هستند؛ ‏`updater.elf/lapy.elf/pkg-installer.elf/browser-capture.elf/relauncher.elf`
+  **unstripped** با نمادهای ps5-payload-sdk؛ ‏`lapy-manifest.json` و `sce_sys/param.json` مطابق §۱۹.
+
+### ۲۰.۱ کشف اصلی: دو ماژول اجرایی SCE جاسازی‌شده در موتور مرجع
+
+تحلیل ارجاعات `.rodata` (همه‌ی targetهای rip-relative دیس‌اسمبلی + همه‌ی addendهای relocation)
+نشان داد نواحی بزرگی از `.rodata` هیچ ارجاعی از کد بیرونی ندارند. نگاشت دقیق این نواحی،
+دو blob پشت‌سرهم را آشکار کرد که هر یک با مَجیک SCE ‏`0x1D3D154F` شروع می‌شوند و هر یک
+با مانیفست `[u64 طول][۶۴ کاراکتر sha256 هگز][پد صفر]` تمام می‌شوند:
+
+| ماژول | آفست فایل | حجم | sha256 (تأییدشده با مانیفست) | هویت |
+|---|---|---|---|---|
+| mod-a | `0x621700` | ۶۳۳٬۰۹۴ | `b44a986f2fa9903e74a34cbbd4681e899cd99196613652cd073ed11f2ca947c2` | رانتایم **AMPR** (کارگر APR کرنل PS5) |
+| mod-b | `0x6bc060` | ۷۷۵٬۳۱۲ | `8320eb65c16565f42031b9d88b15a447039f0fd7e5694faf5f1cb84cafdba218` | **«ampr-emu-ng 0.4.0»** — کدک Kraken + AMPR-ng |
+
+فرمت SELF این ماژول‌ها decode شد (جدول سگمنت ۰x۴۰-بایتی در +0x40 مرجع است، نه
+p_offsetهای ELF داخلی؛ ELF داخلی در +0x1A0 با `ET_SCE_RELEXEC=0xFE18`). ابزار
+`tools/extract_embedded.py` کل فرایند (استخراج + تأیید hash + بازسازی image بارگذاری) را
+تکرارپذیر می‌کند.
+
+**معمای «رشته‌های orphan دیکامپرسر» حل شد:** رشته‌های `kraken: …` در `.rodata`‌ی موتور،
+دیتاسگمنتِ mod-b هستند. کدِ استفاده‌کننده از آن‌ها داخل خود ماژول است (به همین دلیل هیچ
+کدی در ELF بیرونی به آن‌ها ارجاع نمی‌دهد) و پیام‌ها بدون NUL پشت‌سرهم‌اند چون ماژول هر
+پیام را با جفت `(اشاره‌گر، طول)` صریح ارجاع می‌دهد. موتور مرجع ماژول را درجا اجرا می‌کند
+(رشته‌ی لاگ `NAPS span %u … Kraken decode failed (%s)` متن خطای ماژول را از طریق `%s`
+عبور می‌دهد) و مسیرهای `/app0/kraken.image` و `/app0/ampr_*.index` و `/app0/ampr_commands.bin`
+در رشته‌های ماژول دیده می‌شوند.
+
+### ۲۰.۲ معنای معماری AMPR (از تحلیل mod-a)
+
+mod-a به زیرسیستم **APR کرنل PS5** لینک شده است: `sceKernelAprResolveFilepathsToIds*`،
+`sceKernelAprSubmitCommandBufferAndGetId`، ‏`sceKernelWriteRemapCommand`،
+`sceKernelWriteRemapIntoPrtCommand`، ‏`sceKernelBatchMap`، ‏`sceKernelMapDirectMemory`،
+AIO (`sceKernelAioSubmitReadCommandsMultiple`) و equeue. یعنی قابلیت «پک‌های LZ4/ZSTD»
+مرجع در واقع سرو فایل‌ها از طریق **page-remapping کرنل** است (ایندکس‌ها + فرمان‌نامه‌ی
+`AMPRCMD1` + volumeهای `AMPRZST1` با CRC32C سخت‌افزاری)، نه حلقه‌ی رمزگشایی userspace.
+کانتینرهای ONIXLZP1/ONIXZSP1 ما معادل عملکردی‌اند، نه معادل فرمتی (§۱۴ با مکانیزم شناسایی‌شده
+به‌روز شد). سروِ داخل‌بازی فقط روی کنسول قابل‌آزمایش است.
+
+### ۲۰.۳ فاز ۲ Kraken — تصویر دو-کدک و لایه‌های framing پیاده‌شده
+
+کشف شد که مرجع **دو کدک Kraken** دارد: ‏Oodle رسمی (کدک PKG/PFS ریتیل؛ اوراکل corpusیِ ooz)
+و «Onix Kraken» اختصاصی خود مرجع (`PKGB_SDK_META=kraken`) که پیاده‌سازی‌اش همان mod-b است.
+framing کدک Onix با دیس‌اسمبلی image بازسازی‌شده‌ی mod-b **pin شد** و در `src/engine/kraken.c`
+پیاده و تست شد (پیام‌های خطا عیناً از مرجع):
+
+- طبقه‌بند بلوک (ref `0x75d00`): ‏`dst_len∈[1,0x40000]`؛ ‏`chunk_span∈[half_span,0x80000]`؛
+  سپان صفر فقط برای نیمه‌ی all-zero (sparse؛ مرجع dst را memset صفر می‌کند)؛ نیمه‌ها
+  `min(dst_len,0x20000)`؛ «kraken: unexpected odd half».
+- هدر نیمه‌بلوک (ref `0x75ed0`): ‏seed هشت‌بایتی خام (۸ بایت اول خروجی)؛ ‏H0≤0xBF؛
+  ‏excess=H0&0x3F یا `+(b1<<5)`؛ گاردهای «truncated seed»/«chunk too short»/«excess overruns
+  the chunk». (مشاهده‌ی «8c 06 … + seed» در corpus مربوط به کدک رسمی است که هدر بلوک را
+  لایه‌ی PFSC قبل از این دیکامپر می‌خواند.)
+- هدر آرایه (ref `0x77d30`): نوع در bits 4-6؛ نوع ۰ خام (فرم ۲/۳ بایتی) و نوع ۲ entropy
+  (جفت ۱۸بیتی + جدول Huffman) با خطاهای «bad array size»/«unsupported array type»/
+  «array larger than a valid half allows»/«bad Huffman array size».
+- هدر volume زستد (ref `0x7b350`): مَجیک **«AMPRZST1»**، نسخه ۱، هدر ۰x۴۰ با CRC32C.
+
+نقشه‌ی کامل توابع دیکامپرسر (طبقه‌بند، دیکامپر نیمه، خواننده آرایه، سازنده‌ی Huffman،
+منطق split، استریمهای طول/آفست) در `docs/EMBEDDED_MODULES.md` §۵ ثبت شد. لایه‌ی entropy
+(جدول Huffman + بیت‌خوان «fuzzy») نقشه‌شده ولی هنوز بازتولید نشده و اعتبارسنجی‌ها
+در همان نقطه صادقانه می‌ایستند.
+
+### ۲۰.۴ نتایج این دور
+
+| مورد | نتیجه |
+|---|---|
+| دریافت و تأیید hash مرجع | ✅ اول‌شخص (ELF + ZIP + ۷۷ ورودی + برابری ELF داخل ZIP با ریلیز) |
+| کشف/تأیید ماژول‌های جاسازی‌شده | ✅ دو ماژول SCE با مانیفست sha256؛ ابزار `tools/extract_embedded.py` |
+| مستندات جدید | ✅ ‏`docs/EMBEDDED_MODULES.md` (کامل) + به‌روزرسانی `docs/KRAKEN_FORMAT_NOTES.md` |
+| پیاده‌سازی فاز ۲ Kraken | ✅ سه اعتبارسنج framing با خطاهای عین مرجع در `src/engine/kraken.c` |
+| تست واحد | ✅ ‏**UNIT PASS=67 FAIL=0** (از ۴۱؛ ‏+۲۶ چک framing) |
+| تست دود | ✅ ‏**SMOKE PASS=215 FAIL=0** |
+| بیلد host | ✅ |
+| بیلد PS5 (Zig fallback مثل قبل) | ✅ ‏`onix-hub.elf` ‏۹٬۲۲۰٬۶۷۲ B، ‏OSABI=FreeBSD، ‏sha256 `708b44b5f6e050dab45a617e73284a0315c2c8a484dcdad3e3e2d9f6efd9b15a` |
+| دیکامپرسر کامل Kraken (هر دو کدک) | ⏳ باز — لایه‌ی entropy، هدف دقیق‌شده در EMBEDDED_MODULES §۵ |
+| تست روی سخت‌افزار PS5 | ⏳ همچنان انجام نشده |
+
+### ۲۰.۵ لینک‌های این دور (کامیت، گردش‌کار، هم‌زمانی)
+
+- **PR #16 (این دور):** https://github.com/sarbazips-del/UpdatePkg/pull/16 — ‏۹ کامیت، ‏۹ فایل، ‎+973/−50.
+- **کامیت مرج روی `main`:** [`7001286`](https://github.com/sarbazips-del/UpdatePkg/commit/7001286275d1a62cbda515ad48b5bc1b05059a5b)
+- **گردش‌کارهای موفق:**
+  - شاخه (کامیت `2a16f41`): [اجرا 52902413756](https://github.com/sarbazips-del/UpdatePkg/actions/runs/52902413756) — job ‏`build` ✅ success
+  - `main` (کامیت مرج `7001286`): [اجرا 52903108975](https://github.com/sarbazips-del/UpdatePkg/actions/runs/52903108975) — ✅ success (run #82)
+- **ریلیز:** در این دور تگ/ریلیز منتشر **نشد** — کانکتور GitHub این محیط ابزار ساخت تگ ندارد و گردش‌کار ریلیز فقط با تگ `v*` اجرا می‌شود (بخش ۶ فایل `build.yml`). برای انتشار، تگ `v18-rebuilt.3` روی کامیت `7001286` کافی است؛ گردش‌کار همان‌جا build را تکرار و در صورت موفقیت، ELF ‏+ ‏`SHA256SUMS` را منتشر می‌کند. آخرین ریلیز موجود همچنان [`v18-rebuilt.2`](https://github.com/sarbazips-del/UpdatePkg/releases/tag/v18-rebuilt.2) است.
+- **هم‌زمانی با نشست موازی:** ‏[PR #15](https://github.com/sarbazips-del/UpdatePkg/pull/15) (شاخه‌ی `arena/cf4ade29-updatepkg`، ۱۰ کامیت، ۱۸ فایل) از یک نشست موازی هم‌چنان **باز** است: یافته‌های مکمل (نقشه‌ی lift کد رسمی Oodle: جدول دیسپچ ۹۴۲ بلوکی در `0x527ae0` و دیسپچر `0x4a6c80` در `docs/oodle_rt_liftmap.txt`؛ رد خوشه‌ی `0x26fb00` به‌عنوان inflate ‏DEFLATE/zlib؛ ‏`eboot.bin` به‌عنوان SELF رمزگشایی‌شده با کد plaintext). پس از merge این دور، آن شاخه نیاز به rebase/حل تداخل دارد (وضعیت `dirty`) و ادغام آن به دور بعدی سپرده شد.
+
+### ۲۰.۶ یکپارچه‌سازی در PR ‏#15 (شاخه‌ی `arena/cf4ade29-updatepkg`)
+
+داده‌های این دور (PR ‏#16) به‌صورت دستی و افزایشی در شاخه‌ی PR ‏#15 ادغام شد (دو تاریخچه merge-base مشترک ندارند؛ main بازنویسی شده است): ‏`docs/EMBEDDED_MODULES.md` و `tools/extract_embedded.py` عیناً آورده شدند، سه اعتبارسنج framing کدک Onix (`eng_kraken_onix_classify/blockhdr/arrayhdr`) با پیام‌های خطای دقیق مرجع به انتهای `src/engine/kraken.c` پورت شدند (+۲۲ چک unit؛ مجموع ۷۶)، و بخش ۲۰ به این گزارش ضمیمه شد. دیکودر/انکودر رسمی Oodle در آن شاخه (Updates ‏۳–۱۱ یادداشت Kraken) بدون تغییر باقی ماند. مستخرج در همین محیط دوباره اجرا و هر دو مانیفست SHA-256 تأیید شد (هش ELF مرجع `a7d72676…` دقیقاً همان هش مستند این دور است). جزئیات و سؤال بازِ سازگاری سیم‌بندی دو کدک در Update ‏۱۲ فایل `docs/KRAKEN_FORMAT_NOTES.md` ثبت شده است.
