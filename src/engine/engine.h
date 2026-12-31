@@ -142,7 +142,7 @@ int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
                              eng_kraken_onix_hdr *out, char *err, size_t errcap);
 
 /* Onix Kraken — array header (mod-b ref VA 0x77d30): type 0 raw
- * (2/3-byte forms), type 2 entropy (header validated, then honest stop). */
+ * (2/3-byte forms), type 2 entropy (full builder validation). */
 int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
                              size_t half_len, size_t *consumed, size_t *size_out,
                              int *is_entropy, char *err, size_t errcap);
@@ -161,5 +161,55 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
  * validates without writing. */
 int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
                               uint8_t *dst, char *err, size_t errcap);
+
+/* Onix Kraken — bit reader state shared by the half-decoder streams
+ * (mod-b refs 0x780b0 / 0x78620): MSB-first bit order; dir=0 reads
+ * bytes forward from `start`, dir=1 backward from `start` (first
+ * bit = MSB of src[start-1]). `bits` counts consumed bits. */
+typedef struct {
+    const uint8_t *src;
+    size_t len;
+    size_t start;
+    size_t bits;
+    uint8_t dir;
+} eng_kraken_onix_br;
+
+/* Onix Kraken — length stream (mod-b ref 0x780b0), one length per
+ * call: byte b<0xFF -> b+3+base; b==0xFF escapes to an
+ * Exp-Golomb-style read on alternating embedded readers (selected
+ * by escape-call parity): z leading zeros (z>=13 -> "kraken: bad
+ * length code"), value = (1<<(z+6))+info(z+6 bits)+0xC2+base.
+ * pos past the array -> "kraken: length missing". Callers pass
+ * base 0 (literal lengths) or 14 (match lengths). */
+typedef struct {
+    const uint8_t *src;
+    size_t len;
+    size_t pos;
+    size_t escapes;
+    eng_kraken_onix_br rd[2];
+} eng_kraken_onix_lenctx;
+int eng_kraken_onix_lenstream(eng_kraken_onix_lenctx *ctx, size_t pos, size_t base,
+                              size_t *out_len, size_t *out_pos, char *err, size_t errcap);
+
+/* Onix Kraken — offset stream (mod-b ref 0x78620): decodes up to 64
+ * offsets per call into the ctx ring; each entry's code byte picks
+ * a bit count read from alternating readers (entry parity).
+ * dir==0: n=(b>>4)+4, off=(b&15)+(((1<<n)|info)<<4)-0xF8,
+ * b>0xEF -> "kraken: offset beyond a block".
+ * dir!=0: n=b>>3, off=(((b&7)+8)<<n|info)-8,
+ * b>0xD7 -> "kraken: bad offset code".
+ * When none remain: ring[0]=0xFFFFFFFF, finished=1 (done state). */
+typedef struct {
+    uint32_t offsets[64];
+    const uint8_t *codebuf;
+    size_t total;      /* offsets to decode in all */
+    size_t done;       /* decoded so far */
+    size_t scratch;    /* ctx+0x118 mirror (zeroed on exit) */
+    size_t last_batch; /* ctx+0x120 */
+    eng_kraken_onix_br rd[2];
+    uint8_t dir;       /* ctx+0x1b8 variant selector */
+    uint8_t finished;  /* ctx+0x1b9 */
+} eng_kraken_onix_offctx;
+int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t errcap);
 
 #endif

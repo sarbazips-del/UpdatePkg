@@ -426,6 +426,139 @@ int main(void)
                     CHK("onix huffbuild: runs split bytes [0,1,2]",
                         hdst[0] == 0 && hdst[1] == 1 && hdst[2] == 2);
                 }
+                {
+                    /* lenstream (ref 0x780b0) */
+                    static const uint8_t lb[] = {5, 9, 0xFF};
+                    static const uint8_t esc_z0[] = {0x80};
+                    static const uint8_t esc_ff[] = {0xFF};
+                    static const uint8_t esc_z1[] = {0x40, 0x00};
+                    static const uint8_t esc_z12[] = {0x00, 0x08, 0x00, 0x00};
+                    static const uint8_t esc_zero[] = {0x00, 0x00};
+                    eng_kraken_onix_lenctx lc; size_t lv, lp;
+                    memset(&lc, 0, sizeof lc);
+                    lc.src = lb; lc.len = sizeof lb;
+                    CHK("onix lenstream: byte len 5+3",
+                        eng_kraken_onix_lenstream(&lc, 0, 0, &lv, &lp, kerr, sizeof kerr) == 1 &&
+                        lv == 8 && lp == 1);
+                    CHK("onix lenstream: byte len 9+3+14 (match base)",
+                        eng_kraken_onix_lenstream(&lc, 1, 14, &lv, &lp, kerr, sizeof kerr) == 1 &&
+                        lv == 26 && lp == 2);
+                    CHK("onix lenstream: pos>=len -> length missing",
+                        eng_kraken_onix_lenstream(&lc, 3, 0, &lv, &lp, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: length missing") == 0);
+                    lc.rd[1].src = esc_z0; lc.rd[1].len = 1;
+                    CHK("onix lenstream: escape#1 (rd1) z=0 -> 258",
+                        eng_kraken_onix_lenstream(&lc, 2, 0, &lv, &lp, kerr, sizeof kerr) == 1 &&
+                        lv == 258 && lp == 3);
+                    lc.rd[0].src = esc_ff; lc.rd[0].len = 1;
+                    CHK("onix lenstream: escape#2 (rd0) z=0 info63 -> 321",
+                        eng_kraken_onix_lenstream(&lc, 2, 0, &lv, &lp, kerr, sizeof kerr) == 1 &&
+                        lv == 321);
+                    memset(&lc, 0, sizeof lc);
+                    lc.src = lb; lc.len = sizeof lb;
+                    lc.rd[1].src = esc_z1; lc.rd[1].len = 2;
+                    CHK("onix lenstream: escape z=1 -> 322",
+                        eng_kraken_onix_lenstream(&lc, 2, 0, &lv, &lp, kerr, sizeof kerr) == 1 &&
+                        lv == 322);
+                    memset(&lc, 0, sizeof lc);
+                    lc.src = lb; lc.len = sizeof lb;
+                    lc.rd[1].src = esc_z12; lc.rd[1].len = 4;
+                    CHK("onix lenstream: escape z=12 -> 262338",
+                        eng_kraken_onix_lenstream(&lc, 2, 0, &lv, &lp, kerr, sizeof kerr) == 1 &&
+                        lv == (size_t)((1u << 18) + 0xC2u));
+                    memset(&lc, 0, sizeof lc);
+                    lc.src = lb; lc.len = sizeof lb;
+                    lc.rd[1].src = esc_zero; lc.rd[1].len = 2;
+                    CHK("onix lenstream: escape z>=13 -> bad length code",
+                        eng_kraken_onix_lenstream(&lc, 2, 0, &lv, &lp, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: bad length code") == 0);
+                    memset(&lc, 0, sizeof lc);
+                    lc.src = lb; lc.len = sizeof lb;
+                    lc.rd[1].src = esc_z0; lc.rd[1].len = 1;
+                    lc.rd[1].start = 1; lc.rd[1].dir = 1;
+                    CHK("onix lenstream: escape backward reader -> 258",
+                        eng_kraken_onix_lenstream(&lc, 2, 0, &lv, &lp, kerr, sizeof kerr) == 1 &&
+                        lv == 258);
+                }
+                {
+                    /* offstream (ref 0x78620) */
+                    eng_kraken_onix_offctx oc;
+                    static const uint8_t cb0[] = {0x00};
+                    static const uint8_t cb0f[] = {0x0F};
+                    static const uint8_t cbbad[] = {0xD8};
+                    static const uint8_t cbhi[] = {0xF0};
+                    static const uint8_t rdzero[] = {0x00, 0x00, 0x00, 0x00};
+                    static const uint8_t rd80[] = {0x80};
+                    static const uint8_t rdf0[] = {0xF0};
+                    uint8_t cb100[100];
+                    memset(cb100, 0, sizeof cb100);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cb0; oc.total = 1; oc.dir = 1;
+                    oc.rd[0].src = rdzero; oc.rd[0].len = 4;
+                    CHK("onix offstream: B byte 0x00 -> offset 0",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 &&
+                        oc.offsets[0] == 0 && oc.done == 1 && oc.last_batch == 1);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cb0f; oc.total = 1; oc.dir = 1;
+                    oc.rd[0].src = rdzero; oc.rd[0].len = 4;
+                    CHK("onix offstream: B byte 0x0F info0 -> 22",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 && oc.offsets[0] == 22);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cb0f; oc.total = 1; oc.dir = 1;
+                    oc.rd[0].src = rd80; oc.rd[0].len = 1;
+                    CHK("onix offstream: B byte 0x0F info1 -> 23",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 && oc.offsets[0] == 23);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cb0f; oc.total = 1; oc.dir = 1;
+                    oc.rd[0].src = rd80; oc.rd[0].len = 1;
+                    oc.rd[0].start = 1; oc.rd[0].dir = 1;
+                    CHK("onix offstream: B backward reader info1 -> 23",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 && oc.offsets[0] == 23);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cbbad; oc.total = 1; oc.dir = 1;
+                    CHK("onix offstream: B byte 0xD8 -> bad offset code",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: bad offset code") == 0 && oc.done == 0);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cb0; oc.total = 1; oc.dir = 0;
+                    oc.rd[0].src = rdzero; oc.rd[0].len = 4;
+                    CHK("onix offstream: A byte 0x00 -> offset 8",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 && oc.offsets[0] == 8);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cb0f; oc.total = 1; oc.dir = 0;
+                    oc.rd[0].src = rdf0; oc.rd[0].len = 1;
+                    CHK("onix offstream: A byte 0x0F info15 -> 263",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 && oc.offsets[0] == 263);
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cbhi; oc.total = 1; oc.dir = 0;
+                    CHK("onix offstream: A byte 0xF0 -> offset beyond a block",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: offset beyond a block") == 0);
+                    memset(&oc, 0, sizeof oc);
+                    {
+                        static const uint8_t cb2[] = {0x0F, 0x0F};
+                        oc.codebuf = cb2; oc.total = 2; oc.dir = 1;
+                        oc.rd[0].src = rdzero; oc.rd[0].len = 4;
+                        oc.rd[1].src = rd80; oc.rd[1].len = 1;
+                        CHK("onix offstream: readers alternate by entry",
+                            eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 &&
+                            oc.offsets[0] == 22 && oc.offsets[1] == 23);
+                    }
+                    memset(&oc, 0, sizeof oc);
+                    oc.codebuf = cb100; oc.total = 100; oc.dir = 1;
+                    oc.rd[0].src = rdzero; oc.rd[0].len = 4;
+                    oc.rd[1].src = rdzero; oc.rd[1].len = 4;
+                    CHK("onix offstream: batch clamps to 64",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 &&
+                        oc.done == 64 && oc.last_batch == 64);
+                    CHK("onix offstream: second batch 36",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 &&
+                        oc.done == 100 && oc.last_batch == 36);
+                    CHK("onix offstream: exhausted -> done state",
+                        eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 &&
+                        oc.offsets[0] == 0xFFFFFFFFu && oc.finished == 1 && oc.last_batch == 1);
+
+                }
                 arr[0] = 0x7F; arr[1] = 0xFF;
             }
         }

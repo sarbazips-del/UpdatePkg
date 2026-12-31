@@ -1206,3 +1206,68 @@ assert panics (0x7b738/0x7b746, still unread).
 - Entropy-layer coverage: 35% → 80%. Remaining: half-decoder
   streams 0x780b0/0x78620 and full Onix half-decode integration;
   assert helpers 0x7b738/0x7b746.
+
+---
+
+## Update 17 — half-decoder stream scanners (refs 0x780b0 / 0x78620)
+
+Both per-half stream scanners of the Onix half-decoder (0x75ed0) are
+now fully read from disassembly (tails and all four/two call sites
+included) and implemented as `eng_kraken_onix_lenstream` /
+`eng_kraken_onix_offstream` over a shared MSB-first bit-reader state
+(`eng_kraken_onix_br`: forward, or backward from `start`).
+
+**Length stream (0x780b0)** — one length per call; callers pass a
+base of 0 (literal lengths, sites 0x76cd4/0x772d6) or 14 (match
+lengths, sites 0x770df/0x778d1). State: byte array + pos, escape
+counter, two embedded bit readers. Grammar:
+
+- pos past the array -> "kraken: length missing" (VA 0xa0357);
+- byte b != 0xFF -> length = b + 3 + base;
+- byte == 0xFF -> escape counter++ and an Exp-Golomb-style read on
+  reader (counter & 1 ? rd[1] : rd[0]): z leading zero bits
+  (z >= 13 -> "kraken: bad length code", VA 0xa0340), then a 1 bit,
+  then z+6 info bits; length = (1 << (z+6)) | info + 0xC2 + base.
+  (The escape tail at 0x785ab folds the consumed bits into the
+  reader exactly as this prescribes: bitbuf <<= consumed,
+  bitcount -= consumed, result from the top bits.)
+
+**Offset stream (0x78620)** — decodes up to 64 offsets per call
+into a ctx ring; entries alternate readers by index within the call
+(batches start at even global indices in every reachable flow, so
+this equals global parity). Each entry's code byte b selects a bit
+count read from that entry's reader; the variant selector is a ctx
+flag byte:
+
+- flag == 0 (sites write 0): b > 0xEF -> "kraken: offset beyond a
+  block" (VA 0xa0586); n = (b >> 4) + 4; off = (b & 15) +
+  (((1 << n) | info) << 4) - 0xF8.
+- flag != 0: b > 0xD7 -> "kraken: bad offset code" (VA 0xa05a3);
+  n = b >> 3; off = (((b & 7) + 8) << n | info) - 8.
+
+When no offsets remain the call writes the 0xFFFFFFFF sentinel,
+sets the finished byte, and returns the done state; the reference
+clears ctx+0x118 and stores the batch size at ctx+0x120 on every
+exit (mirrored as `scratch`/`last_batch`).
+
+**Divergences recorded:** bit reads past either end zero-fill
+(the reference asserts through helpers 0x7b738/0x7b746, still
+unread); the done-state batch store is 1 in the port (the reference
+stores the remaining-count word, also 1 when exhausted — the main
+loop's other uses of ctx+0x120 remain to be traced during
+half-decode integration).
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (official path untouched; ooz rebuilt
+  locally for fresh oracles after an environment reset).
+- UNIT 123 PASS (+21 scanner vectors: plain/escape/z-boundary
+  lengths, both offset variants, reader parity, 64-clamp batches,
+  done state, every diagnostic); SMOKE 247 PASS; PS5 zig `cc`
+  compile of kraken.c OK (full link needs the gitignored SDK,
+  absent in this sandbox); 30k-case ASan/UBSan fuzz over both
+  scanners clean.
+- Entropy-layer coverage: 80% -> 85%. Remaining: full Onix
+  half-decode integration (the 0x75ed0 main loop), the seed/excess
+  wiring around it, and on-console runtime testing.
+

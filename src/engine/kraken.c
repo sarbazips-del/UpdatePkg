@@ -2559,3 +2559,132 @@ int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
     return onix_huff_split(src, len, split_off, out_len, dst, &dec,
                            err, errcap);
 }
+
+/* ---- Onix half-decoder streams (refs 0x780b0 / 0x78620) ---- */
+
+/* One bit from a stream reader at absolute offset k from its
+ * current position (zero-fill past the ends — the reference
+ * asserts via 0x7b746 there; see Update 17 divergences). */
+static unsigned onix_br_peek(const eng_kraken_onix_br *br, size_t k)
+{
+    size_t bits = br->bits + k;
+    if (!br->dir) {
+        size_t byte = br->start + (bits >> 3);
+        if (byte >= br->len) return 0;
+        return (unsigned)(br->src[byte] >> (7 - (bits & 7))) & 1u;
+    }
+    if ((bits >> 3) >= br->start) return 0;
+    return (unsigned)(br->src[br->start - 1 - (bits >> 3)] >>
+                      (7 - (bits & 7))) & 1u;
+}
+
+static uint32_t onix_br_read(eng_kraken_onix_br *br, unsigned n)
+{
+    uint32_t v = 0;
+    unsigned i;
+    for (i = 0; i < n; i++) v = (v << 1) | onix_br_peek(br, i);
+    br->bits += n;
+    return v;
+}
+
+static unsigned onix_br_z(const eng_kraken_onix_br *br)
+{
+    unsigned z = 0;
+    while (z < 64 && onix_br_peek(br, z) == 0) z++;
+    return z;
+}
+
+/* Length stream (ref 0x780b0): one length per call. See the
+ * declaration comment in engine.h for the grammar. The escape
+ * reader alternates by escape-call parity (counter incremented
+ * only on 0xFF bytes): odd escapes use rd[1], even rd[0]. */
+int eng_kraken_onix_lenstream(eng_kraken_onix_lenctx *ctx, size_t pos, size_t base,
+                              size_t *out_len, size_t *out_pos, char *err, size_t errcap)
+{
+    unsigned b, z;
+    eng_kraken_onix_br *rd;
+    uint32_t info;
+
+    if (!ctx || !ctx->src) {
+        set_err(err, errcap, "kraken: length missing");
+        return 0;
+    }
+    ctx->pos = pos;
+    if (pos >= ctx->len) {
+        set_err(err, errcap, "kraken: length missing");
+        return 0;
+    }
+    b = ctx->src[pos];
+    ctx->pos = pos + 1;
+    if (b != 0xFFu) {
+        if (out_len) *out_len = (size_t)b + 3 + base;
+        if (out_pos) *out_pos = pos + 1;
+        return 1;
+    }
+    ctx->escapes++;
+    rd = &ctx->rd[(ctx->escapes & 1) ? 1 : 0];
+    z = onix_br_z(rd);
+    if (z >= 13) {
+        set_err(err, errcap, "kraken: bad length code");
+        return 0;
+    }
+    rd->bits += z + 1;
+    info = onix_br_read(rd, z + 6);
+    if (out_len)
+        *out_len = (size_t)(((1u << (z + 6)) | info) + 0xC2u + base);
+    if (out_pos) *out_pos = pos + 1;
+    return 1;
+}
+
+/* Offset stream (ref 0x78620): up to 64 offsets per call into the
+ * ctx ring, readers alternating by entry index within the call
+ * (the reference's batches start at even global indices, so this
+ * equals global parity in every reachable flow). On error the
+ * partial batch stays written and `done` is not advanced. */
+int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t errcap)
+{
+    size_t rem, batch, i;
+
+    if (!ctx || !ctx->codebuf) {
+        set_err(err, errcap, "kraken: bad offset code");
+        return 0;
+    }
+    rem = ctx->total > ctx->done ? ctx->total - ctx->done : 0;
+    batch = rem < 64 ? rem : 64;
+    if (batch == 0) {
+        ctx->offsets[0] = 0xFFFFFFFFu;
+        ctx->finished = 1;
+        ctx->scratch = 0;
+        ctx->last_batch = 1;
+        return 1;
+    }
+    for (i = 0; i < batch; i++) {
+        unsigned b = ctx->codebuf[ctx->done + i];
+        eng_kraken_onix_br *rd = &ctx->rd[i & 1];
+        uint32_t info, v;
+        if (!ctx->dir) {
+            unsigned n;
+            if (b > 0xEFu) {
+                set_err(err, errcap, "kraken: offset beyond a block");
+                return 0;
+            }
+            n = (b >> 4) + 4;
+            info = onix_br_read(rd, n);
+            v = (uint32_t)(b & 15u) + ((((1u << n) | info) << 4)) - 0xF8u;
+        } else {
+            unsigned n;
+            if (b > 0xD7u) {
+                set_err(err, errcap, "kraken: bad offset code");
+                return 0;
+            }
+            n = b >> 3;
+            info = onix_br_read(rd, n);
+            v = ((((uint32_t)(b & 7u) + 8u) << n) | info) - 8u;
+        }
+        ctx->offsets[i] = v;
+    }
+    ctx->done += batch;
+    ctx->scratch = 0;
+    ctx->last_batch = batch;
+    return 1;
+}
