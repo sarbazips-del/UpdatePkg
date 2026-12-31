@@ -58,6 +58,22 @@ static int file_sha256(const char *path, uint8_t out[32])
     return 1;
 }
 
+/* کمکی تست AMPR: همان زنجیره‌ی CRC-32 IEEE بازتابیده (برای ساختن
+ * هدرهای AMPRZDT1 سازگار با اعتبارسنج). */
+static uint32_t ampr_ttab[256]; static int ampr_tready = 0;
+static uint32_t ampr_tstep(uint32_t c, uint8_t d)
+{
+    if (!ampr_tready) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; k++) v = (v & 1) ? (0xEDB88320u ^ (v >> 1)) : (v >> 1);
+            ampr_ttab[i] = v;
+        }
+        ampr_tready = 1;
+    }
+    return ampr_ttab[(c ^ d) & 0xff] ^ (c >> 8);
+}
+
 int main(void)
 {
     /* ── SHA-256 (FIPS 180-4) ── */
@@ -318,6 +334,243 @@ int main(void)
                     strstr(kerr, "Huffman table not yet reconstructed") != NULL);
             }
         }
+    }
+
+    /* ================= AMPR format family (ampr.c) =================
+     * طرح‌ها با دیس‌اسمبلی writer و reader مرجع پین شده‌اند
+     * (docs/AMPR_FORMATS.md). هر هدرِ «خوب» در خودِ تست ساخته می‌شود. */
+    {
+        static uint8_t b[512];
+        char err[256];
+        uint32_t tc; int ti;
+
+        /* --- AMPRCMD1 --- */
+        memset(b, 0, sizeof b);
+        memcpy(b, "AMPRCMD1", 8);
+        b[8]=1; b[0xA]=0x60; b[0xC]=0xC0; b[0xD]=0x00; b[0xE]=0x00; b[0xF]=0x00; /* total=0xC0 */
+        CHK("ampr cmd1 ok", eng_ampr_cmd1_validate(b, 0x60, err, sizeof err) == 1);
+        b[8] = 2;
+        CHK("ampr cmd1 bad version", eng_ampr_cmd1_validate(b, 0x60, err, sizeof err) == 0 &&
+            strstr(err, "version"));
+        b[8] = 1; b[0xA] = 0x50;
+        CHK("ampr cmd1 bad hdrsize", eng_ampr_cmd1_validate(b, 0x60, err, sizeof err) == 0 &&
+            strstr(err, "header size"));
+        b[0xA] = 0x60; b[0xF] = 0x41; /* total = 0x41000000 > 4 MiB */
+        CHK("ampr cmd1 ring too big", eng_ampr_cmd1_validate(b, 0x60, err, sizeof err) == 0 &&
+            strstr(err, "ring size"));
+        b[0xF] = 0x00;
+        CHK("ampr cmd1 truncated", eng_ampr_cmd1_validate(b, 0x20, err, sizeof err) == 0);
+        /* رکورد درست: magic + 0x600001 + seq + nsec */
+        memcpy(b + 0x60, "AMPRCMD1", 8);
+        b[0x60+8]=0x01; b[0x60+9]=0x00; b[0x60+10]=0x60; b[0x60+11]=0x00; /* 0x00600001 */
+        CHK("ampr cmd1 with record ok", eng_ampr_cmd1_validate(b, 0xC0, err, sizeof err) == 1);
+        b[0x60+11] = 0xFF; /* 0x006000FF */
+        CHK("ampr cmd1 bad record tag", eng_ampr_cmd1_validate(b, 0xC0, err, sizeof err) == 0 &&
+            strstr(err, "record"));
+        b[0x60+11] = 0x00;
+
+        /* --- AMPRPAK4 --- */
+        memset(b, 0, sizeof b);
+        memcpy(b, "AMPRPAK4", 8);
+        b[8]=4; b[0xC]=0x80;
+        b[0x14]=0x04; b[0x15]=0x03; b[0x16]=0x02; b[0x17]=0x01; /* 0x01020304 */
+        b[0x3C]=0x30; b[0x40]=0x0C; b[0x44]=0x20;
+        CHK("ampr pak4 ok", eng_ampr_pak4_validate(b, 0x80, err, sizeof err) == 1);
+        b[8] = 5;
+        CHK("ampr pak4 bad version", eng_ampr_pak4_validate(b, 0x80, err, sizeof err) == 0);
+        b[8] = 4; b[0x14] = 0x99;
+        CHK("ampr pak4 bad +0x14", eng_ampr_pak4_validate(b, 0x80, err, sizeof err) == 0);
+        b[0x14] = 0x04; b[0x40] = 0x21;
+        CHK("ampr pak4 bad +0x40", eng_ampr_pak4_validate(b, 0x80, err, sizeof err) == 0);
+        b[0x40] = 0x0C; b[0x78] = 1;
+        CHK("ampr pak4 bad +0x78", eng_ampr_pak4_validate(b, 0x80, err, sizeof err) == 0);
+        b[0x78] = 0;
+        CHK("ampr pak4 truncated", eng_ampr_pak4_validate(b, 0x40, err, sizeof err) == 0);
+
+        /* --- AMPRDAT3 --- */
+        memset(b, 0, sizeof b);
+        memcpy(b, "AMPRDAT3", 8);
+        b[8]=3; b[0xC]=0x40; b[0x14]=2; /* codec 2 */
+        CHK("ampr dat3 ok", eng_ampr_dat3_validate(b, 0x40, err, sizeof err) == 1);
+        b[0x14] = 4;
+        CHK("ampr dat3 bad codec", eng_ampr_dat3_validate(b, 0x40, err, sizeof err) == 0 &&
+            strstr(err, "codec"));
+        b[0x14] = 2; b[8] = 2;
+        CHK("ampr dat3 bad version", eng_ampr_dat3_validate(b, 0x40, err, sizeof err) == 0);
+        b[8] = 3; b[0x3C] = 1;
+        CHK("ampr dat3 bad +0x3c", eng_ampr_dat3_validate(b, 0x40, err, sizeof err) == 0);
+
+        /* --- AMPRZDT1 (با CRC سازگار: زنجیره روی [0..0x30)++[0x34..0x3C)) --- */
+        memset(b, 0, sizeof b);
+        memcpy(b, "AMPRZDT1", 8);
+        b[8]=1; b[0xC]=0x40;
+        b[0x10]=3;  /* A */
+        b[0x14]=16; /* B */
+        b[0x28]=0x56; b[0x29]=0x34; b[0x2A]=0x12; /* volSize = 0x123456 */
+        tc = 0xFFFFFFFFu;
+        for (ti = 0; ti < 0x30; ti++) tc = ampr_tstep(tc, b[ti]);
+        for (ti = 0x34; ti < 0x3C; ti++) tc = ampr_tstep(tc, b[ti]);
+        b[0x3C] = (uint8_t)(~tc); b[0x3D] = (uint8_t)(~tc >> 8);
+        b[0x3E] = (uint8_t)(~tc >> 16); b[0x3F] = (uint8_t)(~tc >> 24);
+        CHK("ampr zdt1 ok", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 1);
+        b[0x3C] ^= 1;
+        CHK("ampr zdt1 bad crc", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0 &&
+            strstr(err, "CRC"));
+        b[0x3C] ^= 1;
+        memcpy(b, "AMPRZST1", 8); /* جادوی اشتباهِ خوانده‌شده در دور قبل */
+        {   uint32_t c2 = 0xFFFFFFFFu;
+            for (ti = 0; ti < 0x30; ti++) c2 = ampr_tstep(c2, b[ti]);
+            for (ti = 0x34; ti < 0x3C; ti++) c2 = ampr_tstep(c2, b[ti]);
+            b[0x3C] = (uint8_t)(~c2); b[0x3D] = (uint8_t)(~c2 >> 8);
+            b[0x3E] = (uint8_t)(~c2 >> 16); b[0x3F] = (uint8_t)(~c2 >> 24);
+        }
+        CHK("ampr zdt1 rejects AMPRZST1 magic", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0);
+        memcpy(b, "AMPRZDT1", 8);
+        {   uint32_t c2 = 0xFFFFFFFFu;
+            for (ti = 0; ti < 0x30; ti++) c2 = ampr_tstep(c2, b[ti]);
+            for (ti = 0x34; ti < 0x3C; ti++) c2 = ampr_tstep(c2, b[ti]);
+            b[0x3C] = (uint8_t)(~c2); b[0x3D] = (uint8_t)(~c2 >> 8);
+            b[0x3E] = (uint8_t)(~c2 >> 16); b[0x3F] = (uint8_t)(~c2 >> 24);
+        }
+        b[0x10] = 16; /* A == B */
+        CHK("ampr zdt1 A>=B", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0);
+        b[0x10] = 3; b[0x14] = 0x11; b[0x15] = 0x10; /* B = 0x100011 > 0x1000 */
+        CHK("ampr zdt1 B too big", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0);
+        b[0x14] = 16; b[0x15] = 0;
+        b[0x28]=b[0x29]=b[0x2A]=0; b[0x2B]=b[0x2C]=b[0x2D]=b[0x2E]=b[0x2F]=0;
+        CHK("ampr zdt1 volSize zero", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0);
+        b[0x2F]=0xFF; b[0x2E]=0xFF; /* 0xFFFF000000000000 > 0xFFFEFFC0 */
+        CHK("ampr zdt1 volSize too big", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0);
+        b[0x2F]=0x00; b[0x2E]=0x00; b[0x30]=1;
+        CHK("ampr zdt1 reserved nonzero", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0);
+        b[0x30] = 0;
+
+        /* --- AMPRIDX3 (فایل کامل: هدر + رکوردها + مسیرها + پد + هش) --- */
+        {
+            static uint8_t idx[512];
+            const char *pa = "data/one.bin", *pb = "data/two.bin";
+            size_t la = strlen(pa), lb = strlen(pb);
+            uint64_t entries = 2, pathBytes = (la + 1) + (lb + 1);
+            uint64_t core = 0x30 + entries * 0x18 + pathBytes;
+            uint64_t fileSize = (core + 0xF) & ~(uint64_t)0xF;
+            uint32_t slots = 4; /* next_pow2(2*2) */
+            uint64_t ha, hb;
+            memset(idx, 0, sizeof idx);
+            memcpy(idx, "AMPRIDX3", 8);
+            idx[8]=3; idx[0xC]=0x18;
+            memcpy(idx+0x10, &entries, 8); memcpy(idx+0x18, &pathBytes, 8);
+            memcpy(idx+0x20, &fileSize, 8);
+            idx[0x28]=0x10; memcpy(idx+0x2C, &slots, 4);
+            /* رکوردها */
+            { uint32_t o0=0, l0=(uint32_t)la, o1=(uint32_t)(la+1), l1=(uint32_t)lb;
+              uint64_t A0=0x1111, B0=0x2222, A1=0x3333, B1=0x4444;
+              memcpy(idx+0x30, &o0, 4); memcpy(idx+0x34, &l0, 4);
+              memcpy(idx+0x38, &A0, 8); memcpy(idx+0x40, &B0, 8);
+              memcpy(idx+0x48, &o1, 4); memcpy(idx+0x4C, &l1, 4);
+              memcpy(idx+0x50, &A1, 8); memcpy(idx+0x58, &B1, 8); }
+            /* مسیرها */
+            memcpy(idx + 0x30 + entries*0x18, pa, la + 1);
+            memcpy(idx + 0x30 + entries*0x18 + la + 1, pb, lb + 1);
+            /* هش‌ها در جایگاه درج خطی: (hash?hash:1) & (slots-1) */
+            ha = eng_ampr_path_hash(pa, 0); hb = eng_ampr_path_hash(pb, 0);
+            { uint64_t h1 = ha ? ha : 1, h2 = hb ? hb : 1;
+              uint32_t s1 = (uint32_t)(h1 & 3), s2 = (uint32_t)(h2 & 3);
+              uint32_t i1 = 1, i2 = 2, f = 0;
+              memcpy(idx + fileSize + s1*0x10, &h1, 8); memcpy(idx + fileSize + s1*0x10 + 8, &i1, 4);
+              memcpy(idx + fileSize + s2*0x10, &h2, 8); memcpy(idx + fileSize + s2*0x10 + 8, &i2, 4);
+              memcpy(idx + fileSize + s1*0x10 + 0xC, &f, 4); }
+            size_t total = (size_t)fileSize + slots * 0x10;
+            CHK("ampr idx3 ok", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 1);
+            CHK("ampr idx3 tolerates trailing bytes",
+                eng_ampr_idx3_validate(idx, total + 8, err, sizeof err) == 1);
+            idx[0] = 'X';
+            CHK("ampr idx3 bad magic", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 0 &&
+                !strcmp(err, "ampr_emu.index: not a path index (bad magic)"));
+            idx[0] = 'A'; idx[8] = 2;
+            CHK("ampr idx3 bad version", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 0 &&
+                !strcmp(err, "ampr_emu.index: unsupported version/record size"));
+            idx[8] = 3;
+            { uint64_t e0 = 0; memcpy(idx+0x10, &e0, 8); }
+            CHK("ampr idx3 zero entries", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 0 &&
+                !strcmp(err, "ampr_emu.index: bad record count"));
+            memcpy(idx+0x10, &entries, 8);
+            { uint32_t s3 = 3; memcpy(idx+0x2C, &s3, 4); }
+            CHK("ampr idx3 slots not pow2", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 0 &&
+                !strcmp(err, "ampr_emu.index: damaged (slot table)"));
+            memcpy(idx+0x2C, &slots, 4);
+            { uint64_t e9 = 9; memcpy(idx+0x10, &e9, 8); } /* 9 > slots=4 */
+            CHK("ampr idx3 entries>slots", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 0);
+            memcpy(idx+0x10, &entries, 8);
+            { uint64_t f1 = fileSize + 1; memcpy(idx+0x20, &f1, 8); } /* نه 16-تراز */
+            CHK("ampr idx3 fileSize misaligned", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 0);
+            memcpy(idx+0x20, &fileSize, 8);
+            CHK("ampr idx3 truncated file", eng_ampr_idx3_validate(idx, total - 0x10, err, sizeof err) == 0);
+            { uint32_t big = 0xFFFFFF00u; memcpy(idx+0x34, &big, 4); } /* pathLen رکورد 0 */
+            CHK("ampr idx3 record pathLen oob", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 0 &&
+                strstr(err, "record 0"));
+            { uint32_t l0 = (uint32_t)la; memcpy(idx+0x34, &l0, 4); }
+            CHK("ampr idx3 still ok after restore", eng_ampr_idx3_validate(idx, total, err, sizeof err) == 1);
+        }
+
+        /* --- هش مسیر (بردارهای محاسبه‌شده مستقل با پایتون) --- */
+        CHK("ampr hash 'A'", eng_ampr_path_hash("A", 0) == UINT64_C(0x44bd8ad473cd9906));
+        CHK("ampr hash 'Data/File.BIN'",
+            eng_ampr_path_hash("Data/File.BIN", 0) == UINT64_C(0x846370c2f5364905));
+        CHK("ampr hash backslash folded (mod-a dialect)",
+            eng_ampr_path_hash("Data\\File.bin", 1) == UINT64_C(0x846370c2f5364905));
+        CHK("ampr hash backslash NOT folded (outer dialect)",
+            eng_ampr_path_hash("Data\\File.bin", 0) == UINT64_C(0xdde62bf8639fb684));
+    }
+
+    /* ================= مسیر نصب PKG (platform_ps5.c) =================
+     * قواعد عین pkg-installer.elf مرجع (دیس‌اسمبلی 2026-12-31):
+     * پسوند، پیمایش، طول، مَجیک \x7fCNT، content_id از آفست 0x40. */
+    {
+        extern int onix_install_path_ok(const char *path, char content_id[37],
+                                        char *err, size_t errcap);
+        char err[256]; char cid[37];
+        system("rm -rf /tmp/ut-inst && mkdir -p /tmp/ut-inst");
+        /* PKG معتبر: ۱۰۰ بایت هدر با مَجیک و content_id واقعی مرجع */
+        {
+            unsigned char hdr[100];
+            memset(hdr, 0, sizeof hdr);
+            hdr[0] = 0x7f; hdr[1] = 'C'; hdr[2] = 'N'; hdr[3] = 'T';
+            memcpy(hdr + 0x40, "UP9000-PPSA01959_00-ONIXHUB000000000", 36);
+            FILE *f = fopen("/tmp/ut-inst/ok.pkg", "wb");
+            CHK("install-path fixture created", f != NULL);
+            if (f) { fwrite(hdr, 1, sizeof hdr, f); fclose(f); }
+        }
+        CHK("install path ok + content_id from header",
+            onix_install_path_ok("/tmp/ut-inst/ok.pkg", cid, err, sizeof err) == 1 &&
+            !strcmp(cid, "UP9000-PPSA01959_00-ONIXHUB000000000"));
+        system("cp /tmp/ut-inst/ok.pkg /tmp/ut-inst/ok.fpkg");
+        CHK("install path .fpkg suffix ok",
+            onix_install_path_ok("/tmp/ut-inst/ok.fpkg", cid, err, sizeof err) == 1);
+        system("cp /tmp/ut-inst/ok.pkg /tmp/ut-inst/bad.txt");
+        CHK("install path wrong suffix rejected",
+            onix_install_path_ok("/tmp/ut-inst/bad.txt", cid, err, sizeof err) == 0 &&
+            strstr(err, "not allowed"));
+        CHK("install path // rejected",
+            onix_install_path_ok("/tmp//ut-inst/ok.pkg", cid, err, sizeof err) == 0 &&
+            strstr(err, "not allowed"));
+        CHK("install path /../ rejected",
+            onix_install_path_ok("/tmp/ut-inst/../ut-inst/ok.pkg", cid, err, sizeof err) == 0 &&
+            strstr(err, "not allowed"));
+        /* مَجیک خراب */
+        {
+            unsigned char hdr[100];
+            memset(hdr, 0xAB, sizeof hdr);
+            FILE *f = fopen("/tmp/ut-inst/nomagic.pkg", "wb");
+            if (f) { fwrite(hdr, 1, sizeof hdr, f); fclose(f); }
+        }
+        CHK("install path bad magic rejected",
+            onix_install_path_ok("/tmp/ut-inst/nomagic.pkg", cid, err, sizeof err) == 0 &&
+            strstr(err, "not a PKG"));
+        CHK("install path missing file rejected",
+            onix_install_path_ok("/tmp/ut-inst/definitely-missing.pkg", cid, err, sizeof err) == 0 &&
+            strstr(err, "could not be opened"));
+        CHK("install path empty rejected",
+            onix_install_path_ok("", cid, err, sizeof err) == 0);
     }
 
     printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);
