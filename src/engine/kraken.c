@@ -2249,9 +2249,12 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
 
 /* ---- Onix Huffman builder internals (refs 0x79090 / 0x7aa80) ---- */
 
-/* MSB-first bit reader over the table bytes (zero-fill past the end;
- * see the divergence notes on eng_kraken_onix_huffbuild). */
-typedef struct { const uint8_t *src; size_t len; size_t bitpos; } onix_mr_t;
+/* MSB-first bit reader over the table bytes. Reads past the end
+ * set `overrun` (R13): the reference traps on table overrun (cold
+ * blocks 0x7a64c..0x7a6dc); port zero-fills the bits but rejects
+ * the table with "kraken: Huffman table overruns" after the parse,
+ * instead of silently completing a truncated table. */
+typedef struct { const uint8_t *src; size_t len; size_t bitpos; int overrun; } onix_mr_t;
 
 static unsigned onix_mr_bit(const onix_mr_t *r, size_t pos)
 {
@@ -2264,7 +2267,10 @@ static uint32_t onix_mr_read(onix_mr_t *r, unsigned n)
 {
     uint32_t v = 0;
     unsigned i;
-    for (i = 0; i < n; i++) v = (v << 1) | onix_mr_bit(r, r->bitpos++);
+    for (i = 0; i < n; i++) {
+        if (r->bitpos >= r->len * 8) r->overrun = 1;
+        v = (v << 1) | onix_mr_bit(r, r->bitpos++);
+    }
     return v;
 }
 
@@ -2474,7 +2480,7 @@ int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
         set_err(err, errcap, "kraken: empty Huffman table");
         return 0;
     }
-    r.src = src; r.len = len; r.bitpos = 0;
+    r.src = src; r.len = len; r.bitpos = 0; r.overrun = 0;
     if (onix_mr_read(&r, 1)) {
         set_err(err, errcap, "kraken: unsupported Huffman table form");
         return 0;
@@ -2575,6 +2581,10 @@ int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
             set_err(err, errcap, "kraken: bad Huffman table");
             return 0;
         }
+    }
+    if (r.overrun) {
+        set_err(err, errcap, "kraken: Huffman table overruns");
+        return 0;
     }
     if (!onix_dec_build(psym, plen, npairs, &dec, err, errcap)) return 0;
     split_off = (r.bitpos + 7) / 8;

@@ -475,6 +475,17 @@ int main(void)
                         eng_kraken_onix_huffbuild(v_single2, sizeof v_single2, 8, NULL, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: single-symbol Huffman table has the wrong size") == 0);
                     memset(hdst, 0, sizeof hdst);
+                    {
+                        /* PAIRS count=2, f3=0, only one record present:
+                         * second record reads past the 3-byte table.
+                         * Ref traps; port must reject as overrun (R13;
+                         * pre-fix zero-fill completed the Kraft sum). */
+                        static const uint8_t htrunc[] = { 0x00, 0x82, 0x08 };
+                        uint8_t hdst2[16];
+                        CHK("onix huffbuild: truncated pairs -> overruns",
+                            eng_kraken_onix_huffbuild(htrunc, sizeof htrunc, 16, hdst2, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: Huffman table overruns") == 0);
+                    }
                     CHK("onix huffbuild: single-symbol len 3 fills dst",
                         eng_kraken_onix_huffbuild(v_single_v, sizeof v_single_v, 16, hdst, kerr, sizeof kerr) == 1);
                     hall = 1;
