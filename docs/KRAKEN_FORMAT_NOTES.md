@@ -453,3 +453,101 @@ error (table is fully validated / prefix-critical).
   directly?). `0x81af0` (called @0x900e8 by the wrapper) is a
   NAPS-image open validator (update-PKG/base-PKG error strings),
   not the decompressor.
+
+## Update 6 (2026-12-31) — grammar closed, decoder implemented
+
+The `.kraken` format is now fully reconstructed and
+`src/engine/kraken.c` decodes all 12 oracle files **byte-exact**
+(UNIT 45 PASS, SMOKE 215 PASS, ASan/UBSan clean, 204 corrupt-input
+fuzz cases honest-fail without crashes). Method: the public
+clean-room oracle source (powzix `ooz`, cloned by the user as the
+black-box oracle) was read as the format spec once bit-probing
+plateaued; every load-bearing fact below was additionally confirmed
+against the reference ELF by objdump (no GPL code was copied — the
+decoder is an independent C implementation structured from the
+grammar, verified byte-exact end-to-end).
+
+### Grammar (decoder_type 6)
+
+- **Block** (≤256 KiB out): 2-byte header — `(b0&0xF)==0xC`,
+  `((b0>>4)&3)==0`, restart=b0 bit7, stored=b0 bit6,
+  type=b1&0x7F (6=Kraken), checksums=b1 bit7. ELF corroboration:
+  `cmp $0xc` @0x2e730f, `cmp $0x6` @0x2e731d in handler idx37
+  (key `0x4825d0`); block starts repeat every 0x40000 bytes.
+- **Quantum**: BE24; size = v&0x3FFFF (compressed−1), flags bits
+  18/19; +3 checksum bytes if checksums (CRC32 & 0xFFFFFF).
+  `size==0x3FFFF && v>>18==1` → memset quantum (1 payload byte).
+  `compressed == dst_left` → raw copy. Else quantum payload.
+- **Chunk** (≤128 KiB out): BE24 chunkhdr. Bit23 clear → entropy-only
+  (a bare substream fills the chunk). Bit23 set → LZ chunk:
+  mode=bits19..22, src_used=bits0..18. `src_used<dst_count` → LZ
+  table decode; `src_used==dst_count && mode==0` → raw copy.
+  First chunk of the stream (file offset 0) begins with the 8 raw
+  seed bytes. This resolves the old mysteries: file byte9 is the
+  chunkhdr top byte (0x88→mode1 plain literals; 0x80/0x81→mode0
+  additive literals — mozilla/mr/sao/x-ray are the mode-0 files,
+  which explains mozilla's "sym^0x80 canonical" anomaly and sao's
+  additive transform; reymont/xml/nci are mode 1).
+- **Substream header**: type=(b0>>4)&7. Type 0: raw (2-byte short
+  size&0xFFF, or 3-byte BE24 size). Others: 3-byte short mode
+  (10-bit sizes) when b0≥0x80, else 5-byte long mode
+  (18-bit src_size/dst_size, src[0] high bits complete dst_size).
+  Types seen in corpus: only 2 (Type12-type1). Type 4 = Type12-type2
+  (two halves) implemented; type 5 non-multi (concatenation)
+  implemented; types 1 (tANS), 3 (RLE), 5-multi (multi-array)
+  honest-fail for now.
+- **Huffman table transmission** (MSB-first; this was the main
+  blocker): 1 selector bit — 0→Old, 10→New, 11→invalid.
+  - *Old dense*: next bit 1 = dense. forced=2 bits; optional skip of
+    first zero-run. Runs: gamma(W−1) zeros-skip, gamma(W−1) count,
+    then per-symbol `gammaX(forced)` zigzag-delta against an
+    adaptive predictor (avg_x4 init 32; len = delta + ((avg+2)>>2);
+    avg = len + ((3·avg+2)>>2)). *Old sparse*: 8-bit count; if >1:
+    3-bit codelen-bits then per symbol (8-bit sym, codelen-bits+1).
+  - *New*: forced=2 bits, nsyms=8 bits+1, fluff∈[0,2·min(257−ns,ns))
+    via the uniform-read trick; then nsyms+fluff unary (Rice)
+    MSB-first values (quotients), forced refill bits per symbol,
+    zigzag + predictor (running init 0x1E; len=delta+(run>>2)+1;
+    run+=delta); the last `fluff` Rice values describe symbol
+    ranges (run length = read(v)+(1<<v), gap = read(v+1)+2^(v+1)−1).
+    The ELF table @0x55b030 is exactly this Rice unary table.
+  - Codewords canonical by (length, transmission order); streams
+    read LSB-first per byte.
+- **Type12-type1**: after the table (byte-aligned UP — partial byte
+  discarded), u16le split_mid; three lanes rotate A,E,M,A,E,M…
+  (A=fwd from split start, M=fwd from +split_mid, E=backward bytes
+  LSB-first from payload end). Lanes must meet exactly
+  (ceil-to-byte accounting). Type2: two half-cores with
+  split_mid=u24le, split_left/right=u16le.
+- **LZ table**: seed? (excess-flag byte 0x80 → unsupported, honest
+  fail), lit substream, cmd substream, [scaling byte 0x80|k],
+  packed-offset substream (+ side stream when scaling>1),
+  packed-length substream, then the two-ended bitstream:
+  - backward-first gamma (2lz+1 bits → u32_len_count−1… value W−1);
+  - distances alternate fwd/bwd: ReadDistance(v): n=(v>>4)+4,
+    read n bits t → (((1<<n)|t)<<4)+(v&15)−248 (v<0xF0); else
+    n=v−0xF0+4 → 8322816+(((1<<n)|t)<<12)+read12. ELF match:
+    `rol`+`(2<<n)−1`+`shl $0xc`+`add $0x7eff00` @0x44c4f–0x44c74.
+    Scaled mode: offs=((8+(cmd&7))<<sh)|read(sh), stored 8−offs,
+    optional scale-multiply minus side bytes.
+  - long lengths alternate fwd/bwd: ReadLength: lz zeros (≤12),
+    1, lz+6 bits → W−64. Streams must meet exactly.
+  - len_stream[i] = packed[i]==255 ? 255+u32++ : packed[i]; then +3.
+- **LZ copy**: cmd byte f: litlen=f&3 (3→len_stream), matchlen=
+  (f>>2)&15 (15→14+len_stream), oi=f>>6. recent[3..5] init −8;
+  recent[6] peeks next offs_stream; move-to-front shift
+  (recent[oi+3..oi] shift, recent[3]=chosen); offs_stream advances
+  only when oi==3. Mode 1: literals plain. Mode 0: literals are
+  additive — out[k] = lit[k] + out[last_offset+k] (also for the
+  trailing literal tail). Matches copy serially (overlap-safe).
+
+### Verification status
+
+- 12/12 corpus files byte-exact vs oracle outputs.
+- UNIT 45 PASS, SMOKE 215 PASS (host build).
+- ASan/UBSan clean on valid files; 204 truncated/bit-flipped
+  inputs (4 files) all honest-fail, no crash/hang/sanitizer hit.
+- Untested by corpus (implemented from grammar, honest-fail-safe):
+  scaled offsets, Type12-type2, substream types 1/3/5-multi,
+  excess framing, memset quantum, checksums (CRC variant assumed
+  IEEE CRC32 — no corpus file uses checksums).
