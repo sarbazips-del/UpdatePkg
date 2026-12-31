@@ -19,14 +19,14 @@ length + SHA-256 manifest:
 | module | file offset | size (B) | sha256 (manifest-verified) | identity |
 |---|---|---|---|---|
 | mod-a | `0x621700` | 633,094 (`0x9a906`) | `b44a986f2fa9903e74a34cbbd4681e899cd99196613652cd073ed11f2ca947c2` | the **AMPR runtime** ("ampr-emu"): PS5 kernel APR / page-remap / AIO worker |
-| mod-b | `0x6bc060` | 775,312 (`0xbd610`) | `8320eb65c16565f42031b9d88b15a447039f0fd7e5694faf5f1cb84cafdba218` | **"ampr-emu-ng 0.4.0"**: the **Kraken codec** + AMPR-ng runtime + AMPRZST1 zstd volumes |
+| mod-b | `0x6bc060` | 775,312 (`0xbd610`) | `8320eb65c16565f42031b9d88b15a447039f0fd7e5694faf5f1cb84cafdba218` | **"ampr-emu-ng 0.4.0"**: the **Kraken codec** + AMPR-ng runtime + AMPRZDT1 zstd volumes |
 
 This solves the "orphaned Kraken strings" puzzle from the previous round
 (REVERSE_ENGINEERING_REPORT §19 / KRAKEN_FORMAT_NOTES): the
 `kraken: …` error strings in the engine's `.rodata` are **not** garbage-
 collected leftovers — they belong to **mod-b's data segment**. No code in the
 outer ELF references them because the code that uses them is *inside the
-embedded module* (its own instructions reference its own data). The strings
+embedded module (its own instructions reference its own data). The strings
 sit back-to-back without NUL separators because the module references each
 message as an explicit `(pointer, length)` pair.
 
@@ -111,7 +111,7 @@ is a functional analogue, not a format-compatible replacement
 **mod-b — "ampr-emu-ng 0.4.0".** Self-identifies in its strings. Contains the
 complete **Kraken codec** (see §5), the AMPR-ng runtime (equeue/video-out
 events, save-data icon APIs, `sceKernelLoadStartModuleForSysmodule`), and the
-**AMPRZST1** zstd-volume parser (see §6).
+**AMPRZDT1** zstd-volume parser (see §6).
 
 ## 5. The Kraken decoder inside mod-b — function map
 
@@ -130,7 +130,7 @@ exactly once or twice, which validated the VA mapping):
 | `0x79090` | ~0x1670 | **Huffman table builder** (all "bad/empty/oversubscribed/incomplete/single-symbol Huffman …" diagnostics) |
 | `0x7a700` | ~0x380 | Huffman "table run" helper (called by the builder) |
 | `0x7aa80` | ~0x8d0 | **Huffman array split** ("truncated Huffman array", "bad Huffman split", "Huffman streams do not meet") |
-| `0x7b350` | ~0x1f0 | **AMPRZST1 volume header parser** (§6) |
+| `0x7b350` | ~0x1f0 | **AMPRZDT1 volume header parser** (§6) |
 
 The framing layers (classifier, half header, array headers) are implemented
 in `src/engine/kraken.c` as validators with the reference's exact
@@ -213,7 +213,16 @@ TYPE 2 — entropy-coded array (Huffman):
 message at ref VA `0x9cd00` — the only non-ASCII diagnostic; its exact text
 is not yet extracted.)
 
-## 6. AMPRZST1 — the AMPR zstd volume header (ref `0x7b350`) — pinned layout
+## 6. AMPRZDT1 — the AMPR zstd volume header (ref `0x7b350`) — pinned layout
+
+*Second correction 2026-12-31 (later round):* the magic is
+**`AMPRZDT1`** ('D' = 0x44) — the `movabs $0x3154445a52504d41` at
+`0x7b350` decodes to AMPRZDT1 and "AMPRZST1" appears nowhere in any of
+the three binaries. This file originally recorded "AMPRZST1" (a
+misreading of that same movabs). The whole AMPR family — CMD1, PAK4,
+DAT3, ZDT1, IDX3, both index dialects, the FNV path hash and the CRC
+derivation with its caveat — is now pinned in **`docs/AMPR_FORMATS.md`**,
+with reference-verified validators in `src/engine/ampr.c`.
 
 The parser validates a 0x40-byte header with **CLMUL-accelerated IEEE
 CRC-32** (a `pclmulqdq` folding chain, then four byte-wise rounds through
@@ -224,13 +233,13 @@ it does not; the referenced table is IEEE and the Castagnoli constant is
 absent from the whole module. See docs/HANDOFF_2026-12-31.md §3.2:
 
 ```
-+0x00  magic "AMPRZST1" (u64 LE 0x3154445a52504d41)
++0x00  magic "AMPRZDT1" (u64 LE 0x3154445a52504d41)
 +0x08  u32 version == 1
 +0x0C  u32 header size == 0x40
-+0x10  u32 field A
-+0x14  u32 field B            (A/B ordered; B in [0x1001, …] window)
++0x10  u32 field A            (must be < B)
++0x14  u32 field B            (in [1, 0x1000])
 +0x18  u32 / +0x1B u32 / +0x1F u64 / +0x27 u8 — copied to the out struct
-+0x28  u64 volume size-ish field (bounds-checked against 0x0001003f-style mask)
++0x28  u64 volume size        (in [1, 0xFFFEFFC0] — exact wrap-check decoded)
 +0x30  u64 reserved == 0
 +0x38  u64 reserved == 0
 +0x3C  u32 CRC — the CRC-32 chain over the header lands on 0xFFFFFFFF
@@ -250,7 +259,7 @@ buffers in mod-a).
   precise target (the function map above) instead of a dead end.
 * The AMPR runtime architecture is now identified at the kernel-API level;
   format-compatible LZ4/ZSTD pack *volumes* would mean implementing the
-  index/command/volume formats (`AMPRCMD1`, `AMPRZST1`, the index schemas)
+  index/command/volume formats (`AMPRCMD1`, `AMPRZDT1`, the index schemas)
   and, for in-game serving, the kernel page-remap flow — the latter only
   verifiable on console hardware.
 * `eboot.bin` (the 42 MB app) uses the same SELF container; its huge inner
