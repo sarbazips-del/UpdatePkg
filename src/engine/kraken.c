@@ -2130,7 +2130,10 @@ int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
  *       q = ((b1&3)<<8) | b2;  pv = q + (((b0&0xF)<<6) | (b1>>2)).
  *   Checks, in reference order: header truncated -> "kraken: truncated
  *   array"; span-value ordering / >= half_len / table overrun ->
- *   "kraken: bad Huffman array size". The table body is then run
+ *   "kraken: bad Huffman array size". (Standalone API note, R4: this
+ *   validator passes half_len for BOTH ref bounds r9 and stack SA2;
+ *   the fused onix_half_array used by the real decoder keeps them
+ *   separate and exact.) The table body is then run
  *   through the full builder (ref 0x79090, reconstructed — Update 16)
  *   in validate-only mode; success carries consumed = hdr + v_lo and
  *   size_out = out_len (v_hi+1 / pv+1, the reference's f8 field).
@@ -2711,7 +2714,21 @@ typedef struct {
  * (parse) + 0x78050 (resolve) observable behavior: type0 raw ->
  * ptr into src; type2 -> Huffman-decoded into dst by the builder
  * (dst_cap bounds the decoded size). cap is ref arg6 (r9), which
- * bounds both raw size and decoded size. */
+ * bounds both raw size and decoded size.
+ *
+ * Ref arg mapping, precision-verified (R4) at all 5 call sites
+ * (0x75fa1 excess0, 0x76123/0x761d8/0x76291/0x76348 slots 0-3):
+ *   r8  = limit (span_len - excess; excess0: span_len)
+ *   rdx = span_len (half_span) — assert-bound for the trap746
+ *         checks; dead-equivalent here because the truncated-vs-
+ *         limit tests run first and limit <= span_len.
+ *   r9  = cap (half_len / arr1_len / half_len>>2 per slot)
+ *   SA2 (stack arg8) = dst_cap ('array larger' bound; the >= r9
+ *         check fires first, so 'larger' needs dst_cap < cap or
+ *         the 3-byte pv form where the two bounds diverge)
+ *   SA1 = builder scratch-end arg (scratch+0x38000), SA3 = dst.
+ * Per-slot caps/dst_caps in eng_kraken_onix_halfdecode match the
+ * ref pushes exactly (0x20000 / 0x18000 remaining-window bounds). */
 static int onix_half_array(const uint8_t *src, size_t pos, size_t limit,
                            size_t cap, uint8_t *dst, size_t dst_cap,
                            onix_arr_t *out, char *err, size_t errcap)
@@ -2900,8 +2917,10 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
     }
     limit = span_len - excess;
     /* Ref traps on insufficient scratch windows (cold blocks
-     * 0x77ce9/0x77cf8 -> trap thunks); port errors instead
-     * (documented divergence; per-window precedence mapped in R4). */
+     * 0x77ce9/0x77cf8 -> trap thunks; R4: those fire only on
+     * window-size invariants the SA2 checks already enforce, and
+     * scratch_cap itself is unchecked in ref — callers pass
+     * 0x38000); port errors instead (documented divergence). */
     if (!scratch || scratch_cap < 0x38000) {
         set_err(err, errcap, "kraken: chunk too short");
         return 0;
