@@ -1524,3 +1524,55 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   (4) line-pinning the ref quantum-CRC compare site in the main
   ELF official decoder.
 
+## Update 22 — precision rounds 11-20 (2026-12-30)
+
+- **R11 — orchestrator origin.** Orchestrator `0x52150` has no
+  E8/E9/qword static callers in mod-b (byte scan): engine-core
+  callback, arg0=request ptr. Chunkword cycles via ctx+0xbc (init
+  -1 @0x53010, set @0x52689, read @0x52d1c -> `[rsp+0xc8]`).
+  Descriptor snapshot at frame `rsp+0xe8` mapped; who fills it
+  from PKG metadata remains main-ELF AMPR volume code.
+- **R12 — main-ELF CRC compare hunt (bounded-negative).** Slicing
+  crc32 impl `0x258840`: exactly one E9 stub `0x258f52`; zero E8
+  callers to `0x258830/0x258840/0x2588ac`; zero lea/qword refs.
+  `0x258810` is a size helper (R5-era assumption corrected).
+  Second cluster `0x28f530` = archive_c crc32. Port BE24-want
+  model stands uncontradicted; compare site unpinned (indirect).
+- **R13 — builder table overrun.** Table reader flags past-end
+  reads; huffbuild rejects "kraken: Huffman table overruns"
+  (ref traps, cold blocks `0x7a64c..`) instead of zero-fill
+  silently completing a truncated PAIRS table. +1 test.
+- **R14 — offstream multi-batch.** Exit-state semantics
+  disasm-verified (error exits `0x79009/0x78ffb` skip done store;
+  exhausted `0x78fde` sentinel/last_batch=1). 130-offset 3-batch
+  parity + mid-batch error pins. +6 tests.
+- **R15 — ctx init.** Ref init block matches port (zeroed ctxs,
+  reader starts/dirs); toggle ==0x80 exact (`cmp/sete` @0x76243,
+  `neg/seto` @0x76488) and skipped only when equal; 0x81 pin.
+  +1 test.
+- **R16 — escape precedence.** litlen escape > refill error >
+  matchlen escape > offset bounds (ref `0x76cbf`/`0x76838`/
+  `0x7690a`/`0x76917`); two crafted pins. +2 tests.
+- **R17 — excess0 bug fix.** Post-resolve consumed compares vs
+  **span_len** (`0x75fdf` vs rbp), not half_len as port had it:
+  valid raw span>half halves were rejected, trailing-byte
+  entropy halves accepted. Fixed + pins (1 flipped, 1 added).
+- **R18 — encoder levels.** Silent clamp -4..9; level affects
+  only LZ window tiers (max 0x400000 inside small-form distance
+  space, n<=18). 8-level sweep + clamp byte-equality. +10 tests.
+- **R19 — API honesty.** Onix blockdecode/chunkword/halfdecode
+  grep-verified unwired (zero product callers); status stated
+  at decls. Stale consumed note fixed.
+
+### Coverage after Update 22
+
+- Onix entropy layer: **98%** (unchanged; R17 fixed a real
+  boundary bug — residual unchanged: no real Onix sample,
+  on-console pending).
+- Checksum certainty: **98%** (R12 bounded-negative hunt).
+- **Overall Kraken: ~92%** (unchanged). Remaining to ~100%
+  needs: (1) on-console runtime test; (2) a real
+  Onix/checksummed sample; (3) PKG-layer descriptor filler
+  trace (main-ELF); (4) ref CRC compare line-pin (indirect
+  entry only — static hunt exhausted).
+- UNIT: 222 -> **243** PASS. SMOKE 247, zig cc clean.
