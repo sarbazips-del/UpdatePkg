@@ -155,15 +155,20 @@ int eng_ampr_dat3_validate(const uint8_t *buf, size_t len,
  *   +0x3C u32 CRC
  *
  * CRC convention (derived from the CLMUL chain at 0x7b384-0x7b497; see
- * docs/AMPR_FORMATS.md §5 for the full derivation and the confidence
- * caveat): the chain folds header bytes [0x00..0x30) ++ [0x34..0x3C)
- * (the four bytes at +0x30 are excluded from the folds but pinned zero
- * by the reserved check), then XORs the stored u32 and requires
- * 0xFFFFFFFF — equivalent to:
- *     stored == ampr_crc32(header[0..0x30) ++ header[0x34..0x3C))
- * This is the one check in this file whose byte-coverage could not be
- * confirmed against a real volume fixture (none exists in-repo); the
- * error string is distinct so a future fixture failure points here. */
+ * docs/AMPR_FORMATS.md §5.1 and §8): the chain folds the FULL header
+ * prefix [0x00..0x3C) — the tail register (vmovq 0x30 + vpinsrd $2,0x38
+ * + vpslldq $4) carries all of hdr[0x30..0x3C) in its high lanes; the
+ * vpslldq drops only the low zero-fill — then the slot's four bytes are
+ * zero-substituted, i.e. exactly the hole-at-slot convention of the
+ * other AMPR headers:
+ *     stored == crc32_hole(hdr, 0x40, 0x3C)
+ *            == crc32_ieee(hdr[0..0x3C) ++ 4 zero bytes)
+ * Correction 2026-12-31 (lane #17): an earlier revision misread the
+ * vpslldq as excluding hdr[0x30..0x34) and used a skip-coverage chain;
+ * the two conventions produce different CRCs, so that check was wrong
+ * (self-consistent with its fixtures, which hid it). Still no real
+ * volume fixture exists in-repo; the convention now derives from the
+ * same primitive as the four cross-verified consumption sites (§8). */
 int eng_ampr_zdt1_validate(const uint8_t *buf, size_t len,
                            char *err, size_t errcap)
 {
@@ -183,19 +188,18 @@ int eng_ampr_zdt1_validate(const uint8_t *buf, size_t len,
     if (vol < 1 || vol > UINT64_C(0xFFFEFFC0)) {
         set_err(err, errcap, "ampr-zdt1: volume size out of range"); return 0;
     }
-    /* stored == running IEEE chain over [0..0x30) ++ [0x34..0x3C),
-     * zlib-style final complement (derivation: docs/AMPR_FORMATS.md §5). */
+    /* stored == crc32_hole(hdr, 0x40, 0x3C): IEEE CRC over hdr[0..0x3C)
+     * with the slot's 4 bytes zero-substituted — the unified convention
+     * (docs/AMPR_FORMATS.md §8). zlib-style final complement. */
     if (!ampr_crc32_ready) (void)ampr_crc32(buf, 0); /* build the table */
     {
         uint32_t c = 0xFFFFFFFFu;
-        for (size_t i = 0; i < 0x30; i++)
+        for (size_t i = 0; i < 0x3C; i++)
             c = ampr_crc32_tab[(c ^ buf[i]) & 0xFF] ^ (c >> 8);
-        for (size_t i = 0x34; i < 0x3C; i++)
-            c = ampr_crc32_tab[(c ^ buf[i]) & 0xFF] ^ (c >> 8);
+        for (int k = 0; k < 4; k++)   /* the slot, zero-substituted */
+            c = ampr_crc32_tab[c & 0xFF] ^ (c >> 8);
         if (~c != rd_u32(buf + 0x3C)) {
-            set_err(err, errcap,
-                    "ampr-zdt1: volume header CRC mismatch "
-                    "(candidate convention, docs/AMPR_FORMATS.md §5)");
+            set_err(err, errcap, "ampr-zdt1: volume header CRC mismatch");
             return 0;
         }
     }

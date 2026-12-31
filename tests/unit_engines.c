@@ -400,7 +400,8 @@ int main(void)
         b[8] = 3; b[0x3C] = 1;
         CHK("ampr dat3 bad +0x3c", eng_ampr_dat3_validate(b, 0x40, err, sizeof err) == 0);
 
-        /* --- AMPRZDT1 (با CRC سازگار: زنجیره روی [0..0x30)++[0x34..0x3C)) --- */
+        /* --- AMPRZDT1 (با CRC سازگار: زنجیره‌ی hole-at-slot — پوشش [0..0x3C)
+         *     ++ ۴ بایت صفر به‌جای slot؛ همان قرارداد یکپارچه‌ی §8) --- */
         memset(b, 0, sizeof b);
         memcpy(b, "AMPRZDT1", 8);
         b[8]=1; b[0xC]=0x40;
@@ -408,8 +409,8 @@ int main(void)
         b[0x14]=16; /* B */
         b[0x28]=0x56; b[0x29]=0x34; b[0x2A]=0x12; /* volSize = 0x123456 */
         tc = 0xFFFFFFFFu;
-        for (ti = 0; ti < 0x30; ti++) tc = ampr_tstep(tc, b[ti]);
-        for (ti = 0x34; ti < 0x3C; ti++) tc = ampr_tstep(tc, b[ti]);
+        for (ti = 0; ti < 0x3C; ti++) tc = ampr_tstep(tc, b[ti]);
+        for (ti = 0; ti < 4; ti++)   tc = ampr_tstep(tc, 0); /* slot صفر */
         b[0x3C] = (uint8_t)(~tc); b[0x3D] = (uint8_t)(~tc >> 8);
         b[0x3E] = (uint8_t)(~tc >> 16); b[0x3F] = (uint8_t)(~tc >> 24);
         CHK("ampr zdt1 ok", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 1);
@@ -419,16 +420,16 @@ int main(void)
         b[0x3C] ^= 1;
         memcpy(b, "AMPRZST1", 8); /* جادوی اشتباهِ خوانده‌شده در دور قبل */
         {   uint32_t c2 = 0xFFFFFFFFu;
-            for (ti = 0; ti < 0x30; ti++) c2 = ampr_tstep(c2, b[ti]);
-            for (ti = 0x34; ti < 0x3C; ti++) c2 = ampr_tstep(c2, b[ti]);
+            for (ti = 0; ti < 0x3C; ti++) c2 = ampr_tstep(c2, b[ti]);
+            for (ti = 0; ti < 4; ti++)   c2 = ampr_tstep(c2, 0); /* slot صفر */
             b[0x3C] = (uint8_t)(~c2); b[0x3D] = (uint8_t)(~c2 >> 8);
             b[0x3E] = (uint8_t)(~c2 >> 16); b[0x3F] = (uint8_t)(~c2 >> 24);
         }
         CHK("ampr zdt1 rejects AMPRZST1 magic", eng_ampr_zdt1_validate(b, 0x40, err, sizeof err) == 0);
         memcpy(b, "AMPRZDT1", 8);
         {   uint32_t c2 = 0xFFFFFFFFu;
-            for (ti = 0; ti < 0x30; ti++) c2 = ampr_tstep(c2, b[ti]);
-            for (ti = 0x34; ti < 0x3C; ti++) c2 = ampr_tstep(c2, b[ti]);
+            for (ti = 0; ti < 0x3C; ti++) c2 = ampr_tstep(c2, b[ti]);
+            for (ti = 0; ti < 4; ti++)   c2 = ampr_tstep(c2, 0); /* slot صفر */
             b[0x3C] = (uint8_t)(~c2); b[0x3D] = (uint8_t)(~c2 >> 8);
             b[0x3E] = (uint8_t)(~c2 >> 16); b[0x3F] = (uint8_t)(~c2 >> 24);
         }
