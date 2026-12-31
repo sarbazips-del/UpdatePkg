@@ -3280,18 +3280,16 @@ int eng_kraken_onix_unpack(const uint8_t *src, size_t src_len,
     uint8_t *scratch;
     int ok;
     if (!dst || dst_cap < dst_len) {
-        if (err && errcap)
-            snprintf(err, errcap, "kraken: output buffer too small");
+        set_err(err, errcap, "kraken: output buffer too small");
         return 0;
     }
     if (!src && src_len) {
-        if (err && errcap)
-            snprintf(err, errcap, "kraken: null source");
+        set_err(err, errcap, "kraken: null source");
         return 0;
     }
     scratch = (uint8_t *)malloc(0x38000);
     if (!scratch) {
-        if (err && errcap) snprintf(err, errcap, "out of memory");
+        set_err(err, errcap, "out of memory");
         return 0;
     }
     ok = eng_kraken_onix_chunkword_decode(src, src_len, chunkword, dst_len,
