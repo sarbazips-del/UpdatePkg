@@ -1033,6 +1033,69 @@ int main(void)
                     CHK("onix unpack: small dst_cap rejected by wrapper",
                         eng_kraken_onix_unpack(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, 8, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: output buffer too small") == 0);
+                    {
+                        /* R29: deterministic mutation pin over the
+                         * wired entry (external 50k ASan/UBSan run
+                         * clean); exact success count for this seed.
+                         * Fully sequenced RNG steps (compiler-proof). */
+                        uint32_t ur = 0x9E3779B9u;
+                        long uok = 0, uit;
+                        uint8_t ubuf[64];
+                        for (uit = 0; uit < 2000; uit++) {
+                            size_t un = sizeof bs1, ui, udl, ucap;
+                            uint32_t ucw;
+                            unsigned umode, ucnt;
+                            memcpy(ubuf, bs1, un);
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            umode = ur % 4;
+                            switch (umode) {
+                                case 0:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ui = ur % un;
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ubuf[ui] ^= (uint8_t)(1u << (ur % 8));
+                                    break;
+                                case 1:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    un = ur % (sizeof bs1 + 1);
+                                    break;
+                                case 2:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ucnt = ur % 4 + 1;
+                                    for (ui = 0; ui < ucnt; ui++) {
+                                        ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                        ubuf[ur % sizeof bs1] = (uint8_t)ur;
+                                    }
+                                    break;
+                                default:
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ui = ur % un;
+                                    ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                    ubuf[ui] = (uint8_t)ur;
+                                    if (un > 0) {
+                                        ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                        un -= ur % 3;
+                                    }
+                                    break;
+                            }
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            ucw = ur;
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            if ((ur & 1) && un) {
+                                ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                                ucw = ((ur % 32u) << 19) | (uint32_t)(un & 0x7FFFFu);
+                            }
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            udl = (size_t[]){0,1,16,100,0x20000,0x40000,0x40001}[ur % 7];
+                            ur ^= ur << 13, ur ^= ur >> 17, ur ^= ur << 5;
+                            ucap = udl + (ur % 64);
+                            if (ucap > 0x40000) ucap = 0x40000;
+                            memset(bdst, 0x5A, sizeof bdst);
+                            if (eng_kraken_onix_unpack(ubuf, un, ucw, udl, bdst, ucap, kerr, sizeof kerr))
+                                uok++;
+                        }
+                        CHK("onix unpack: 2000-case mutation pin", uok == 17);
+                    }
                     CHK("onix chunkword decode: odd-half propagates",
                         eng_kraken_onix_chunkword_decode(bs1, sizeof bs1 + 1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: unexpected odd half") == 0);
