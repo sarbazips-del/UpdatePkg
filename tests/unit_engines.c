@@ -242,6 +242,79 @@ int main(void)
             CHK("kraken small dst rejected",
                 eng_kraken_decompress(kjunk, sizeof kjunk, kjunk, 8, 4096, kerr, sizeof kerr) == 0);
             CHK("kraken error describes itself", strstr(kerr, "kraken") != NULL);
+            {   /* checksum quanta (b1 bit7): BE24 want precedes the
+                 * payload; want == crc32(payload)&0xFFFFFF (IEEE).
+                 * Model from Update 10 (ooz DecodeStep + ELF handler
+                 * study; ref encoder never emits checksums, so these
+                 * pin the assumed semantics against regression). */
+                static const uint8_t kc_ok[] = {
+                    0x0C, 0x86,             /* block hdr: checksums ON */
+                    0x00, 0x00, 0x04,       /* quantum hdr: comp-1 = 4 */
+                    0x44, 0x64, 0x36,       /* want=crc32("HELLO")&0xFFFFFF */
+                    'H','E','L','L','O' };
+                static const uint8_t kc_bad[] = {
+                    0x0C, 0x86,
+                    0x00, 0x00, 0x04,
+                    0x44, 0x64, 0x37,       /* want ^ 1 */
+                    'H','E','L','L','O' };
+                static const uint8_t kc_off[] = {
+                    0x0C, 0x06,             /* checksums OFF: no want */
+                    0x00, 0x00, 0x04,
+                    'H','E','L','L','O' };
+                uint8_t kout[16];
+                CHK("kraken checksum quantum ok",
+                    eng_kraken_decompress(kc_ok, sizeof kc_ok, kout, sizeof kout, 5, kerr, sizeof kerr) == 1 &&
+                    memcmp(kout, "HELLO", 5) == 0);
+                CHK("kraken checksum mismatch rejected",
+                    eng_kraken_decompress(kc_bad, sizeof kc_bad, kout, sizeof kout, 5, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: quantum checksum mismatch") == 0);
+                CHK("kraken checksums-off quantum ok",
+                    eng_kraken_decompress(kc_off, sizeof kc_off, kout, sizeof kout, 5, kerr, sizeof kerr) == 1 &&
+                    memcmp(kout, "HELLO", 5) == 0);
+            {   /* unsupported substream chunk types 6/7 rejected
+                 * (valid types 0-5 all implemented; smoke fixtures
+                 * cover tANS/Type12-type2/RLE/scaled paths). */
+                static const uint8_t kt6[] = {
+                    0x0C, 0x06, 0x00, 0x00, 0x04,
+                    0x60, 0x00, 0x00, 0x00, 0x00 };
+                static const uint8_t kt7[] = {
+                    0x0C, 0x06, 0x00, 0x00, 0x04,
+                    0x70, 0x00, 0x00, 0x00, 0x00 };
+                uint8_t kout2[16];
+                CHK("kraken substream type 6 rejected",
+                    eng_kraken_decompress(kt6, sizeof kt6, kout2, sizeof kout2, 16, kerr, sizeof kerr) == 0 &&
+                    strstr(kerr, "substream type") != NULL);
+                CHK("kraken substream type 7 rejected",
+                    eng_kraken_decompress(kt7, sizeof kt7, kout2, sizeof kout2, 16, kerr, sizeof kerr) == 0 &&
+                    strstr(kerr, "substream type") != NULL);
+            }
+            }
+            {   /* deterministic mutation fuzz (R9): encoder-seeded
+                 * stream mutated in-memory (fixed xorshift seed);
+                 * contract = clean accept/reject, never a crash. */
+                static uint64_t fs = 0x2545F4914F6CDD1Dull;
+                uint8_t fsrc[4096], fenc[8192], fmut[8192], fout[4096];
+                size_t flen = 0; int fok = 0, fi;
+                for (fi = 0; fi < 4096; fi++) fsrc[fi] = (uint8_t)(fi * 7 + (fi >> 3));
+                if (eng_kraken_compress(fsrc, sizeof fsrc, fenc, sizeof fenc,
+                                        &flen, 0, kerr, sizeof kerr)) {
+                    for (fi = 0; fi < 4000; fi++) {
+                        uint64_t r = fs; size_t mlen = flen, k;
+                        r ^= r << 13; r ^= r >> 7; r ^= r << 17; fs = r;
+                        memcpy(fmut, fenc, flen);
+                        for (k = 0; k < 1 + (r % 8); k++) {
+                            uint64_t u = fs;
+                            u ^= u << 13; u ^= u >> 7; u ^= u << 17; fs = u;
+                            if (mlen) fmut[u % mlen] ^= (uint8_t)(1u << ((u >> 8) % 8));
+                            if (((u >> 16) % 4) == 0 && mlen > 1) mlen = 1 + (u % mlen);
+                        }
+                        if (eng_kraken_decompress(fmut, mlen, fout, sizeof fout,
+                                                  sizeof fsrc, kerr, sizeof kerr)) fok++;
+                    }
+                }
+                CHK("mutation fuzz: encoder seed built", flen > 0);
+                CHK("mutation fuzz: 4000 cases clean, some decode", fok > 0);
+            }
         }
         {   /* Onix Kraken framing — every vector/rule transcribed from the
              * reference decoder (docs/EMBEDDED_MODULES.md, mod-b VAs) */
@@ -320,6 +393,10 @@ int main(void)
                 CHK("onix arrayhdr: b0=5 -> bad array size",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
                     strcmp(kerr, "kraken: bad array size") == 0);
+                arr[0] = 0x05;
+                CHK("onix arrayhdr: type0 avail=2 b0=5 -> truncated (precedence)",
+                    eng_kraken_onix_arrayhdr(arr, 2, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: truncated array") == 0);
                 arr[0] = 0x00; arr[1] = 0x00; arr[2] = 0x10;
                 CHK("onix arrayhdr: type0 size>half rejected",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x8, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
@@ -398,6 +475,17 @@ int main(void)
                         eng_kraken_onix_huffbuild(v_single2, sizeof v_single2, 8, NULL, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: single-symbol Huffman table has the wrong size") == 0);
                     memset(hdst, 0, sizeof hdst);
+                    {
+                        /* PAIRS count=2, f3=0, only one record present:
+                         * second record reads past the 3-byte table.
+                         * Ref traps; port must reject as overrun (R13;
+                         * pre-fix zero-fill completed the Kraft sum). */
+                        static const uint8_t htrunc[] = { 0x00, 0x82, 0x08 };
+                        uint8_t hdst2[16];
+                        CHK("onix huffbuild: truncated pairs -> overruns",
+                            eng_kraken_onix_huffbuild(htrunc, sizeof htrunc, 16, hdst2, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: Huffman table overruns") == 0);
+                    }
                     CHK("onix huffbuild: single-symbol len 3 fills dst",
                         eng_kraken_onix_huffbuild(v_single_v, sizeof v_single_v, 16, hdst, kerr, sizeof kerr) == 1);
                     hall = 1;
@@ -573,6 +661,66 @@ int main(void)
                     CHK("onix offstream: exhausted -> done state",
                         eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 &&
                         oc.offsets[0] == 0xFFFFFFFFu && oc.finished == 1 && oc.last_batch == 1);
+                    {
+                        /* R14: multi-batch parity + mid-batch error
+                         * state. dir0, code 0x00 (n=4): rd0 all-ones
+                         * -> 248, rd1 all-zero -> 8. Batches start at
+                         * global 0/64/128 (even -> rd0), so parity is
+                         * batch-invariant. */
+                        uint8_t ones[512];
+                        uint8_t zeros[512];
+                        memset(ones, 0xFF, sizeof ones);
+                        memset(zeros, 0, sizeof zeros);
+                        uint8_t cb130[130];
+                        eng_kraken_onix_offctx oc2;
+                        memset(cb130, 0, sizeof cb130);
+                        memset(&oc2, 0, sizeof oc2);
+                        oc2.rd[0].src = ones; oc2.rd[0].len = 512;
+                        oc2.rd[1].src = zeros; oc2.rd[1].len = 512;
+                        oc2.codebuf = cb130; oc2.total = 130; oc2.dir = 0;
+                        CHK("onix offstream: mb batch1 parity values",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.done == 64 && oc2.last_batch == 64 &&
+                            oc2.offsets[0] == 248 && oc2.offsets[1] == 8 &&
+                            oc2.offsets[62] == 248 && oc2.offsets[63] == 8 && !oc2.finished);
+                        CHK("onix offstream: mb batch2 starts on rd0",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.done == 128 && oc2.last_batch == 64 &&
+                            oc2.offsets[0] == 248 && oc2.offsets[1] == 8 && !oc2.finished);
+                        CHK("onix offstream: mb partial batch 2",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.done == 130 && oc2.last_batch == 2 &&
+                            oc2.offsets[0] == 248 && oc2.offsets[1] == 8 && !oc2.finished);
+                        CHK("onix offstream: mb exhausted -> sentinel",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.finished == 1 && oc2.offsets[0] == 0xFFFFFFFFu &&
+                            oc2.last_batch == 1 && oc2.done == 130);
+                    }
+                    {
+                        /* R14: error mid-batch-2: done/scratch/
+                         * last_batch/finished untouched, ring[0..5]
+                         * written, failing entry untouched. */
+                        uint8_t cb130[130];
+                        eng_kraken_onix_offctx oc3;
+                        memset(cb130, 0, sizeof cb130);
+                        cb130[70] = 0xD8; /* dir1: > 0xD7 */
+                        memset(&oc3, 0, sizeof oc3);
+                        oc3.rd[0].src = rdzero; oc3.rd[0].len = 4;
+                        oc3.rd[1].src = rdzero; oc3.rd[1].len = 4;
+                        oc3.codebuf = cb130; oc3.total = 130; oc3.dir = 1;
+                        CHK("onix offstream: err setup batch1",
+                            eng_kraken_onix_offstream(&oc3, kerr, sizeof kerr) == 1 &&
+                            oc3.done == 64 && oc3.last_batch == 64);
+                        oc3.offsets[6] = 0xDEADBEEFu;
+                        oc3.scratch = 12345;
+                        CHK("onix offstream: mid-batch error state",
+                            eng_kraken_onix_offstream(&oc3, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: bad offset code") == 0 &&
+                            oc3.done == 64 && oc3.last_batch == 64 &&
+                            oc3.scratch == 12345 && !oc3.finished &&
+                            oc3.offsets[0] == 0 && oc3.offsets[5] == 0 &&
+                            oc3.offsets[6] == 0xDEADBEEFu);
+                    }
 
                 }
                 {
@@ -703,6 +851,48 @@ int main(void)
                         memcmp(hdst, "SEEDSEEDSEEDSEEDSEEDSEED", 24) == 0 &&
                         hdst[24] == 'S');
                     memset(hdst, 0, sizeof hdst);
+                    {
+                        /* R15: toggle is exact ==0x80 (ref 0x76243
+                         * cmp/sete): 0x81 is NOT skipped, parses as
+                         * slot2 type0 size 0x180 > cap -> overruns. */
+                        uint8_t hs81[sizeof hs_ring];
+                        memcpy(hs81, hs_ring, sizeof hs_ring);
+                        hs81[19] = 0x81; /* the toggle position */
+                        CHK("onix halfdecode: toggle 0x81 not skipped",
+                            eng_kraken_onix_halfdecode(hs81, sizeof hs81, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: array overruns its chunk") == 0);
+                    }
+                    {
+                        /* R16 precedence A: litlen escape (arr3=0xFF,
+                         * zero trailer bits -> z>=13) errors BEFORE
+                         * the offstream refill (slot2 code 0xF0 dir0
+                         * would say "offset beyond a block"). Ref:
+                         * escape at 0x76cbf precedes refill 0x76838. */
+                        static const uint8_t hsescA[] = {
+                            'S','E','E','D','S','E','E','D', 0x00,
+                            0x00,0x00,0x04,'a','b','c','d',
+                            0x00,0x00,0x01,0xC3,
+                            0x00,0x00,0x01,0xF0,
+                            0x00,0x00,0x01,0xFF };
+                        CHK("onix halfdecode: litlen escape beats refill error",
+                            eng_kraken_onix_halfdecode(hsescA, sizeof hsescA, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: bad length code") == 0);
+                        /* R16 precedence B: matchlen escape (arr3
+                         * empty -> lenstream pos==len) errors BEFORE
+                         * the offset bounds decision (dir1 code 0x00
+                         * -> off 0 would say "match out of bounds").
+                         * Ref: 0x7690a je escape precedes 0x76917. */
+                        static const uint8_t hsescB[] = {
+                            'S','E','E','D','S','E','E','D', 0x00,
+                            0x00,0x00,0x04,'a','b','c','d',
+                            0x00,0x00,0x01,0xFC,
+                            0x80,
+                            0x00,0x00,0x01,0x00,
+                            0x00,0x00,0x00 };
+                        CHK("onix halfdecode: matchlen escape beats bounds",
+                            eng_kraken_onix_halfdecode(hsescB, sizeof hsescB, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: length missing") == 0);
+                    }
                     CHK("onix halfdecode: mode3 ring (variant B toggle)",
                         eng_kraken_onix_halfdecode(hs_ring, sizeof hs_ring, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
                         memcmp(hdst, "SEEDSEEDabEDcdED", 16) == 0);
@@ -730,6 +920,9 @@ int main(void)
                         memcmp(hdst, hexp, 268) == 0);
                     CHK("onix halfdecode: half overruns the block",
                         eng_kraken_onix_halfdecode(hs1, sizeof hs1, hdst, 8, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: half overruns the block") == 0);
+                    CHK("onix halfdecode: half overruns (excess0; ref traps)",
+                        eng_kraken_onix_halfdecode(hs1, sizeof hs1, hdst, 8, 0, 16, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: half overruns the block") == 0);
                     CHK("onix halfdecode: bad excess framing",
                         eng_kraken_onix_halfdecode(hs_frame, sizeof hs_frame, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
@@ -775,9 +968,23 @@ int main(void)
                         eng_kraken_onix_halfdecode(hs_raw, sizeof hs_raw, hdst, 16, 0, 16, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
                         memcmp(hdst, "0123456789ABCDEF", 16) == 0);
                     memset(hdst, 0, sizeof hdst);
-                    CHK("onix halfdecode: excess0 entropy single array",
-                        eng_kraken_onix_halfdecode(hs_ent, sizeof hs_ent, hdst, 8, 0, 8, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
-                        memcmp(hdst, "AAAAAAAA", 8) == 0);
+                    /* R17: hs_ent has a trailing byte (span 9,
+                     * consumed 8): ref compares consumed vs
+                     * span_len (0x75fdf) -> rejects. (Pre-fix port
+                     * compared vs half_len and accepted.) */
+                    CHK("onix halfdecode: excess0 entropy trailing byte rejected",
+                        eng_kraken_onix_halfdecode(hs_ent, sizeof hs_ent, hdst, 8, 0, 8, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: entropy half has the wrong length or trailing bytes") == 0);
+                    {
+                        /* R17: raw type0, span 11 != half 8,
+                         * consumed 11 == span -> accept. */
+                        static const uint8_t hs_rawx[] = {
+                            0x00,0x00,0x08,'1','2','3','4','5','6','7','8' };
+                        memset(hdst, 0, sizeof hdst);
+                        CHK("onix halfdecode: excess0 raw span>half accepted",
+                            eng_kraken_onix_halfdecode(hs_rawx, sizeof hs_rawx, hdst, 8, 0, 8, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
+                            memcmp(hdst, "12345678", 8) == 0);
+                    }
                     CHK("onix halfdecode: excess0 wrong length",
                         eng_kraken_onix_halfdecode(hs_ent, sizeof hs_ent, hdst, 16, 0, 16, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: entropy half has the wrong length or trailing bytes") == 0);
@@ -804,6 +1011,20 @@ int main(void)
                     CHK("onix blockdecode: single half",
                         eng_kraken_onix_blockdecode(bs1, sizeof bs1, sizeof bs1, 2, bdst, 16, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
                         memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    CHK("onix chunkword decode: single half",
+                        eng_kraken_onix_chunkword_decode(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
+                        memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    CHK("onix chunkword decode: odd-half propagates",
+                        eng_kraken_onix_chunkword_decode(bs1, sizeof bs1 + 1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: unexpected odd half") == 0);
+                    {
+                        static const uint8_t cw_raw[16] = {
+                            '0','1','2','3','4','5','6','7',
+                            '8','9','A','B','C','D','E','F' };
+                        CHK("onix chunkword decode: excess0 raw copy",
+                            eng_kraken_onix_chunkword_decode(cw_raw, sizeof cw_raw, (uint32_t)sizeof cw_raw, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
+                            memcmp(bdst, cw_raw, 16) == 0);
+                    }
                     memset(bdst, 0xAB, sizeof bdst);
                     ballzero = 1;
                     CHK("onix blockdecode: sparse zero-fill",
@@ -919,6 +1140,34 @@ int main(void)
                     eng_kraken_compress(srcb, 29, compb, 320000, &clen, 99, kerr, sizeof kerr) == 1 &&
                     eng_kraken_decompress(compb, clen, decb, 29, 29, kerr, sizeof kerr) == 1 &&
                     !memcmp(srcb, decb, 29));
+                /* R18: level sweep over window tiers (<0, <3, <6,
+                 * >=6) round-trips; out-of-range clamps byte-equal
+                 * to the boundary levels. */
+                {
+                    static const int lvls[] = { -4, -1, 0, 2, 3, 5, 6, 9 };
+                    size_t li;
+                    uint8_t saved[128];
+                    size_t saved_len = 0;
+                    for (i = 0; i < 300000; i++) srcb[i] = (uint8_t)pat[i % pn];
+                    for (li = 0; li < sizeof lvls / sizeof lvls[0]; li++) {
+                        kerr[0] = 0;
+                        CHK("kraken level sweep roundtrip",
+                            eng_kraken_compress(srcb, 300000, compb, 320000, &clen, lvls[li], kerr, sizeof kerr) == 1 &&
+                            eng_kraken_decompress(compb, clen, decb, 300000, 300000, kerr, sizeof kerr) == 1 &&
+                            !memcmp(srcb, decb, 300000));
+                    }
+                    memcpy(srcb, "hello hello hello hello hello", 29);
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, -100, kerr, sizeof kerr);
+                    saved_len = clen; memcpy(saved, compb, clen);
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, -4, kerr, sizeof kerr);
+                    CHK("kraken level -100 == -4 (clamp)",
+                        clen == saved_len && !memcmp(saved, compb, clen));
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, 100, kerr, sizeof kerr);
+                    saved_len = clen; memcpy(saved, compb, clen);
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, 9, kerr, sizeof kerr);
+                    CHK("kraken level 100 == 9 (clamp)",
+                        clen == saved_len && !memcmp(saved, compb, clen));
+                }
             }
             free(srcb); free(compb); free(decb);
         }

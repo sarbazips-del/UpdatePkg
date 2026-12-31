@@ -1923,6 +1923,19 @@ int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                 if (end - payload < 3) { kfail(&ctx, "kraken: truncated quantum"); goto fail; }
                 want = rd_be24(payload);
                 payload += 3;
+                /* Checksum semantics (Update 10 model, R5-refined):
+                 * IEEE CRC32 (params match both ref helpers — mod-b
+                 * 0x73dd0 and main-ELF 0x258840: init/xorout 0xFFFFFFFF,
+                 * reflected 0xEDB88320) over the compressed payload,
+                 * low 24 bits vs the BE24 want field. The ref encoder
+                 * never emits checksums (all corpus blocks have
+                 * b1 bit7=0), so no real sample exists; mod-b's CRC
+                 * sites are AMPR hole-CRC validators, a different
+                 * convention. Pinned by synthetic unit tests.
+                 * (R12: the ELF slicing impl at 0x258840 has no
+                 * static callers — indirect entry; wrapper 0x258810
+                 * is a size helper, not CRC. Compare site unpinned,
+                 * no contradictory evidence.) */
                 if ((size_t)(end - payload) < comp ||
                     (kraken_crc32(payload, comp) & 0xFFFFFFu) != want) {
                     kfail(&ctx, "kraken: quantum checksum mismatch");
@@ -2106,13 +2119,16 @@ int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
  *   type = (b0 >> 4) & 7, bit7 = b0 & 0x80
  *
  *   avail < 2                            -> "kraken: truncated array"
+ *                                           (ref 0x77d41, string 0xa05d0, len 0x17)
  *   type not in {0, 2}                   -> "kraken: unsupported array type"
+ *                                           (ref 0x77e78, string 0xa0632, len 0x1e)
  *
  *   TYPE 0 — raw byte array (stored verbatim):
  *     bit7 set:   2-byte form, size = ((b0 & 0xF) << 8) | b1, consumed 2
  *     b0 < 4:     3-byte form, size = (b0 << 16) | (b1 << 8) | b2, consumed 3
  *     otherwise (b0 in 4..0xF, bit7 clear)
  *                                        -> "kraken: bad array size"
+ *                                           (ref 0x77f60, string 0xa05ba, len 0x16)
  *     size > half_len, or raw bytes overrun the span
  *                                        -> "kraken: array overruns its chunk"
  *                                           (ref 0x77f41, string at 0x9cd00)
@@ -2127,7 +2143,10 @@ int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
  *       q = ((b1&3)<<8) | b2;  pv = q + (((b0&0xF)<<6) | (b1>>2)).
  *   Checks, in reference order: header truncated -> "kraken: truncated
  *   array"; span-value ordering / >= half_len / table overrun ->
- *   "kraken: bad Huffman array size". The table body is then run
+ *   "kraken: bad Huffman array size". (Standalone API note, R4: this
+ *   validator passes half_len for BOTH ref bounds r9 and stack SA2;
+ *   the fused onix_half_array used by the real decoder keeps them
+ *   separate and exact.) The table body is then run
  *   through the full builder (ref 0x79090, reconstructed — Update 16)
  *   in validate-only mode; success carries consumed = hdr + v_lo and
  *   size_out = out_len (v_hi+1 / pv+1, the reference's f8 field).
@@ -2161,16 +2180,19 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
         if (b0 & 0x80u) {
             size = (size_t)((b0 & 0xFu) << 8) | p[1];
             hdr = 2;
-        } else if (b0 < 4) {
+        } else {
+            /* ref order (0x77e24..0x77e4a): the 3-byte-form truncated
+             * test fires BEFORE the b0>=4 bad-size band test. */
             if (avail < 3) {
                 set_err(err, errcap, "kraken: truncated array");
                 return 0;
             }
+            if (b0 >= 4) {
+                set_err(err, errcap, "kraken: bad array size");
+                return 0;
+            }
             size = ((size_t)b0 << 16) | ((size_t)p[1] << 8) | p[2];
             hdr = 3;
-        } else {
-            set_err(err, errcap, "kraken: bad array size");
-            return 0;
         }
         if (size > half_len || size > avail - hdr) {
             set_err(err, errcap, "kraken: array overruns its chunk");
@@ -2227,9 +2249,12 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
 
 /* ---- Onix Huffman builder internals (refs 0x79090 / 0x7aa80) ---- */
 
-/* MSB-first bit reader over the table bytes (zero-fill past the end;
- * see the divergence notes on eng_kraken_onix_huffbuild). */
-typedef struct { const uint8_t *src; size_t len; size_t bitpos; } onix_mr_t;
+/* MSB-first bit reader over the table bytes. Reads past the end
+ * set `overrun` (R13): the reference traps on table overrun (cold
+ * blocks 0x7a64c..0x7a6dc); port zero-fills the bits but rejects
+ * the table with "kraken: Huffman table overruns" after the parse,
+ * instead of silently completing a truncated table. */
+typedef struct { const uint8_t *src; size_t len; size_t bitpos; int overrun; } onix_mr_t;
 
 static unsigned onix_mr_bit(const onix_mr_t *r, size_t pos)
 {
@@ -2242,7 +2267,10 @@ static uint32_t onix_mr_read(onix_mr_t *r, unsigned n)
 {
     uint32_t v = 0;
     unsigned i;
-    for (i = 0; i < n; i++) v = (v << 1) | onix_mr_bit(r, r->bitpos++);
+    for (i = 0; i < n; i++) {
+        if (r->bitpos >= r->len * 8) r->overrun = 1;
+        v = (v << 1) | onix_mr_bit(r, r->bitpos++);
+    }
     return v;
 }
 
@@ -2452,7 +2480,7 @@ int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
         set_err(err, errcap, "kraken: empty Huffman table");
         return 0;
     }
-    r.src = src; r.len = len; r.bitpos = 0;
+    r.src = src; r.len = len; r.bitpos = 0; r.overrun = 0;
     if (onix_mr_read(&r, 1)) {
         set_err(err, errcap, "kraken: unsupported Huffman table form");
         return 0;
@@ -2554,6 +2582,10 @@ int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
             return 0;
         }
     }
+    if (r.overrun) {
+        set_err(err, errcap, "kraken: Huffman table overruns");
+        return 0;
+    }
     if (!onix_dec_build(psym, plen, npairs, &dec, err, errcap)) return 0;
     split_off = (r.bitpos + 7) / 8;
     return onix_huff_split(src, len, split_off, out_len, dst, &dec,
@@ -2642,8 +2674,13 @@ int eng_kraken_onix_lenstream(eng_kraken_onix_lenctx *ctx, size_t pos, size_t ba
 /* Offset stream (ref 0x78620): up to 64 offsets per call into the
  * ctx ring, readers alternating by entry index within the call
  * (the reference's batches start at even global indices, so this
- * equals global parity in every reachable flow). On error the
- * partial batch stays written and `done` is not advanced. */
+ * equals global parity in every reachable flow). Exit state
+ * (R14, disasm-verified): success stores done += batch then the
+ * common tail (scratch=0, last_batch=batch); the exhausted path
+ * (0x78fde) writes ring[0]=0xFFFFFFFF, finished=1, last_batch=1;
+ * error exits (0x79009 dir0 / 0x78ffb dir1) jump straight to the
+ * epilogue — done not advanced, scratch/last_batch/finished
+ * untouched, ring entries before the failing one stay written. */
 int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t errcap)
 {
     size_t rem, batch, i;
@@ -2705,7 +2742,21 @@ typedef struct {
  * (parse) + 0x78050 (resolve) observable behavior: type0 raw ->
  * ptr into src; type2 -> Huffman-decoded into dst by the builder
  * (dst_cap bounds the decoded size). cap is ref arg6 (r9), which
- * bounds both raw size and decoded size. */
+ * bounds both raw size and decoded size.
+ *
+ * Ref arg mapping, precision-verified (R4) at all 5 call sites
+ * (0x75fa1 excess0, 0x76123/0x761d8/0x76291/0x76348 slots 0-3):
+ *   r8  = limit (span_len - excess; excess0: span_len)
+ *   rdx = span_len (half_span) — assert-bound for the trap746
+ *         checks; dead-equivalent here because the truncated-vs-
+ *         limit tests run first and limit <= span_len.
+ *   r9  = cap (half_len / arr1_len / half_len>>2 per slot)
+ *   SA2 (stack arg8) = dst_cap ('array larger' bound; the >= r9
+ *         check fires first, so 'larger' needs dst_cap < cap or
+ *         the 3-byte pv form where the two bounds diverge)
+ *   SA1 = builder scratch-end arg (scratch+0x38000), SA3 = dst.
+ * Per-slot caps/dst_caps in eng_kraken_onix_halfdecode match the
+ * ref pushes exactly (0x20000 / 0x18000 remaining-window bounds). */
 static int onix_half_array(const uint8_t *src, size_t pos, size_t limit,
                            size_t cap, uint8_t *dst, size_t dst_cap,
                            onix_arr_t *out, char *err, size_t errcap)
@@ -2821,6 +2872,15 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
     int off_variant = 0;
     size_t i;
 
+    /* Null checks are port-only guards (the reference would fault).
+     * Dst-bounds check, precision-mapped (R2): excess!=0 ref returns
+     * the error "kraken: half overruns the block" (string 0xa0567,
+     * len 0x1f, ref 0x75ef9..0x75f0e) BEFORE the seed/framing reads —
+     * port string/order exact. excess==0 ref TRAPS instead (cold
+     * block 0x7794c -> 0x7b738 ud2 trap thunk; helpers 0x7b738/
+     * 0x7b746/0x7b850 are all unconditional __builtin_trap stubs):
+     * port returns the same error (library-safe divergence), with
+     * the same precedence (bounds before copy/array parse). */
     if (!src || !dst) {
         set_err(err, errcap, "kraken: chunk too short");
         return 0;
@@ -2832,8 +2892,12 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
 
     if (!excess_mode) {
         /* ref 0x75f13 / 0x75f66: raw copy, or a single array whose
-         * consumed length must equal half_len (entropy decodes
-         * straight into dst; raw must have len == half_len). */
+         * consumed length must equal span_len (0x75fdf cmp desc+0x18
+         * vs rbp=span_len) and whose decoded/raw size must equal
+         * half_len (r14; 0x75ff6 type1 / 0x760ab type0). R17: the
+         * consumed bound was half_len here — a raw span>half half
+         * was wrongly rejected and a trailing-byte entropy half
+         * wrongly accepted. */
         onix_arr_t a;
         if (span_len == half_len) {
             memcpy(dst + dst_off, src, half_len);
@@ -2842,7 +2906,7 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
         if (!onix_half_array(src, 0, span_len, half_len,
                              dst + dst_off, half_len, &a, err, errcap))
             return 0;
-        if (a.consumed != half_len || a.len != half_len) {
+        if (a.consumed != span_len || a.len != half_len) {
             set_err(err, errcap,
                     "kraken: entropy half has the wrong length or trailing bytes");
             return 0;
@@ -2884,6 +2948,11 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
         return 0;
     }
     limit = span_len - excess;
+    /* Ref traps on insufficient scratch windows (cold blocks
+     * 0x77ce9/0x77cf8 -> trap thunks; R4: those fire only on
+     * window-size invariants the SA2 checks already enforce, and
+     * scratch_cap itself is unchecked in ref — callers pass
+     * 0x38000); port errors instead (documented divergence). */
     if (!scratch || scratch_cap < 0x38000) {
         set_err(err, errcap, "kraken: chunk too short");
         return 0;
@@ -2924,6 +2993,17 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
     pos += arr[3].consumed;
     hdr_end = pos;
 
+    /* ctx init (R15, disasm-verified vs ref 0x76463..0x7660f):
+     * lenctx/offctx zeroed (pos/escapes/done/finished/bits=0);
+     * readers: lc rd0 fwd@limit, rd1 back@span_len; oc rd0
+     * fwd@hdr_end, rd1 back@limit; dirs 0/1. Toggle byte (ref
+     * 0x76243 `cmp dil,0x80`/`sete` + 0x76488 `neg`/`seto` idiom
+     * for ctx+0x1b8): exact equality to 0x80 selects variant B
+     * and is skipped — port-identical. Ref bounds each reader to
+     * its region (gap/trailer) and traps on overrun; port bounds
+     * readers by span_len (may read across the gap edge on
+     * malformed halves) — same documented trap-divergence class
+     * as R2/R13, unreachable on encoder-produced streams. */
     memset(&lc, 0, sizeof lc);
     lc.src = arr[3].ptr;
     lc.len = arr[3].len;
@@ -3000,6 +3080,9 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
             }
             (void)offC;
 
+            /* matchlen escape resolves before the offset bounds
+             * decision (ref copy1: 0x7690a je 0x770c7 escape block
+             * precedes 0x76917 cmp r13,8) — R16 precedence pin. */
             mlen = (cmd >> 2) & 0xF;
             if (mlen == 0xF) {
                 size_t peek;
@@ -3022,6 +3105,11 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
                 mlen += 2;
             }
             if (off < 8 || off > dstpos || mlen > half_len - dstpos) {
+                /* Ref decision (0x77919..0x77947), precision-verified
+                 * R3: cl = (mode==3) AND byte [rsp+0x329]; that byte is
+                 * offctx.finished (ctx at rsp+0x170, finished at
+                 * +0x1b9). cl!=0 -> "kraken: offset missing" (len 22),
+                 * else "kraken: match out of bounds" (len 27). */
                 if (mode == 3 && oc.finished)
                     set_err(err, errcap, "kraken: offset missing");
                 else
@@ -3131,4 +3219,32 @@ int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
         return 0;
     }
     return 1;
+}
+
+/* Chunkword entry (R6/R7): mirrors the mod-b orchestrator's
+ * pre-classifier derivation (0x535cb..0x53604): bextr bits [19..23]
+ * of the chunkword dword -> flags, low 19 bits -> half_span.
+ * chunk_span arrives as the descriptor dword at +0x08; dst_len is
+ * the caller's (ref: 0x40000 if descriptor byte+0x13 bit4 set,
+ * else descriptor dword +0x0c). Forwards to the block decoder.
+ *
+ * Origin (R11): the orchestrator (entry 0x52150, arg0=request ptr)
+ * has NO static caller in mod-b (no E8/E9/qword refs — engine-core
+ * callback). Its chunkword cycles through ctx+0xbc: init -1
+ * (0x53010), set from the volume layer during the chunk loop
+ * (0x52689), read into the stack slot at 0x52d1c. The per-iteration
+ * descriptor snapshot lives at frame rsp+0xe8 ({u64,u32 chunk_span,
+ * u32 dst_len, u16, u8, u8 full-flag, u32 chunkword}); who fills it
+ * from PKG metadata is main-ELF AMPR volume code (future lane). */
+int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
+                                     uint32_t chunkword, size_t dst_len,
+                                     uint8_t *dst,
+                                     uint8_t *scratch, size_t scratch_cap,
+                                     char *err, size_t errcap)
+{
+    size_t half_span = chunkword & 0x7FFFFu;
+    size_t flags = (chunkword >> 19) & 0x1Fu;
+    return eng_kraken_onix_blockdecode(src, chunk_span, half_span, flags,
+                                       dst, dst_len, scratch, scratch_cap,
+                                       err, errcap);
 }

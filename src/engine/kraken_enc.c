@@ -732,6 +732,12 @@ int eng_kraken_compress(const uint8_t *src, size_t src_len,
         kset_err(err, errcap, "kraken: input too large");
         return 0;
     }
+    /* level clamp (R18 audit): silent clamp to the reference
+     * range -4..9; level affects ONLY the LZ search window
+     * (tiers below). Max window 0x400000 stays inside the
+     * small-form distance range enc_distance emits (n<=18,
+     * matching the decoder's small-form n<=18); the large-form
+     * (v>=0xF0) distance space is never produced. */
     if (level < -4) level = -4;
     if (level > 9) level = 9;
 

@@ -1443,3 +1443,136 @@ checksum certainty 97%, Onix entropy layer 97%, overall Kraken
 `zig cc` compile-verified), product wiring of the Onix block
 decoder into the unpack path (API decision, not format RE).
 
+---
+
+## Update 21 — precision rounds 1–9 (solo push toward 100%)
+
+Ten verification rounds over the remaining known gaps. Each round:
+reference disassembly → minimal fix (or exactness proof) → pin test
+→ small commit. Suite after every round; UNIT 210 -> 222.
+
+- **R1 — arrayhdr strings (lea-resolved, hand VAs corrected).**
+  truncated `0xa05d0` len 0x17 (0x77d41), bad array size `0xa05ba`
+  len 0x16 (0x77f60), unsupported type `0xa0632` len 0x1e (0x77e78;
+  the old hand-computed 0xa0332 was wrong), bad Huffman array size
+  `0xa0614` (0x77eef), larger-than-valid-half `0xa05e7` len 0x2d
+  (0x77fdd), overruns `0x9cd00` (0x77f41). Standalone validator's
+  truncated-vs-bad-size precedence fixed to ref order (0x77e24).
+- **R2 — assert helpers are ud2 trap thunks.** 0x7b738/0x7b740/
+  0x7b746/0x7b750/0x7b760/0x7b850 all tail-call the ud2 root at
+  0x7b768 (raw-byte verified). Port divergences documented:
+  excess!=0 dst-bounds error is exact (string 0xa0567 len 0x1f);
+  excess0 bounds violation + scratch-window failures trap in ref
+  (cold blocks 0x7794c/0x77ce9/0x77cf8) — port returns errors with
+  identical precedence (library-safe, intentional).
+- **R3 — flag byte identified.** `[rsp+0x329]` in halfdecode is
+  offctx.finished (ctx at rsp+0x170 + 0x1b9). The offset-missing
+  decision (0x77919: mode==3 AND finished -> len-22 string, else
+  len-27) matches port exactly; offstream entry (batch =
+  min(64,total-done), zero-batch -> finished) re-verified.
+- **R4 — arrayhdr lim/cap/bounds at all 5 call sites.** r8=limit,
+  rdx=span_len (assert-bound; defused by truncated-vs-limit checks
+  running first), r9=cap per slot (half_len / arr1_len /
+  half_len>>2), stack SA2=dst_cap (0x20000/remaining/0x18000),
+  SA1=scratch+0x38000 builder arg. Fused port path exact;
+  standalone validator documented as conflating r9/SA2.
+- **R5 — checksum consumption traced to its boundary.** Mod-b CRC
+  sites (helper 0x73dd0, inline 0x5f7c4) are AMPR hole-CRC header
+  validators — a different convention, not Kraken quanta. Main
+  ELF: 6 IEEE tables (census matches Update 10) + slicing crc32
+  helper at 0x258840 whose params (init/xorout 0xFFFFFFFF,
+  reflected 0xEDB88320) match the port exactly; the
+  'File CRC-32 checksum mismatch' string is file-level. Port
+  model (BE24 want before payload, crc32(payload)&0xFFFFFF) stands
+  on Update 10's ooz/ELF-handler evidence; 3 synthetic pin tests
+  added (path previously had zero in-repo coverage). Certainty
+  97% -> 98% (params cross-verified in two ref helpers; the exact
+  ref compare site and a real checksummed sample remain absent —
+  the ref encoder never emits checksums).
+- **R6 — classifier caller framed.** Sole caller 0x53604 inside
+  orchestrator 0x52150. Arg derivation: half_span = chunkword &
+  0x7FFFF, flags = (chunkword>>19)&0x1F (bextr 0x513), chunk_span
+  = descriptor dword+0x08, dst_len = 0x40000 if descriptor
+  byte+0x13 bit4 else dword+0x0c; chunkword from ctx+0xbc /
+  descriptor+0x14. **R7** adds `eng_kraken_onix_chunkword_decode`
+  mirroring the derivation (+3 tests).
+- **R8 — official-path audit.** Dispatch implements chunk types
+  0/1/2/3/4/5 (raw/tANS/Type12 v1/RLE/Type12 v2/recursive);
+  6/7 now unit-pinned as rejected. Smoke fixtures cover
+  tANS/Type12-type2/scaled/multi-array paths end-to-end.
+- **R9 — structured-mutation fuzz.** 100k mutated-seed cases
+  (official encoder stream, Onix half, checksummed quanta,
+  random huffbuild/arrayhdr/AMPR) under ASan/UBSan: clean, 4165
+  still-valid decodes. Deterministic 4000-case subset pinned in
+  unit tests.
+
+### Coverage after Update 21
+
+- Onix entropy layer: 97% -> **98%** (all boundary semantics —
+  lim/caps, flag byte, asserts, string set — now exact; residual:
+  no real Onix sample exists, on-console run pending).
+- Checksum certainty: 97% -> **98%** (see R5).
+- Official decoder: complete vs every observable path (Update 8);
+  residual is the multi-array varbits plain-vs-biased divergence
+  (documented ref reader off-by-one; port implements plain).
+- **Overall Kraken: ~90% -> ~92%.** Remaining to ~100% needs:
+  (1) on-console runtime test (hardware + SDK, absent here);
+  (2) a real Onix/checksummed sample (none exists — ref encoder
+  never emits checksums; Onix streams are synthetic-only);
+  (3) the PKG-layer filler of the orchestrator descriptor
+  (who writes chunkword/chunk_span from PKG metadata);
+  (4) line-pinning the ref quantum-CRC compare site in the main
+  ELF official decoder.
+
+## Update 22 — precision rounds 11-20 (2026-12-30)
+
+- **R11 — orchestrator origin.** Orchestrator `0x52150` has no
+  E8/E9/qword static callers in mod-b (byte scan): engine-core
+  callback, arg0=request ptr. Chunkword cycles via ctx+0xbc (init
+  -1 @0x53010, set @0x52689, read @0x52d1c -> `[rsp+0xc8]`).
+  Descriptor snapshot at frame `rsp+0xe8` mapped; who fills it
+  from PKG metadata remains main-ELF AMPR volume code.
+- **R12 — main-ELF CRC compare hunt (bounded-negative).** Slicing
+  crc32 impl `0x258840`: exactly one E9 stub `0x258f52`; zero E8
+  callers to `0x258830/0x258840/0x2588ac`; zero lea/qword refs.
+  `0x258810` is a size helper (R5-era assumption corrected).
+  Second cluster `0x28f530` = archive_c crc32. Port BE24-want
+  model stands uncontradicted; compare site unpinned (indirect).
+- **R13 — builder table overrun.** Table reader flags past-end
+  reads; huffbuild rejects "kraken: Huffman table overruns"
+  (ref traps, cold blocks `0x7a64c..`) instead of zero-fill
+  silently completing a truncated PAIRS table. +1 test.
+- **R14 — offstream multi-batch.** Exit-state semantics
+  disasm-verified (error exits `0x79009/0x78ffb` skip done store;
+  exhausted `0x78fde` sentinel/last_batch=1). 130-offset 3-batch
+  parity + mid-batch error pins. +6 tests.
+- **R15 — ctx init.** Ref init block matches port (zeroed ctxs,
+  reader starts/dirs); toggle ==0x80 exact (`cmp/sete` @0x76243,
+  `neg/seto` @0x76488) and skipped only when equal; 0x81 pin.
+  +1 test.
+- **R16 — escape precedence.** litlen escape > refill error >
+  matchlen escape > offset bounds (ref `0x76cbf`/`0x76838`/
+  `0x7690a`/`0x76917`); two crafted pins. +2 tests.
+- **R17 — excess0 bug fix.** Post-resolve consumed compares vs
+  **span_len** (`0x75fdf` vs rbp), not half_len as port had it:
+  valid raw span>half halves were rejected, trailing-byte
+  entropy halves accepted. Fixed + pins (1 flipped, 1 added).
+- **R18 — encoder levels.** Silent clamp -4..9; level affects
+  only LZ window tiers (max 0x400000 inside small-form distance
+  space, n<=18). 8-level sweep + clamp byte-equality. +10 tests.
+- **R19 — API honesty.** Onix blockdecode/chunkword/halfdecode
+  grep-verified unwired (zero product callers); status stated
+  at decls. Stale consumed note fixed.
+
+### Coverage after Update 22
+
+- Onix entropy layer: **98%** (unchanged; R17 fixed a real
+  boundary bug — residual unchanged: no real Onix sample,
+  on-console pending).
+- Checksum certainty: **98%** (R12 bounded-negative hunt).
+- **Overall Kraken: ~92%** (unchanged). Remaining to ~100%
+  needs: (1) on-console runtime test; (2) a real
+  Onix/checksummed sample; (3) PKG-layer descriptor filler
+  trace (main-ELF); (4) ref CRC compare line-pin (indirect
+  entry only — static hunt exhausted).
+- UNIT: 222 -> **243** PASS. SMOKE 247, zig cc clean.
