@@ -1653,3 +1653,17 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   Access: `--debug-report` CLI, `POST /api/debug/report`,
   `GET /api/debug/log`. Full doc: `docs/DEBUG_SYSTEM.md`.
   UNIT 252 -> 257, SMOKE 247 -> 250.
+## Update 26 — console-safety audit, 10 passes (2026-12-31)
+
+- Deep safety review of the whole payload + debug system
+  (`docs/SAFETY_AUDIT.md`): recursive-delete/copy symlink and
+  depth/truncation hardening in fm.c; atomic writes (tmp+fsync+
+  rename) for upload, settings save, both update downloaders and
+  autoload copy; three ASan-found error-path leaks fixed
+  (pkg free, zip reader_end, rar archive_close); HTTP body cap
+  256->64 MiB, 60 s recv timeout, explicit 4 MiB worker stacks,
+  incomplete-body sentinel so truncated uploads never report
+  success; debuglog fstat/malloc fixes.
+- Evidence: ASan+UBSan unit (258) and smoke (252) clean with
+  zero leaks; 20k-iteration parser fuzz clean. UNIT 257 -> 258,
+  SMOKE 250 -> 252.

@@ -672,6 +672,26 @@ else
 fi
 
 
+# ── ایمنی: traversal و آپلود بیرون از ریشه‌ی مجاز رد شوند ──
+echo "== safety guards =="
+printf 'SECRET-DO-NOT-DELETE' > "$TMPD/secret.txt"
+curl -s -m 5 -X POST "$BASE/api/fs/op" -d "op=delete&path=$TMPD/fsroot/../../secret.txt" > /dev/null
+sleep 1
+JOB=$(curl -s -m 5 "$BASE/api/fs/job")
+if [ "$(cat "$TMPD/secret.txt" 2>/dev/null)" = 'SECRET-DO-NOT-DELETE' ] && grep -q 'writable' <<<"$JOB"; then
+  echo "PASS  حذف با ../ (traversal) رد می‌شود و فایل سالم می‌ماند"; PASS=$((PASS+1))
+else
+  echo "FAIL  traversal delete — job: $JOB"; FAIL=$((FAIL+1))
+fi
+rm -f /tmp/onix-evil-outside-root.bin
+UPX=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST "$BASE/api/fs/upload?path=/tmp/onix-evil-outside-root.bin" --data-binary 'evil')
+if [ "$UPX" = '403' ] && [ ! -f /tmp/onix-evil-outside-root.bin ]; then
+  echo "PASS  آپلود بیرون از ریشه‌ی مجاز با 403 رد می‌شود"; PASS=$((PASS+1))
+else
+  echo "FAIL  upload outside root — code=$UPX"; FAIL=$((FAIL+1))
+fi
+
+
 # ── patchmap / playgo / lz4trace ──
 echo "== patchmap / playgo / lz4trace =="
 mkdir -p "$TMPD/pm-img/sub/deep" "$TMPD/pm-patch/sub/deep" "$TMPD/pm-patch2"

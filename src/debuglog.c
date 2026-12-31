@@ -168,7 +168,14 @@ void onix_debug_init(void)
                 ts, (long)getpid(), ONIX_VERSION, ONIX_BUILD_TAG, g_dbg_dir);
         fflush(g_dbg_fp);
     }
-    pthread_mutex_unlock(&g_dbg_mu);
+    {
+        int fp_ok = (g_dbg_fp != NULL);
+        int e = errno;
+        pthread_mutex_unlock(&g_dbg_mu);
+        if (!fp_ok)
+            fprintf(stderr, "[onix] debug log not writable at %s (%s)\n",
+                    g_dbg_log_path, strerror(e));
+    }
     dbg_install_signals();
 }
 
@@ -264,7 +271,7 @@ int onix_debug_read_tail(char *buf, size_t cap)
     f = fopen(g_dbg_log_path, "rb");
     pthread_mutex_unlock(&g_dbg_mu);
     if (!f) return 0;
-    if (stat(g_dbg_log_path, &st) != 0) { fclose(f); return 0; }
+    if (fstat(fileno(f), &st) != 0) { fclose(f); return 0; }   /* audit: روی همان fd، نه مسیر (race با چرخش) */
     want = st.st_size < (off_t)(cap - 1) ? (size_t)st.st_size : cap - 1;
     if ((off_t)want < st.st_size) {
         /* از خط بعدِ نقطه‌ی برش شروع کن تا خط ناقص نشان ندهیم */
@@ -345,8 +352,8 @@ int onix_debug_write_report(const char *path)
     long sz = 0;
     int wr_ok, port;
     FILE *tail;
-    char tbuf[65536];
-    size_t elast = sizeof(tbuf) - 1, tgot;
+    char *tbuf = NULL;   /* audit ایمنی: بافر 64KB روی استک بود — روی PS5 خطر استک نخ است؛ malloc می‌شود */
+    size_t elast = 65535, tgot = 0;
     long logsz = 0;
 
     if (!g_dbg_inited) onix_debug_init();
@@ -478,15 +485,19 @@ int onix_debug_write_report(const char *path)
             int c = fgetc(tail);
             while (c != EOF && c != '\n') c = fgetc(tail);
         }
-        tgot = fread(tbuf, 1, elast, tail);
-        tbuf[tgot] = 0;
+        tbuf = (char *)malloc(65536);
+        if (tbuf) {
+            tgot = fread(tbuf, 1, elast, tail);
+            tbuf[tgot] = 0;
+        }
         fclose(tail);
-        if (tgot) {
+        if (tbuf && tgot) {
             fputs(tbuf, r.f);
             if (tbuf[tgot - 1] != '\n') fputc('\n', r.f);
         } else {
             rp(&r, "(لاگ خالی است)");
         }
+        free(tbuf);
     } else {
         rp(&r, "(لاگ خوانده نشد)");
     }

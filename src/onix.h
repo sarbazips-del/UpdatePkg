@@ -198,7 +198,7 @@ typedef struct {
     char   path[2048];
     char   query[2048];
     char  *body;
-    size_t body_len;
+    long   body_len;   /* -1 = بدنه ناقص/بزرگ‌تر از سقف (httpd) */
     char   client_ip[64];
     int    is_local;          /* از 127.0.0.1 — همیشه مجاز */
     int    paired;            /* توکن/کوکی معتبر دارد */

@@ -72,6 +72,7 @@ int eng_zip_extract_cb(const char *zip_path, const char *dst_dir, eng_progress_c
     {
         struct stat dst_st;
         if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            mz_zip_reader_end(&z);   /* audit ایمنی: نشت state+fd در مسیر خطا (ASan) */
             snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
             return 0;
         }

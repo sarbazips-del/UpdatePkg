@@ -140,20 +140,27 @@ int onix_autoload_status(int *targets, int *installed, int *missing)
     return 1;
 }
 
+/* audit ایمنی: کپی اتمیک (tmp کنار مقصد + fsync + rename) — قطع برق وسط
+ * کپی، فایل مقصد قبلی (مثلاً ELF ثبت‌شده در autoload) را خراب نمی‌کند. */
 static int copy_file_plain(const char *src, const char *dst)
 {
+    char tmp[4608];
+    if (snprintf(tmp, sizeof(tmp), "%s.part", dst) >= (int)sizeof(tmp)) return 0;
     FILE *a = fopen(src, "rb");
     if (!a) return 0;
-    FILE *b = fopen(dst, "wb");
+    FILE *b = fopen(tmp, "wb");
     if (!b) { fclose(a); return 0; }
     char buf[65536];
     size_t n;
     int ok = 1;
     while ((n = fread(buf, 1, sizeof(buf), a)) > 0)
         if (fwrite(buf, 1, n, b) != n) { ok = 0; break; }
+    if (ok && fflush(b) != 0) ok = 0;
+    if (ok && fsync(fileno(b)) != 0) ok = 0;
+    if (fclose(b) != 0) ok = 0;
     fclose(a);
-    fclose(b);
-    return ok;
+    if (!ok || rename(tmp, dst) != 0) { remove(tmp); return 0; }
+    return 1;
 }
 
 /* کدها مطابق رشته‌های GUI: -1 هدف اشتباه، -2 پوشه نیست، -3 ساخت پوشه نشد،
@@ -440,7 +447,14 @@ static int https_download_ps5(const char *url_in, const char *dst_path, char *er
         int status = 0;
         sceHttp2GetStatusCode(req, &status);
         if (status == 200) {
-            FILE *out = fopen(dst_path, "wb");
+            /* audit ایمنی: دانلود روی ‎.part‎ و rename پس از تکمیل */
+            char tmpath[4096];
+            if (snprintf(tmpath, sizeof(tmpath), "%s.part", dst_path) >= (int)sizeof(tmpath)) {
+                snprintf(err, errcap, "staged path too long");
+                sceHttp2DeleteRequest(req);
+                break;
+            }
+            FILE *out = fopen(tmpath, "wb");
             if (!out) {
                 snprintf(err, errcap, "cannot write staged file");
                 sceHttp2DeleteRequest(req);
@@ -453,9 +467,15 @@ static int https_download_ps5(const char *url_in, const char *dst_path, char *er
                 if (fwrite(buf, 1, (size_t)n, out) != (size_t)n) { ok = 0; break; }
             }
             if (n < 0) ok = 0;
-            fclose(out);
+            if (ok && fflush(out) != 0) ok = 0;
+            if (ok && fsync(fileno(out)) != 0) ok = 0;
+            if (fclose(out) != 0) ok = 0;
             sceHttp2DeleteRequest(req);
-            if (!ok) { remove(dst_path); snprintf(err, errcap, "https download interrupted"); }
+            if (!ok) { remove(tmpath); snprintf(err, errcap, "https download interrupted"); }
+            else if (rename(tmpath, dst_path) != 0) {
+                remove(tmpath); ok = 0;
+                snprintf(err, errcap, "cannot stage downloaded file");
+            }
             break;
         }
         if (status >= 300 && status < 400) {
@@ -585,7 +605,12 @@ static int http_download(const char *url, const char *dst_path, char *err, size_
         snprintf(err, errcap, "update server returned HTTP %d", status);
         return 0;
     }
-    FILE *out = fopen(dst_path, "wb");
+    /* audit ایمنی: دانلود روی فایل ‎.part‎؛ فقط پس از تکمیل rename می‌شود */
+    char tmpath[4096];
+    if (snprintf(tmpath, sizeof(tmpath), "%s.part", dst_path) >= (int)sizeof(tmpath)) {
+        close(fd); snprintf(err, errcap, "staged path too long"); return 0;
+    }
+    FILE *out = fopen(tmpath, "wb");
     if (!out) { close(fd); snprintf(err, errcap, "cannot write staged file"); return 0; }
     /* باقیمانده‌ی بدنه در بافر هدر */
     const char *body = strstr(hdr, "\r\n\r\n") + 4;
@@ -599,9 +624,16 @@ static int http_download(const char *url, const char *dst_path, char *err, size_
         if (r == 0) break;
         if (fwrite(buf, 1, (size_t)r, out) != (size_t)r) { ok = 0; break; }
     }
-    fclose(out);
+    if (ok && fflush(out) != 0) ok = 0;
+    if (ok && fsync(fileno(out)) != 0) ok = 0;
+    if (fclose(out) != 0) ok = 0;
     close(fd);
-    if (!ok) { remove(dst_path); snprintf(err, errcap, "download interrupted"); return 0; }
+    if (!ok) { remove(tmpath); snprintf(err, errcap, "download interrupted"); return 0; }
+    if (rename(tmpath, dst_path) != 0) {
+        remove(tmpath);
+        snprintf(err, errcap, "cannot stage downloaded file");
+        return 0;
+    }
     return 1;
 }
 

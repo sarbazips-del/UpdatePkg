@@ -308,25 +308,34 @@ int onix_fs_mkdir(const char *path, const char *name, char *newpath, size_t cap,
     return 1;
 }
 
-static int rm_rf(const char *path)
+/* audit ایمنی: سقف عمق (جلوگیری از stack-overflow با تو‌در‌توهای عمیق)،
+ * خطای فرزندان به caller برگردد (نه موفقیت دروغین)، برش snprintf رد شود
+ * (مسیر اشتباه هرگز حذف نمی‌شود). lstat یعنی symlink هرگز دنبال نمی‌شود. */
+static int rm_rf_depth(const char *path, int depth)
 {
     struct stat st;
+    if (depth > 64) { errno = ENAMETOOLONG; return -1; }
     if (lstat(path, &st) != 0) return -1;
     if (S_ISDIR(st.st_mode)) {
         DIR *d = opendir(path);
         if (!d) return -1;
         struct dirent *de;
+        int rc = 0;
         while ((de = readdir(d)) != NULL) {
             if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
             char full[4096];
-            snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
-            rm_rf(full);
+            if (snprintf(full, sizeof(full), "%s/%s", path, de->d_name) >= (int)sizeof(full)) {
+                rc = -1; errno = ENAMETOOLONG; continue;
+            }
+            if (rm_rf_depth(full, depth + 1) != 0) rc = -1;
         }
         closedir(d);
-        return rmdir(path);
+        if (rmdir(path) != 0) rc = -1;
+        return rc;
     }
     return unlink(path);
 }
+static int rm_rf(const char *path) { return rm_rf_depth(path, 0); }
 
 static int copy_file(const char *src, const char *dst)
 {
@@ -347,9 +356,12 @@ static int copy_file(const char *src, const char *dst)
     return rc;
 }
 
-static int copy_any(const char *src, const char *dst)
+/* audit ایمنی: سقف عمق + برش مسیر رد می‌شود؛ symlink و ویژه‌ها (مثل ‎/dev/zero‎)
+ * نه دنبال می‌شوند و نه کپی — فقط پوشه‌ی واقعی و فایل معمولی. */
+static int copy_any_depth(const char *src, const char *dst, int depth)
 {
     struct stat st;
+    if (depth > 64) { errno = ENAMETOOLONG; return -1; }
     if (lstat(src, &st) != 0) return -1;
     if (S_ISDIR(st.st_mode)) {
         if (mkdir(dst, 0777) != 0 && errno != EEXIST) return -1;
@@ -359,16 +371,20 @@ static int copy_any(const char *src, const char *dst)
         while ((de = readdir(d)) != NULL) {
             if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
             char s2[4096], d2[4096];
-            snprintf(s2, sizeof(s2), "%s/%s", src, de->d_name);
-            snprintf(d2, sizeof(d2), "%s/%s", dst, de->d_name);
+            if (snprintf(s2, sizeof(s2), "%s/%s", src, de->d_name) >= (int)sizeof(s2) ||
+                snprintf(d2, sizeof(d2), "%s/%s", dst, de->d_name) >= (int)sizeof(d2)) {
+                closedir(d); errno = ENAMETOOLONG; return -1;
+            }
             if (fsjob_cancelled()) { closedir(d); return -2; }
-            if (copy_any(s2, d2) != 0) { closedir(d); return -1; }
+            if (copy_any_depth(s2, d2, depth + 1) != 0) { closedir(d); return -1; }
         }
         closedir(d);
         return 0;
     }
+    if (!S_ISREG(st.st_mode)) return 0;   /* symlink/special: رد می‌شود */
     return copy_file(src, dst);
 }
+static int copy_any(const char *src, const char *dst) { return copy_any_depth(src, dst, 0); }
 
 /* ---------- وضعیت زنده‌ی عملیات فایل‌منیجر (fs/job) ----------
  * عملیات copy/move/zip/unzip/delete در نخ جدا اجرا و با /api/fs/job
@@ -495,10 +511,14 @@ static void *fsjob_worker(void *arg)
     return NULL;
 }
 
-static int chmod_rf(const char *path, mode_t m)
+/* audit ایمنی: chmod روی symlink هدف را تغییر می‌دهد — symlink هرگز chmod
+ * نمی‌شود؛ سقف عمق و رد برش مسیر مثل rm_rf. */
+static int chmod_rf_depth(const char *path, mode_t m, int depth)
 {
     struct stat st;
+    if (depth > 64) { errno = ENAMETOOLONG; return -1; }
     if (lstat(path, &st) != 0) return -1;
+    if (S_ISLNK(st.st_mode)) return 0;
     if (chmod(path, m) != 0) return -1;
     if (S_ISDIR(st.st_mode)) {
         DIR *d = opendir(path);
@@ -508,14 +528,17 @@ static int chmod_rf(const char *path, mode_t m)
         while ((de = readdir(d)) != NULL) {
             if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
             char full[4096];
-            snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", de->d_name);
-            if (chmod_rf(full, m) != 0) rc = -1;
+            if (snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", de->d_name) >= (int)sizeof(full)) {
+                rc = -1; errno = ENAMETOOLONG; continue;
+            }
+            if (chmod_rf_depth(full, m, depth + 1) != 0) rc = -1;
         }
         closedir(d);
         return rc;
     }
     return 0;
 }
+static int chmod_rf(const char *path, mode_t m) { return chmod_rf_depth(path, m, 0); }
 
 static int onix_fs_op_inner(const char *body, char *err, size_t errcap)
 {
@@ -567,7 +590,13 @@ static int onix_fs_op_inner(const char *body, char *err, size_t errcap)
         if (!onix_fs_path_writable(path) || is_ps5_storage_root(path)) { snprintf(err, errcap, "chmod is limited to writable user-storage files"); return 0; }
         long m = strtol(mode, NULL, 8);
         int recok = (rec[0] == '1' || !strcasecmp(rec, "true"));
-        int rcr = recok ? chmod_rf(path, (mode_t)m) : (chmod(path, (mode_t)m) == 0 ? 0 : -1);
+        int rcr;
+        {
+            struct stat lst;
+            if (lstat(path, &lst) != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
+            if (S_ISLNK(lst.st_mode)) { snprintf(err, errcap, "chmod on a symbolic link is not allowed"); return 0; }
+            rcr = recok ? chmod_rf(path, (mode_t)m) : (chmod(path, (mode_t)m) == 0 ? 0 : -1);
+        }
         if (rcr != 0) { int e = errno; snprintf(err, errcap, "chmod failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;
     }
@@ -585,6 +614,13 @@ static int onix_fs_op_inner(const char *body, char *err, size_t errcap)
             snprintf(dst, sizeof(dst), "%s", to);
         }
         if (!onix_fs_path_writable(dst)) { snprintf(err, errcap, "copy destination is outside writable user storage"); return 0; }
+        {
+            /* audit ایمنی: کپی روی خودش = truncate قبل از خواندن = از بین رفتن فایل */
+            char rp1[4096], rp2[4096];
+            if (realpath(path, rp1) && realpath(dst, rp2) && !strcmp(rp1, rp2)) {
+                snprintf(err, errcap, "source and destination are the same file"); return 0;
+            }
+        }
         if (copy_any(path, dst) != 0) { int e = errno; snprintf(err, errcap, "copy failed: %s (errno %d)", strerror(e), e); return 0; }
         if (!strcmp(op, "move") && rm_rf(path) != 0) { int e = errno; snprintf(err, errcap, "move cleanup failed: %s (errno %d)", strerror(e), e); return 0; }
         return 1;

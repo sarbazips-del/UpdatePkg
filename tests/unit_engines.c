@@ -213,6 +213,8 @@ int main(void)
             file_eq("/tmp/ut-rar-src/sub/empty", "/tmp/ut-rar-out/sub/empty"));
         CHK("rar store bad src dir rejected",
             eng_rar_create_store("/tmp/ut-nope-dir", "/tmp/ut2.rar", rerr, sizeof rerr) == 0);
+        CHK("rar extract dst-is-file rejected (cleanup path)",
+            eng_rar_extract("/tmp/ut.rar", "/tmp/ut-rar-src/a.txt", rerr, sizeof rerr) == 0);
     }
 
     /* ── سیستم دیباگ: لاگ خطا روی دیسک + گزارش خودتشخیصی + چرخش ── */

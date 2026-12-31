@@ -45,33 +45,46 @@ static void handle_upload(onix_req_t *req)
         onix_send_error(req, 403, "Upload path is outside writable user storage");
         return;
     }
-    FILE *f = fopen(path, "wb");
+    if (req->body_len < 0) {
+        onix_send_error(req, 413, "Upload body incomplete or too large");
+        return;
+    }
+    /* audit ایمنی: نوشتن اتمیک — اول فایل موقت کنار مقصد، بعد rename.
+     * قطع برق/پرشدن دیسک وسط آپلود هرگز فایل قبلی را خراب نمی‌کند. */
+    char tmp[4200];
+    {
+        static volatile int up_counter = 0;
+        int ctr = __sync_fetch_and_add(&up_counter, 1);
+        if (snprintf(tmp, sizeof(tmp), "%s.onix-up-%ld-%d.tmp", path,
+                     (long)getpid(), ctr) >= (int)sizeof(tmp)) {
+            onix_send_error(req, 500, "Upload path too long");
+            return;
+        }
+    }
+    FILE *f = fopen(tmp, "wb");
     if (!f) {
         char err[256];
         snprintf(err, sizeof(err), "Write error: %s (errno %d)", strerror(errno), errno);
         onix_send_error(req, 500, err);
         return;
     }
+    int bad = 0, be = 0;
     if (req->body && req->body_len &&
-        fwrite(req->body, 1, req->body_len, f) != req->body_len) {
-        int e = errno;
-        fclose(f);
+        fwrite(req->body, 1, req->body_len, f) != req->body_len) { bad = 1; be = errno; }
+    if (!bad && fflush(f) != 0) { bad = 1; be = errno; }
+    if (!bad && fsync(fileno(f)) != 0) { bad = 1; be = errno; }
+    if (fclose(f) != 0 && !bad) { bad = 1; be = errno; }
+    if (bad) {
+        remove(tmp);
         char err[256];
-        snprintf(err, sizeof(err), "Upload write failed: %s (errno %d)", strerror(e), e);
+        snprintf(err, sizeof(err), "Upload write failed: %s (errno %d)", strerror(be), be);
         onix_send_error(req, 500, err);
         return;
     }
-    if (fflush(f) != 0) {
-        int e = errno;
-        fclose(f);
+    if (rename(tmp, path) != 0) {
         char err[256];
-        snprintf(err, sizeof(err), "Upload flush failed: %s (errno %d)", strerror(e), e);
-        onix_send_error(req, 500, err);
-        return;
-    }
-    if (fclose(f) != 0) {
-        char err[256];
-        snprintf(err, sizeof(err), "Upload close failed: %s (errno %d)", strerror(errno), errno);
+        snprintf(err, sizeof(err), "Upload publish failed: %s (errno %d)", strerror(errno), errno);
+        remove(tmp);
         onix_send_error(req, 500, err);
         return;
     }

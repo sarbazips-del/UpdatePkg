@@ -272,7 +272,9 @@ static int handle_request(onix_req_t *req)
     /* بدنه */
     req->body = NULL;
     req->body_len = 0;
-    if (clen > 0 && clen <= 256L * 1024 * 1024) {
+    /* audit ایمنی: سقف بدنه 64MiB — هر اتصال در بدترین حالت همین‌قدر RAM
+     * می‌گیرد؛ سقف قبلی 256MiB روی کنسول با چند اتصال هم‌زمان OOM می‌داد. */
+    if (clen > 0 && clen <= 64L * 1024 * 1024) {
         req->body = (char *)malloc((size_t)clen + 1);
         if (req->body) {
             size_t have = body_in_buf_len;
@@ -284,8 +286,14 @@ static int handle_request(onix_req_t *req)
                 have += (size_t)r;
             }
             req->body[have] = 0;
-            req->body_len = have;
+            /* audit ایمنی: بدنه‌ی ناقص (قطع اتصال وسط ارسال) با -1 علامت می‌خورد
+             * تا آپلود هرگز فایل ناقص را «موفق» گزارش نکند. */
+            req->body_len = (have < (size_t)clen) ? -1 : (long)have;
+        } else {
+            req->body_len = -1;   /* malloc شکست خورد */
         }
+    } else if (clen > 0) {
+        req->body_len = -1;       /* بزرگ‌تر از سقف 64MiB */
     }
 
     /* استخراج توکن و بررسی pairing */
@@ -390,11 +398,27 @@ int onix_httpd_serve(int port)
         }
         onix_req_t *req = (onix_req_t *)calloc(1, sizeof(onix_req_t));
         if (!req) { close(cfd); continue; }
+        /* audit ایمنی: timeout دریافت — اتصال نیمه‌کاره نخ سرور را برای همیشه گرو نمی‌گیرد */
+        { struct timeval tv; tv.tv_sec = 60; tv.tv_usec = 0;
+          setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)); }
         req->fd = cfd;
         inet_ntop(AF_INET, &ca.sin_addr, req->client_ip, sizeof(req->client_ip));
         req->is_local = (ca.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
         pthread_t th;
-        if (pthread_create(&th, NULL, conn_thread, req) == 0)
+        /* audit ایمنی: استک صریح 4MiB برای نخ‌های اتصال (dispatch بافرهای
+         * 64KiB روی استک دارد)؛ اگر ساخت با attr نشد، پیش‌فرض وگرنه inline. */
+        int created = 0;
+        {
+            pthread_attr_t attr;
+            if (pthread_attr_init(&attr) == 0) {
+                if (pthread_attr_setstacksize(&attr, 4u * 1024u * 1024u) == 0)
+                    created = (pthread_create(&th, &attr, conn_thread, req) == 0);
+                pthread_attr_destroy(&attr);
+            }
+            if (!created)
+                created = (pthread_create(&th, NULL, conn_thread, req) == 0);
+        }
+        if (created)
             pthread_detach(th);
         else {
             conn_thread(req);

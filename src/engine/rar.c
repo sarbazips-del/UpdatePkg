@@ -76,6 +76,7 @@ int eng_rar_extract_cb(const char *rar_path, const char *dst_dir, eng_progress_c
     {
         struct stat dst_st;
         if (stat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+            dmc_unrar_archive_close(&a);   /* audit ایمنی: نشت آرشیو+fd در مسیر خطا */
             snprintf(err, errcap, "destination is not a directory: %s", dst_dir);
             return 0;
         }
