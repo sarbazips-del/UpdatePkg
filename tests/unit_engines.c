@@ -362,6 +362,8 @@ int main(void)
             CHK("debug long line truncated safely, next line intact", longok);
             free(lb);
         }
+        CHK("debug dropped-lines counter = 0 on healthy disk",
+            onix_debug_dropped_count() == 0);
         onix_debug_set_max_bytes(512 * 1024);
     }
 

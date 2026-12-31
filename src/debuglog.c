@@ -46,17 +46,39 @@ static int     g_dbg_inited = 0;
 static long    g_dbg_max_bytes = DBG_DEFAULT_MAX_BYTES;
 static long    g_dbg_errors = 0;        /* ERRORهای این اجرا */
 static long    g_dbg_lines = 0;         /* کل خط‌های این اجرا */
+static long    g_dbg_dropped = 0;       /* خط‌های گم‌شده به‌علت خطای نوشتن */
 static volatile sig_atomic_t g_dbg_crashes = 0;
 static pthread_mutex_t g_dbg_report_mu = PTHREAD_MUTEX_INITIALIZER;  /* سریال‌سازی تولید گزارش */
 
 /* httpd.c در unit-test لینک نمی‌شود؛ weak تا لینک تست نشکند. */
 extern int onix_httpd_port(void) __attribute__((weak));
 
+static void dbg_stamp_utc_unsafe(time_t t, char *out, size_t cap)
+{
+    long long days = (long long)(t / 86400);
+    long long secs = (long long)(t % 86400);
+    long long z, era, y;
+    unsigned long long doe, yoe, doy, mp, d, m;
+    if (secs < 0) { secs += 86400; days -= 1; }
+    z = days + 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned long long)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = (long long)yoe + era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp < 10 ? mp + 3 : mp - 9;
+    y += (m <= 2);
+    snprintf(out, cap, "%04lld-%02u-%02u %02lld:%02lld:%02lld",
+             y, (unsigned)m, (unsigned)d, secs / 3600, (secs % 3600) / 60, secs % 60);
+}
+
 static void dbg_stamp(char *out, size_t cap)
 {
     time_t t = time(NULL);
     struct tm tmv;
-    localtime_r(&t, &tmv);
+    if (!localtime_r(&t, &tmv)) { dbg_stamp_utc_unsafe(t, out, cap); return; }  /* audit دور۴: ساعت خراب — fallback UTC دستی، هرگز tm نامقداردار */
     snprintf(out, cap, "%04d-%02d-%02d %02d:%02d:%02d",
              tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
              tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
@@ -86,44 +108,26 @@ static void dbg_open_locked(void)
 static void dbg_write_locked(const char *level, const char *tag, const char *msg)
 {
     char ts[32];
+    int wr;
     if (!g_dbg_inited) return;
     dbg_open_locked();
-    if (!g_dbg_fp) return;
+    if (!g_dbg_fp) { g_dbg_dropped++; return; }
     dbg_rotate_locked();
-    if (!g_dbg_fp) return;
+    if (!g_dbg_fp) { g_dbg_dropped++; return; }
     dbg_stamp(ts, sizeof(ts));
     if (tag && *tag)
-        fprintf(g_dbg_fp, "%s [%s] [%s] %s\n", ts, level, tag, msg);
+        wr = fprintf(g_dbg_fp, "%s [%s] [%s] %s\n", ts, level, tag, msg);
     else
-        fprintf(g_dbg_fp, "%s [%s] %s\n", ts, level, msg);
-    fflush(g_dbg_fp);
-    g_dbg_lines++;
+        wr = fprintf(g_dbg_fp, "%s [%s] %s\n", ts, level, msg);
+    /* audit دور۴: خطایی که روی دیسک ننشست گم‌شده شمرده می‌شود (در گزارش دیده شود) */
+    if (wr < 0 || fflush(g_dbg_fp) != 0) g_dbg_dropped++;
+    else g_dbg_lines++;
 }
 
 /* تبدیل time_t به تاریخ UTC بدون هیچ فراخوانی libc حساس به قفل (tzset) —
  * در signal handler ممنوع است به localtime دست بزنیم چون همان نخ ممکن است
  * وسط localtime_r کرش کرده باشد و قفل tz دوباره گرفته شود (deadlock).
  * الگوریتم civil_from_days (Hinnant)، فقط حساب صحیح. */
-static void dbg_stamp_utc_unsafe(time_t t, char *out, size_t cap)
-{
-    long long days = (long long)(t / 86400);
-    long long secs = (long long)(t % 86400);
-    long long z, era, y;
-    unsigned long long doe, yoe, doy, mp, d, m;
-    if (secs < 0) { secs += 86400; days -= 1; }
-    z = days + 719468;
-    era = (z >= 0 ? z : z - 146096) / 146097;
-    doe = (unsigned long long)(z - era * 146097);
-    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    y = (long long)yoe + era * 400;
-    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    mp = (5 * doy + 2) / 153;
-    d = doy - (153 * mp + 2) / 5 + 1;
-    m = mp < 10 ? mp + 3 : mp - 9;
-    y += (m <= 2);
-    snprintf(out, cap, "%04lld-%02u-%02u %02lld:%02lld:%02lld",
-             y, (unsigned)m, (unsigned)d, secs / 3600, (secs % 3600) / 60, secs % 60);
-}
 
 /* ---------- signal handler کرش (async-signal-safe-ish: open/write/close) ---------- */
 static void dbg_crash_handler(int sig, siginfo_t *info, void *uctx)
@@ -270,6 +274,15 @@ long onix_debug_line_count(void)
     return n;
 }
 
+long onix_debug_dropped_count(void)
+{
+    long n;
+    pthread_mutex_lock(&g_dbg_mu);
+    n = g_dbg_dropped;
+    pthread_mutex_unlock(&g_dbg_mu);
+    return n;
+}
+
 const char *onix_debug_log_path(void)
 {
     dbg_ensure_init();
@@ -326,7 +339,7 @@ int onix_debug_read_tail(char *buf, size_t cap)
 static int dbg_file_size(const char *path, long *size_out)
 {
     struct stat st;
-    if (stat(path, &st) != 0) return 0;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;  /* audit دور۴: دایرکتوری «فایل» نیست */
     *size_out = (long)st.st_size;
     return 1;
 }
@@ -494,6 +507,7 @@ static int write_report_locked(const char *path)
     rp(&r, "error lines   : %ld", onix_debug_error_count());
     rp(&r, "total log lines (this run): %ld", onix_debug_line_count());
     rp(&r, "crashes caught: %ld", (long)g_dbg_crashes);
+    rp(&r, "dropped log lines (write failures): %ld", onix_debug_dropped_count());
     rp(&r, "");
 
     /* --- باقی‌مانده‌ی ۱۰۰٪ (از روی فلگ‌های واقعی بیلد) --- */
@@ -543,6 +557,8 @@ static int write_report_locked(const char *path)
         if (tbuf && tgot) {
             fputs(tbuf, r.f);
             if (tbuf[tgot - 1] != '\n') fputc('\n', r.f);
+        } else if (!tbuf) {
+            rp(&r, "(حافظه کافی برای خواندن دم لاگ نیست)");
         } else {
             rp(&r, "(لاگ خالی است)");
         }
@@ -551,7 +567,15 @@ static int write_report_locked(const char *path)
         rp(&r, "(لاگ خوانده نشد)");
     }
     rp(&r, "--- پایان گزارش ---");
-    fclose(r.f);
+    /* audit دور۴: flush/close ناموفق یعنی گزارش ناقص روی دیسک — موفقیت دروغین ممنوع */
+    {
+        int cok = (fflush(r.f) == 0);
+        if (fclose(r.f) != 0) cok = 0;
+        if (!cok) {
+            onix_debug_error("debuglog", "report flush/close failed: %s", out);
+            return -1;
+        }
+    }
 
     /* گزارش فقط در مسیر پیش‌فرض بود؟ خطای نوشتن خودش هم لاگ شود */
     {

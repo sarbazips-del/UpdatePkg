@@ -140,7 +140,8 @@ static int set_kv(cli_cfg *c, const char *tok)
         }
         snprintf(c->hdr, sizeof(c->hdr), "%s", v); return 0;
     }
-    if (klen == 12 && !strncmp(tok, "debug-report", 12)) {
+    if ((klen == 12 && !strncmp(tok, "debug-report", 12)) ||
+        (klen == 14 && !strncmp(tok, "--debug-report", 14))) {   /* audit دور۴: فرم --key=path هم قبول شود */
         snprintf(c->debug_report_path, sizeof(c->debug_report_path), "%s", v);
         c->debug_report = 1; return 0;
     }

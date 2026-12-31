@@ -183,9 +183,9 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
 
 ## ۱۲) نتایج تست‌ها
 
-- **Unit (`make unit`): 265 PASS / 0 FAIL** — موتورها، رمزنگاری،
+- **Unit (`make unit`): 266 PASS / 0 FAIL** — موتورها، رمزنگاری،
   پین‌های Kraken/Onix/AMPR/install-path و سیستم دیباگ (لاگ روی دیسک/گزارش).
-- **Smoke (`tools/smoke_test.sh`): 252 PASS / 0 FAIL.**
+- **Smoke (`tools/smoke_test.sh`): 253 PASS / 0 FAIL.**
 - **Differential:** رمزگشایی Kraken روی corpus دوازده‌فایلی Silesia
   (211 MB) بایت‌به‌بایت برابر اصل — هم در این مخزن و هم به‌صورت مستقل توسط
   Z.ai بازتولید شده (`docs/HANDOFF_2026-12-31.md`).
@@ -309,3 +309,8 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
   واقعی رفع شد (pthread_once برای job، ‏۲۸ بافر _Thread_local در هندلرها،
   localtime_r در مینیز) و hammer موازی پس از اصلاح صفر هشدار داد. جزئیات:
   `docs/DEBUG_SYSTEM.md` بخش «دور سوم» و `docs/SAFETY_AUDIT.md`. UNIT ‏۲۶۵.
+- **بازبینی چهارم سیستم دیباگ (تزریق خرابی):** فرم ‏`--debug-report=path`‏
+  اصلاح شد (قبلاً رد می‌شد)، گزارش هنگام خطای flush/close شکست صریح می‌دهد،
+  خط‌های گم‌شده‌ی لاگ شمارش و در گزارش دیده می‌شوند، سقوط ساعت به UTC دستی،
+  و سرور در دایرکتوری غیرقابل‌نوشتن همچنان سرویس می‌دهد. جزئیات:
+  `docs/DEBUG_SYSTEM.md` بخش «دور چهارم». UNIT ‏۲۶۶، SMOKE ‏۲۵۳.

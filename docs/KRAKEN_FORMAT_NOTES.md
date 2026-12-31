@@ -1696,3 +1696,15 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   .1+current, read_tail cap guards, 10k-char log line truncation.
   UNIT 262 -> 265. (TSan smoke itself shows timing FAILs from
   sanitizer slowdown only; normal smoke 252 green.)
+## Update 29 — debug system round 4: fault injection (2026-12-31)
+
+- Live fault injection on the binary: `--debug-report=/path`
+  was rejected as "unexpected argument" (kv form only worked
+  bare) — both forms now accepted; directory/bad-parent report
+  paths fail honestly rc=1; server with an unwritable data dir
+  still serves /api/status with a clear stderr note.
+- Write failures are no longer silent: dropped-lines counter
+  surfaced in the report; report flush/close failure = hard
+  error; localtime_r failure falls back to manual UTC;
+  file-size probes require regular files.
+  UNIT 265 -> 266, SMOKE 252 -> 253 (CLI --debug-report check).
