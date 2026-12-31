@@ -851,6 +851,17 @@ int main(void)
                         memcmp(hdst, "SEEDSEEDSEEDSEEDSEEDSEED", 24) == 0 &&
                         hdst[24] == 'S');
                     memset(hdst, 0, sizeof hdst);
+                    {
+                        /* R15: toggle is exact ==0x80 (ref 0x76243
+                         * cmp/sete): 0x81 is NOT skipped, parses as
+                         * slot2 type0 size 0x180 > cap -> overruns. */
+                        uint8_t hs81[sizeof hs_ring];
+                        memcpy(hs81, hs_ring, sizeof hs_ring);
+                        hs81[19] = 0x81; /* the toggle position */
+                        CHK("onix halfdecode: toggle 0x81 not skipped",
+                            eng_kraken_onix_halfdecode(hs81, sizeof hs81, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: array overruns its chunk") == 0);
+                    }
                     CHK("onix halfdecode: mode3 ring (variant B toggle)",
                         eng_kraken_onix_halfdecode(hs_ring, sizeof hs_ring, hdst, 16, 0, 16, 1, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
                         memcmp(hdst, "SEEDSEEDabEDcdED", 16) == 0);

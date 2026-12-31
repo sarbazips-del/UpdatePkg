@@ -2989,6 +2989,17 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
     pos += arr[3].consumed;
     hdr_end = pos;
 
+    /* ctx init (R15, disasm-verified vs ref 0x76463..0x7660f):
+     * lenctx/offctx zeroed (pos/escapes/done/finished/bits=0);
+     * readers: lc rd0 fwd@limit, rd1 back@span_len; oc rd0
+     * fwd@hdr_end, rd1 back@limit; dirs 0/1. Toggle byte (ref
+     * 0x76243 `cmp dil,0x80`/`sete` + 0x76488 `neg`/`seto` idiom
+     * for ctx+0x1b8): exact equality to 0x80 selects variant B
+     * and is skipped — port-identical. Ref bounds each reader to
+     * its region (gap/trailer) and traps on overrun; port bounds
+     * readers by span_len (may read across the gap edge on
+     * malformed halves) — same documented trap-divergence class
+     * as R2/R13, unreachable on encoder-produced streams. */
     memset(&lc, 0, sizeof lc);
     lc.src = arr[3].ptr;
     lc.len = arr[3].len;
