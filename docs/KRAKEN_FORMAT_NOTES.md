@@ -1740,3 +1740,21 @@ reference disassembly → minimal fix (or exactness proof) → pin test
 - Platform trap: isdigit on the FreeBSD target pulled
   _ThreadRuneLocale and broke the PS5 link — manual digit checks.
   UNIT 267 -> 271, SMOKE 253 -> 254, PS5 ELF links.
+## Update 32 — debug system round 7: severity coverage + honesty, 5 passes (2026-12-31)
+
+- Severity mirrors at real failure sites that previously logged
+  only INFO via onix_log: main (bind FATAL, GUI decrypt FATAL,
+  data-dir/port/permission-repair warnings), cli (PKG/GP5/Kraken
+  build failures + early validation 30/31/32/33, settings save),
+  hometile and notify (PS5 paths + host test hook). Live-proven:
+  occupying all 33 ports yields [ERROR] [main] + rc=1; CLI zip
+  failure yields [ERROR] [cli]; forced notify failure yields
+  [WARN] [notify].
+- /api/debug/log now prefixes an explicit
+  "[... truncated: last N of M bytes ...]" line when the log
+  exceeds the 256 KiB response cap (smoke-pinned + live).
+- Report file sizes (.txt and .1) read under the rotation mutex
+  as one snapshot; .1 line added (unit-pinned against stat).
+- Report fsync before close; onix_log truncation marker;
+  crash-handler install failures now WARN into the log.
+  UNIT 271 -> 273, SMOKE 254 -> 255, PS5 ELF links.

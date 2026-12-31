@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <sys/stat.h>   /* audit دور۷: stat برای پین اندازه .1 */
 
 static int PASS, FAIL;
 #define CHK(name, cond) do { \
@@ -429,6 +430,17 @@ int main(void)
                 rn3 > 0 && expect_err >= 0 &&
                 onix_debug_error_count_in_log() == expect_err &&
                 strstr(rb8, pat) != NULL);
+            {
+                /* اندازه‌ی فایل چرخش در گزارش با stat واقعی دقیقاً یکی است (دور۷) */
+                const char *b1 = strstr(rb8, "onix-debug.txt.1");
+                long b1sz = -1;
+                struct stat bst;
+                int b1ok = 0;
+                if (b1 && sscanf(b1, "onix-debug.txt.1 : %ld bytes", &b1sz) == 1 &&
+                    stat(bakp2, &bst) == 0)
+                    b1ok = (b1sz == (long)bst.st_size);
+                CHK("debug report .1 size matches file exactly", b1ok);
+            }
             free(all2);
         }
         {
@@ -441,6 +453,24 @@ int main(void)
             int tn2 = onix_debug_read_tail(tb2, 64);
             CHK("debug tail of single long last line not empty",
                 tn2 > 0 && strstr(tb2, "TAILENDMARKER") != NULL);
+        }
+        {
+            /* دور۷: onix_log بلند هم نشان برش می‌گیرد (در stderr و فایل یکی) */
+            char big2[5001];
+            char rb9[65536] = "";
+            memset(big2, 'C', 5000);
+            big2[5000] = 0;
+            onix_log("LOGTRUNC %s", big2);
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb9, 1, sizeof(rb9) - 1, f); rb9[r] = 0; fclose(f); }
+            const char *lp2 = strstr(rb9, "LOGTRUNC CCCC");
+            int tok2 = 0;
+            if (lp2) {
+                const char *le2 = strchr(lp2, '\n');
+                tok2 = le2 && (le2 - lp2) < 3400 && (le2 - lp2) > 13 &&
+                       !strncmp(le2 - 11, "[truncated]", 11);
+            }
+            CHK("debug onix_log truncation marker", tok2);
         }
         CHK("debug dropped-lines counter = 0 on healthy disk",
             onix_debug_dropped_count() == 0);

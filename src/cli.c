@@ -299,6 +299,7 @@ static int cli_build(const cli_cfg *c)
         int klvl;
         if (stat(c->src, &kst) != 0 || !S_ISREG(kst.st_mode)) {
             fprintf(stderr, "[onix] source file not found: %s\n", c->src);
+            onix_debug_error("cli", "source file not found: %s", c->src);
             return 30;
         }
         klvl = c->kraken[0] ? atoi(c->kraken) : 0;
@@ -307,6 +308,7 @@ static int cli_build(const cli_cfg *c)
         onix_log("stage 1/3 checks passed");
         if (!cli_kraken_pack(c->src, out, klvl, err, sizeof(err))) {
             onix_log("PKG build failed (see log)");
+            onix_debug_error("cli", "kraken pack failed: %s", err);
             fprintf(stderr, "[onix] %s\n", err);
             return 51;
         }
@@ -321,17 +323,20 @@ static int cli_build(const cli_cfg *c)
     struct stat st;
     if (stat(c->src, &st) != 0 || !S_ISDIR(st.st_mode)) {
         fprintf(stderr, "[onix] source folder not found: %s\n", c->src);
+        onix_debug_error("cli", "source folder not found: %s", c->src);
         return 30;
     }
     if (!strcmp(fmt, "pkg")) {
         if (access(out, F_OK) == 0) {
             fprintf(stderr, "[onix] output already exists: %s\n", out);
+            onix_debug_error("cli", "output already exists: %s", out);
             return 31;
         }
         char pj[2100];
         snprintf(pj, sizeof(pj), "%s/sce_sys/param.json", c->src);
         if (stat(pj, &st) != 0) {
             fprintf(stderr, "[onix] sce_sys/param.json missing in %s\n", c->src);
+            onix_debug_error("cli", "sce_sys/param.json missing in %s", c->src);
             return 32;
         }
     }
@@ -344,6 +349,7 @@ static int cli_build(const cli_cfg *c)
             return 0;
         }
         onix_log("PKG build failed (see log)");
+        onix_debug_error("cli", "PKG build failed: %s", err);
         fprintf(stderr, "[onix] %s\n", err);
         return 51;
     }
@@ -354,6 +360,7 @@ static int cli_build(const cli_cfg *c)
             return 0;
         }
         onix_log("PKG build failed (see log)");
+        onix_debug_error("cli", "PKG build failed: %s", err);
         fprintf(stderr, "[onix] %s\n", err);
         return 51;
     }
@@ -366,11 +373,13 @@ static int cli_build(const cli_cfg *c)
     if (!eng_pkg_build(c->src, out, cid, pass, cli_cb, &p, err, sizeof(err))) {
         if (!strncmp(err, "keep-keystone needs", 19)) {
             fprintf(stderr, "[onix] %s\n", err);
+            onix_debug_error("cli", "%s", err);
             return 33;
         }
         if (p.stage2_logged || strstr(err, "PFS"))
             onix_log("GP5 FAILED: %s", err);
         onix_log("PKG build failed (see log)");
+        onix_debug_error("cli", "PKG build failed: %s", err);
         fprintf(stderr, "[onix] %s\n", err);
         return 51;
     }
@@ -425,8 +434,10 @@ int onix_cli_try(int argc, char **argv)
         if (c.chunks) g_settings.chunks = c.chunks;
         if (c.passcode[0]) snprintf(g_settings.passcode, sizeof(g_settings.passcode), "%s", c.passcode);
         if (c.langs[0]) snprintf(g_settings.playgo_langs, sizeof(g_settings.playgo_langs), "%s", c.langs);
-        if (onix_settings_save() != 0)
+        if (onix_settings_save() != 0) {
             onix_log("warning: cannot save settings");
+            onix_debug_write("WARN", "cli", "cannot save settings");
+        }
         onix_log("settings applied (sdk=%s drm=%s chunks=%d)",
                  g_settings.sdk, g_settings.drm, g_settings.chunks);
     }

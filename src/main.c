@@ -35,15 +35,22 @@ static void repair_app_data_permissions(const char *data_dir)
         return;
     }
     if (lstat(data_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
-        if ((st.st_mode & 0777) != 0777 && chmod(data_dir, 0777) != 0)
+        if ((st.st_mode & 0777) != 0777 && chmod(data_dir, 0777) != 0) {
+            int e = errno;
             onix_log("permission repair: chmod 0777 %s failed: %s (errno %d)",
-                     data_dir, strerror(errno), errno);
+                     data_dir, strerror(e), e);
+            onix_debug_write("WARN", "main", "permission repair: chmod 0777 %s failed: %s (errno %d)",
+                             data_dir, strerror(e), e);
+        }
         else
             onix_log("permission repair: app data directory is accessible (mode %03o)",
                      (unsigned)(st.st_mode & 0777));
     } else {
+        int e = errno;
         onix_log("permission repair: app data directory is not available: %s (errno %d)",
-                 data_dir, errno);
+                 data_dir, e);
+        onix_debug_write("WARN", "main", "permission repair: app data directory is not available: %s (errno %d)",
+                         data_dir, e);
         return;
     }
 
@@ -54,6 +61,7 @@ static void repair_app_data_permissions(const char *data_dir)
     while (n > 1 && data_dir[n - 1] == '/') n--;
     if (n + sizeof("/app_mode") > sizeof(app_mode)) {
         onix_log("permission repair: app_mode path is too long");
+        onix_debug_write("WARN", "main", "permission repair: app_mode path is too long");
         return;
     }
     memcpy(app_mode, data_dir, n);
@@ -61,17 +69,26 @@ static void repair_app_data_permissions(const char *data_dir)
     memcpy(app_mode + n, "/app_mode", sizeof("/app_mode"));
     if (lstat(app_mode, &st) == 0) {
         if (S_ISREG(st.st_mode) && (st.st_mode & 0777) != 0777 &&
-            chmod(app_mode, 0777) != 0)
+            chmod(app_mode, 0777) != 0) {
+            int e = errno;
             onix_log("permission repair: chmod 0777 %s failed: %s (errno %d)",
-                     app_mode, strerror(errno), errno);
+                     app_mode, strerror(e), e);
+            onix_debug_write("WARN", "main", "permission repair: chmod 0777 %s failed: %s (errno %d)",
+                             app_mode, strerror(e), e);
+        }
         else if (S_ISREG(st.st_mode))
             onix_log("permission repair: app_mode file is accessible (mode %03o)",
                      (unsigned)(st.st_mode & 0777));
-        else
+        else {
             onix_log("permission repair: app_mode exists but is not a regular file; skipped");
+            onix_debug_write("WARN", "main", "permission repair: app_mode exists but is not a regular file; skipped");
+        }
     } else if (errno != ENOENT) {
+        int e = errno;
         onix_log("permission repair: cannot inspect %s: %s (errno %d)",
-                 app_mode, strerror(errno), errno);
+                 app_mode, strerror(e), e);
+        onix_debug_write("WARN", "main", "permission repair: cannot inspect %s: %s (errno %d)",
+                         app_mode, strerror(e), e);
     } else {
         onix_log("permission repair: app_mode marker is absent; nothing to change");
     }
@@ -93,9 +110,13 @@ int main(int argc, char **argv)
 
     char ddir[1024];
     onix_data_path(ddir, sizeof(ddir), "");
-    if (onix_mkdirs(ddir) != 0)
+    if (onix_mkdirs(ddir) != 0) {
+        int e = errno;
         onix_log("warning: cannot create data dir %s: %s (errno %d)",
-                 ddir, strerror(errno), errno);
+                 ddir, strerror(e), e);
+        onix_debug_write("WARN", "main", "cannot create data dir %s: %s (errno %d)",
+                         ddir, strerror(e), e);
+    }
     else
         repair_app_data_permissions(ddir);
 
@@ -116,6 +137,7 @@ int main(int argc, char **argv)
     const unsigned char *gui = onix_gui_page(&glen);
     if (!gui || glen < 1000 || strncmp((const char *)gui, "<!doctype", 8) != 0) {
         onix_log("FATAL: embedded GUI blob failed to decrypt");
+        onix_debug_error("main", "FATAL: embedded GUI blob failed to decrypt");
         return 1;
     }
     onix_log("web GUI decrypted: %zu bytes", glen);
@@ -133,6 +155,8 @@ int main(int argc, char **argv)
         } else {
             onix_log("warning: invalid ONIX_PORT '%s'; using default %d",
                      envp, ONIX_BASE_PORT);
+            onix_debug_write("WARN", "main", "invalid ONIX_PORT '%s'; using default %d",
+                             envp, ONIX_BASE_PORT);
         }
     }
 
@@ -140,6 +164,8 @@ int main(int argc, char **argv)
     if (onix_httpd_serve(port) != 0) {
         onix_log("FATAL: cannot bind any port in range %d..%d",
                  port, port + ONIX_MAX_PORT_TRIES - 1);
+        onix_debug_error("main", "FATAL: cannot bind any port in range %d..%d",
+                         port, port + ONIX_MAX_PORT_TRIES - 1);
         return 1;
     }
     return 0;

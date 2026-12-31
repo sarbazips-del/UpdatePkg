@@ -200,11 +200,25 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/debug/log")) {
-        char *lt = (char *)malloc(262144);
+        /* audit دور۷ (صداقت دم لاگ): برش ساکت ممنوع — اگر فایل از سقف بزرگ‌تر
+         * بود ابتدای پاسخ نشان صریح می‌آید تا خواننده بداند بخشی از لاگ را
+         * نمی‌بیند (قبلاً کاربر تصور می‌کرد کل لاگ را دیده است). */
+        char *lt = (char *)malloc(262144 + 160);
         if (!lt) { onix_send_error(req, 500, "debug log: out of memory"); return; }
-        int n = onix_debug_read_tail(lt, 262144);
+        struct stat lst;
+        long presz = (stat(onix_debug_log_path(), &lst) == 0) ? (long)lst.st_size : -1;
+        int n = onix_debug_read_tail(lt + 160, 262144);
         if (n < 0) n = 0;
-        onix_send_bytes(req, 200, "text/plain; charset=utf-8", lt, (size_t)n);
+        if (presz > 262143) {
+            char marker[128];
+            int ml = snprintf(marker, sizeof(marker),
+                              "[... truncated: last %d of %ld bytes ...]\n", n, presz);
+            if (ml > 120) ml = 120;
+            memcpy(lt + 160 - ml, marker, (size_t)ml);
+            onix_send_bytes(req, 200, "text/plain; charset=utf-8", lt + 160 - ml, (size_t)(ml + n));
+        } else {
+            onix_send_bytes(req, 200, "text/plain; charset=utf-8", lt + 160, (size_t)n);
+        }
         free(lt);
         return;
     }

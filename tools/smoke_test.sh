@@ -684,6 +684,16 @@ else
 fi
 
 
+# دور۷ (صداقت دم لاگ): فایل بزرگ‌تر از سقف پاسخ باید نشان برش داشته باشد
+yes | tr -d '\n' | head -c 300000 >> "$TMPD/data/onix-debug.txt"
+curl -s -m 5 "$BASE/api/debug/log" -o "$TMPD/dbglog2.txt"
+if head -n 1 "$TMPD/dbglog2.txt" | grep -q 'truncated: last'; then
+  echo "PASS  /api/debug/log روی فایل بزرگ نشان برش دارد"; PASS=$((PASS+1))
+else
+  echo "FAIL  debug/log truncation marker"; FAIL=$((FAIL+1))
+fi
+
+
 # ── ایمنی: traversal و آپلود بیرون از ریشه‌ی مجاز رد شوند ──
 echo "== safety guards =="
 printf 'SECRET-DO-NOT-DELETE' > "$TMPD/secret.txt"

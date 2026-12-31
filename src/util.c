@@ -16,9 +16,17 @@ void onix_log(const char *fmt, ...)
 {
     char buf[3300];
     va_list ap;
+    int r;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt ? fmt : "", ap);
+    r = vsnprintf(buf, sizeof(buf), fmt ? fmt : "", ap);
     va_end(ap);
+    /* audit دور۷: هم‌قالب با debuglog — برش پیام در stderr/فایل نشان بگیرد */
+    if (r >= (int)sizeof(buf) && sizeof(buf) > 16) {
+        const char *m = " [truncated]";
+        size_t ml = strlen(m);
+        memcpy(buf + sizeof(buf) - 1 - ml, m, ml);
+        buf[sizeof(buf) - 1] = 0;
+    }
     fprintf(stderr, "[onix] %s\n", buf);
     /* سیستم دیباگ: هر خط لاگ روی دیسک هم ثبت می‌شود (tee) */
     onix_debug_write("INFO", NULL, "%s", buf);

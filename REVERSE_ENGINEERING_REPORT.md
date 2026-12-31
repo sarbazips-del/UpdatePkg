@@ -183,9 +183,9 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
 
 ## ۱۲) نتایج تست‌ها
 
-- **Unit (`make unit`): 271 PASS / 0 FAIL** — موتورها، رمزنگاری،
+- **Unit (`make unit`): 273 PASS / 0 FAIL** — موتورها، رمزنگاری،
   پین‌های Kraken/Onix/AMPR/install-path و سیستم دیباگ (لاگ روی دیسک/گزارش).
-- **Smoke (`tools/smoke_test.sh`): 254 PASS / 0 FAIL.**
+- **Smoke (`tools/smoke_test.sh`): 255 PASS / 0 FAIL.**
 - **Differential:** رمزگشایی Kraken روی corpus دوازده‌فایلی Silesia
   (211 MB) بایت‌به‌بایت برابر اصل — هم در این مخزن و هم به‌صورت مستقل توسط
   Z.ai بازتولید شده (`docs/HANDOFF_2026-12-31.md`).
@@ -332,3 +332,11 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
   async روی دیسک (fsjob/job/install/update/autoload — قبلاً فقط در حافظه)، و
   چک ‎`ferror`‎ هنگام بستن گزارش. همه زنده و با پین تست شدند. جزئیات:
   `docs/DEBUG_SYSTEM.md` بخش «دور ششم». UNIT ‏۲۷۱، SMOKE ‏۲۵۴.
+- **بازبینی هفتم سیستم دیباگ (۵ پاس پوشش/صداقت):** mirror سطح‌دار برای
+  شکست‌های startup/CLIPS5 (FATAL bind و GUI، اعتبارسنجی‌های CLI با کدهای
+  ۳۰–۳۳/۵۱، ذخیره‌ی settings، home_tile، اعلان، تعمیر مجوزها) که قبلاً فقط
+  INFO بودند؛ نشان برش صریح در ‎`/api/debug/log`‎؛ اندازه‌های گزارش با
+  snapshot قفل‌شده (+ خط ‎`.1`‎)؛ ‎`fsync`‎ گزارش؛ نشان ‎`[truncated]`‎ در
+  ‎`onix_log`‎؛ هشدار شکست نصب crash-handler. همه با تست زنده (از جمله
+  اشغال هر ۳۳ پورت) و پین تأیید شدند. جزئیات: `docs/DEBUG_SYSTEM.md` بخش
+  «دور هفتم». UNIT ‏۲۷۳، SMOKE ‏۲۵۵.

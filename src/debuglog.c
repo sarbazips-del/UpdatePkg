@@ -212,18 +212,24 @@ static void dbg_crash_handler(int sig, siginfo_t *info, void *uctx)
     _exit(128 + sig);
 }
 
-static void dbg_install_signals(void)
+/* audit دور۷: نصب handler کرش بی‌صدا شکست نمی‌خورد — اولین errno برمی‌گردد
+ * تا در init به‌صورت WARN در لاگ بیاید (قبلاً return valueها دور ریخته می‌شد). */
+static int dbg_install_signals(void)
 {
     struct sigaction sa;
+    int fails = 0, first_err = 0;
     memset(&sa, 0, sizeof(sa));
     sa.sa_sigaction = dbg_crash_handler;
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&sa.sa_mask);
-    sigaction(SIGSEGV, &sa, NULL);
-    sigaction(SIGABRT, &sa, NULL);
-    sigaction(SIGBUS, &sa, NULL);
-    sigaction(SIGILL, &sa, NULL);
-    sigaction(SIGFPE, &sa, NULL);
+#define DBG_SIG(s_) do { if (sigaction(s_, &sa, NULL) != 0) { if (!fails) first_err = errno; fails++; } } while (0)
+    DBG_SIG(SIGSEGV);
+    DBG_SIG(SIGABRT);
+    DBG_SIG(SIGBUS);
+    DBG_SIG(SIGILL);
+    DBG_SIG(SIGFPE);
+#undef DBG_SIG
+    return fails ? first_err : 0;
 }
 
 void onix_debug_init(void);   /* fwd */
@@ -268,7 +274,11 @@ void onix_debug_init(void)
             fprintf(stderr, "[onix] debug log not writable at %s (%s)\n",
                     g_dbg_log_path, strerror(e));
     }
-    dbg_install_signals();
+    {
+        int se = dbg_install_signals();
+        if (se)
+            onix_debug_write("WARN", "debuglog", "crash handler install failed (errno %d)", se);
+    }
 }
 
 /* audit دور۶: برش پیام بی‌نشان بود (معلوم نبود چه چیزی گم شده) — نشان صریح
@@ -514,6 +524,20 @@ static int dbg_file_size(const char *path, long *size_out)
     return 1;
 }
 
+/* audit دور۷: اندازه‌های فایل لاگ+چرخش با همان قفل چرخش خوانده می‌شوند تا
+ * عدد «بایت» گزارش با شمارش‌های همان گزارش روی یک نسل از فایل باشد. */
+static void dbg_log_sizes(long *cur, long *bak)
+{
+    struct stat st;
+    char bakp[1300];
+    *cur = -1; *bak = -1;
+    pthread_mutex_lock(&g_dbg_mu);
+    if (stat(g_dbg_log_path, &st) == 0 && S_ISREG(st.st_mode)) *cur = (long)st.st_size;
+    snprintf(bakp, sizeof(bakp), "%s.1", g_dbg_log_path);
+    if (stat(bakp, &st) == 0 && S_ISREG(st.st_mode)) *bak = (long)st.st_size;
+    pthread_mutex_unlock(&g_dbg_mu);
+}
+
 /* تلاش واقعی نوشتن در data dir — نتیجه‌ی واقعی، نه ادعای فرضی */
 static int dbg_probe_writable(char *errbuf, size_t cap)
 {
@@ -636,10 +660,18 @@ static int write_report_locked(const char *path)
     wr_ok = dbg_probe_writable(ebuf, sizeof(ebuf));
     rp(&r, "--- ذخیره‌سازی (probe واقعی) ---");
     rp(&r, "data dir writable : %s", wr_ok ? "OK" : ebuf);
-    if (dbg_file_size(g_dbg_log_path, &logsz))
-        rp(&r, "onix-debug.txt    : %ld bytes", logsz);
-    else
-        rp(&r, "onix-debug.txt    : MISSING (هنوز نوشته نشده)");
+    {
+        long baksz = -1;
+        dbg_log_sizes(&logsz, &baksz);
+        if (logsz >= 0)
+            rp(&r, "onix-debug.txt    : %ld bytes", logsz);
+        else
+            rp(&r, "onix-debug.txt    : MISSING (هنوز نوشته نشده)");
+        if (baksz >= 0)
+            rp(&r, "onix-debug.txt.1  : %ld bytes", baksz);
+        else
+            rp(&r, "onix-debug.txt.1  : none (چرخش رخ نداده)");
+    }
     snprintf(pbuf, sizeof(pbuf), "%s/settings.json", g_dbg_dir);
     if (dbg_file_size(pbuf, &sz)) rp(&r, "settings.json     : exists (%ld bytes)", sz);
     else                          rp(&r, "settings.json     : missing (تنظیمات ذخیره نشده)");
@@ -748,6 +780,7 @@ static int write_report_locked(const char *path)
     /* audit دور۴: flush/close ناموفق یعنی گزارش ناقص روی دیسک — موفقیت دروغین ممنوع */
     {
         int cok = (fflush(r.f) == 0 && !ferror(r.f));   /* audit دور۶: خطای میانی نوشتن هم دیده شود */
+        if (cok && fsync(fileno(r.f)) != 0 && errno != EINVAL) cok = 0;   /* audit دور۷: ماندگاری گزارش روی دیسک (قطع برق/کرش سیستم گزارش را نبرد) */
         if (fclose(r.f) != 0) cok = 0;
         if (!cok) {
             onix_debug_error("debuglog", "report flush/close failed: %s", out);
