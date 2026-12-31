@@ -1,6 +1,12 @@
 # Onix Hub v18 — Reverse-Engineering & Reconstruction Report
 
-> وضعیت سند: **به‌روزرسانی‌شده (2026-12-30)** — مأموریت ۱۰ ایتراسیونی کامل و ریلیز `v18-rebuilt.1` منتشر شده است.
+> وضعیت سند: **به‌روزرسانی‌شده (2026-12-31)** — دور جدید تحلیل اول‌شخص روی خود باینری‌های مرجع
+> (این بار دانلود‌شده و hash-تأییدشده در همین محیط) در **§۲۰** ثبت شد:
+> کشف دو ماژول اجرایی SCE جاسازی‌شده در `.rodata`‌ی موتور مرجع (رانتایم AMPR و
+> «ampr-emu-ng 0.4.0» شامل کدک کامل Kraken مرجع)، decode فرمت SELF، نقشه‌ی توابع
+> دیکامپرسر، و پیاده‌سازی لایه‌های framing با تست واحد (UNIT ۶۷).
+>
+> وضعیت قبلی (2026-12-30): مأموریت ۱۰ ایتراسیونی کامل و ریلیز `v18-rebuilt.1` منتشر شده است.
 > باینری‌های مرجع بعداً آپلود شدند و در **§۱۹ (به‌روزرسانی دوم)** به‌صورت اول‌شخص تحلیل شدند:
 > هویت ELF/ZIP تأیید بایت‌به‌بایت، بلاب GUI رمزگشایی شد (۲٬۱۶۴٬۹۹۲ بایت؛ SHA-256 ‏`d44ed260…03495`)
 > و برابری قرارداد API ثابت شد (۷۴ روت GUI مرجع = ۷۴ روت ما؛ سرور ما هر ۷۴ را پیاده کرده).
@@ -110,7 +116,7 @@ GetAllResponseHeaders/DeleteRequest/DeleteTemplate) و لینک `-lSceSsl` در 
    FIPS-197، AES-XTS با اوراکل لایه‌ای (بردار حفظی غلط بود؛ موتور درست اثبات شد)، LZ4/ZSTD، ZIP واقعی، لبه‌های PKG/exFAT.
 3. **جاروی corruption** — PKG بریده/مجیک‌خراب/خالی، ZIP نیم‌بریده، exFAT نیم‌بریده و RAR زباله‌ای: همه خطای صادقانه، سرور زنده.
 4. **determinism** (§11D) — build تکراری PKG/ZIP/exFAT بایت‌به‌بایت یکسان (در unit و smoke قفل شد).
-5. **پوشش مسیرها** (§11C) — ۲۰ مسیر تست‌نشده پوشش داده شدند و سه باگ قراردادی رفع شد:
+5. **پوشش مسیرها** (§11C) — ۲۰ مسیر تست‌نشده پوشش داده شد و سه باگ قراردادی رفع شد:
    `fs/install-pkg` (پارامتر `paths`)، `fs/pkginfo.icon` (مقدار واقعی به‌جای ثابت)، `/api/size` (`state:"done"`).
    همچنین باگ نشت tmp در `pkg_extract_icon` (آیکون PKG قبلی برای PKG بی‌آیکون «پیدا» می‌شد) اصلاح شد.
 6. **readonly واقعی در fs/ls** از پروب `access(W_OK)` + تأیید کامل ASan ایتراسیون‌های ۱–۶.
@@ -218,11 +224,11 @@ make ps5                                   # onix-hub.elf
 ## 16. لینک کامیت‌ها (این مأموریت، روی PR #8)
 
 - ایتراسیون ۱ — `2952f4ca6089d952f99022262cf5b52fae673dd4`: https://github.com/sarbazips-del/UpdatePkg/commit/2952f4ca6089d952f99022262cf5b52fae673dd4
-- ایتراسیون ۲ — `bec1a87f8fcac4402b02fc64680c2861e0361d72`: https://github.com/sarbazips-del/UpdatePkg/commit/bec1a87f8fcac4402b02fc64680c2861e0361d72
-- ایتراسیون ۳ — `672ccdca77ca8300f89004b007d56f5e1acf3a90`: https://github.com/sarbazips-del/UpdatePkg/commit/672ccdca77ca8300f89004b007d56f5e1acf3a90
+- ایتراسیون ۲ — `bec1a87f8fcac440b02fc64680c2861e0361d72`: https://github.com/sarbazips-del/UpdatePkg/commit/bec1a87f8fcac440b02fc64680c2861e0361d72
+- ایتراسیون ۳ — `672ccdca77ca830f89004b007d56f5e1acf3a90`: https://github.com/sarbazips-del/UpdatePkg/commit/672ccdca77ca830f89004b007d56f5e1acf3a90
 - ایتراسیون ۴ — `1942046ba86752fac191095751f37faf2b6f68a6`: https://github.com/sarbazips-del/UpdatePkg/commit/1942046ba86752fac191095751f37faf2b6f68a6
 - ایتراسیون ۵ — `981c34446a7d38dcf359bb4776304f19672b2b89`: https://github.com/sarbazips-del/UpdatePkg/commit/981c34446a7d38dcf359bb4776304f19672b2b89
-- ایتراسیون ۶ — `75be0acb1ce02bc3bfc739350f7aaeb0eb065794`: https://github.com/sarbazips-del/UpdatePkg/commit/75be0acb1ce02bc3bfc739350f7aaeb0eb065794
+- ایتراسیون ۶ — `75be0acb1ce02bc3bfc739350f7aa0eb065794`: https://github.com/sarbazips-del/UpdatePkg/commit/75be0acb1ce02bc3bfc739350f7aa0eb065794
 - ایتراسیون ۷ — `a98a778bf11d0594cecbee977a829c1d57e92a2f`: https://github.com/sarbazips-del/UpdatePkg/commit/a98a778bf11d0594cecbee977a829c1d57e92a2f
 - ایتراسیون ۸ — `46f203252e14b44e1f5ac0086489b36984b16a54`: https://github.com/sarbazips-del/UpdatePkg/commit/46f203252e14b44e1f5ac0086489b36984b16a54
 - ایتراسیون ۹ (گزارش) — `e8d5da5`: https://github.com/sarbazips-del/UpdatePkg/commit/e8d5da5
@@ -281,7 +287,7 @@ make ps5                                   # onix-hub.elf
 
 نتیجه: **هر ادعای قابل‌تأیید بدون باینری، دقیق درست بود.** این موضوع اعتبار ادعاهای درون‌باینری زیر را
 «سازگار و محتمل» می‌کند، ولی آن‌ها را به تأیید اول‌شخص تبدیل نمی‌کند؛ تا وقتی خود فایل‌ها در این محیط
-نباشند، همین برچسب را نگه می‌دارند.
+نباشند، همین برچسب را نگه می‌داریم.
 
 ### یافته‌های گزارش‌شده — تأییدنشده توسط ما (نیازمند خود فایل‌ها)
 
@@ -338,11 +344,11 @@ make ps5                                   # onix-hub.elf
   (از جمله `/api/control/quit`، `/api/shutdown`، `/api/status`، `/api/system`، `/api/pair` و تکه‌های
   `/api/shuH` و `/api/staH` در کنار خود رشته‌های کامل؛ به‌علاوه‌ی URLهای احراز هویت PlayStation) —
   یعنی بیشتر اندپوینت‌ها داخل بلاب رمز‌شده‌ی GUI یا ساخته‌شده در کد هستند، هم‌جهت با نتیجه‌ی منفی اسکن بلاب.
-  مسیرهای runtime ‏AMPR هم مشخص شدند: ‏`/app0/ampr_emu.index(.bak/.tmp/.log)`، ‏`ampr_assets.index.runtime`،
-  ‏`ampr_commands.bin`، ‏`ampr_zstd.index`، ‏`/data/.onixhub_unz`، ‏`/data/ampr_cache`، ‏`/app0/kraken.image`.
+  مسیرهای runtime ‏AMPR هم مشخص شد: ‏`/app0/ampr_emu.index(.bak/.tmp/.log)`، ‏`ampr_assets.index.runtime`،
+  `ampr_commands.bin`، ‏`ampr_zstd.index`، ‏`/data/.onixhub_unz`، ‏`/data/ampr_cache`، ‏`/app0/kraken.image`.
   مانیفست ZIP در JSON دقیق شد: ‏۶۸ فایل + ۹ پوشه زیر `PPSA01959/`؛ ELFهای کمکی با اندازه‌های دقیق
   (`rar-extract.elf` ‏5,991,752؛ `browser-capture.elf` ‏128,856؛ `lapy.elf` ‏155,072؛ `pkg-installer.elf` ‏110,728؛
-  `relauncher.elf` ‏110,408؛ `updater.elf` ‏111,968)، ‏`eboot.bin` ‏42,390,311، ‏`libc.prx` ‏1,284,674.
+  `relauncher.elf` ‏110,408؛ `updater.elf` ‏111,968)، ‏`eboot.bin` ‏42,390,311، `libc.prx` ‏1,284,674.
 
 ### به‌روزرسانی دوم: تحلیل اول‌شخص باینری مرجع (ELF + ‏PPSA01959.7z + رمزگشایی GUI)
 
@@ -353,8 +359,9 @@ make ps5                                   # onix-hub.elf
 - ELF64 LE، ‏OSABI=FreeBSD (9)، ‏DYN/PIE، ‏entry=0، ‏۴ هدر برنامه، ‏۲۱ سکشن (۲۰ + NULL)، ‏BIND_NOW و FLAGS_1 ‏`NOW|PIE`.
 - ‏`.text` ‏@VA ‏0 ‏(0x4da67d)، ‏`.rodata` ‏@0x52be40 ‏(0x6d07c0)، ‏`.bss` ‏0x4ca49c؛ Build ID: ‏`702b67b4f2f1ca696100c90243fb2c8d`.
 - ‏۹ ‏NEEDED با اسپلینگ لودر (پسوند `.sprx`): ‏libSceIpmi، libSceAppInstUtil، libSceSystemService، libSceUserService، libSceVideoOut، libScePad، libkernel_web، libSceLibcInternal، libSceNet — **بدون SceHttp2/SceSsl** (تأیید اول‌شخص §14.8).
-- ‏`.dynsym` ‏۰x۱۷۴۰ بایت = ۲۴۸ ورودی: **۲۴۰ ایمپورت** (۲۳۰ ‏UND + ‏۱۰ ‏weak-UND) و **۷ اکسپورت**:
-  ‏`dup`@0x121d0، ‏`gmtime`@0x14760، ‏`strcasecmp`@0x221e0، ‏`mprotect`@0x2102c0، ‏`mmap`@0x210340، ‏`localeconv`@0x244f00، ‏`_DefaultRuneLocale`@0x9bdc50. بدون `.symtab` (stripped).
+- ‏`.dynsym` ‏۰x۱۷۴۰ بایت = ۲۴۸ ورودی: **۲۴۰ ایمپورت** (۲۳۰ ‏UND + ۱۰ ‏weak-UND) و **۷ اکسپورت**:
+  ‏`dup`@0x121d0، `gmtime`@0x14760، `strcasecmp`@0x221e0، `mprotect`@0x2102c0، `mmap`@0x210340،
+  `localeconv`@0x244f00، `_DefaultRuneLocale`@0x9bdc50. بدون `.symtab` (stripped).
 - رشته‌ها (`strings -n 6`): ‏**۴۶٬۹۴۴** — دقیقاً عدد `analysis.json`. در متن خام فقط همان ۱۲ رشته‌ی `/api/` (بخش قبلی) هست؛
   دیس‌اسمبل اول‌شخص نشان داد حلقه‌ای در ‎~0x1c95e0‎ رشته‌های ۱۲بایتی را با XOR‏0x5A زنجیره‌ای در runtime می‌سازد —
   تکه‌های `/api/shuH` و `/api/staH` در کنار خود رشته‌های کامل از همین overlap/بازسازی می‌آیند.
@@ -379,10 +386,10 @@ make ps5                                   # onix-hub.elf
   ELF جاسازی‌شده: هش دقیقاً `a7d72676…77768` ‏(همان آپلود مستقل).
 - مقایسه با `analysis.json` (ساخته‌شده از ZIP اصلی ۲۸٬۰۵۱٬۰۶۶ بایتی): ‏۶۶ فایل اندازه‌به‌اندازه منطبق؛
   دو فایل در 7z **صفر** شده‌اند: ‏`notices/ps5-opengl/VK-GL-CTS.txt` ‏(در ZIP ‏۱۱٬۵۶۰ بایت) و
-  ‏`notices/ps5-react-LICENSE-ATTRIBUTION` ‏(‏۱٬۲۱۷ بایت) — دقیقاً اختلاف ۱۲٬۷۷۷ بایتی جمع کل (احتمالاً آرتیفکت re-pack توسط آپلودکننده).
-- ‏`sce_sys/param.json`: ‏contentId ‏`UP9000-PPSA01959_00-ONIXHUB000000000`، ‏titleId ‏`PPSA01959`، ‏titleName ‏«Onix Hub»،
-  ‏contentVersion ‏`01.000.000`، ‏vaRange ‏۵۱۲GiB ‏و ‏pagetable ‏۲۵۶MiB (eboot ‏native-ui ‏سنگین).
-- ‏`lapy-manifest.json`: ‏build_id ‏`aa6d9a0f…`، ‏elf_sha256 ‏`25ce6017…`، ‏validated_firmware ‏`["12.02"]`، ‏console_validated ‏false.
+  `notices/ps5-react-LICENSE-ATTRIBUTION` ‏(‏۱٬۲۱۷ بایت) — دقیقاً اختلاف ۱۲٬۷۷۷ بایتی جمع کل (احتمالاً آرتیفکت re-pack توسط آپلودکننده).
+- ‏`sce_sys/param.json`: ‏contentId ‏`UP9000-PPSA01959_00-ONIXHUB000000000`، ‏titleId ‏`PPSA01959`، ‏titleName «Onix Hub»،
+  contentVersion ‏`01.000.000`، ‏vaRange ‏۵۱۲GiB ‏و pagetable ‏۲۵۶MiB (eboot native-ui سنگین).
+- ‏`lapy-manifest.json`: ‏build_id ‏`aa6d9a0f…`، ‏elf_sha256 ‏`25ce6017…`، ‏validated_firmware ‏`["12.02"]`، ‏console_validated false.
 - هر ۶ ELF کمکی ELF64/DYN با entry غیرصفر (اجراهای واقعی)؛ ‏`eboot.bin` ‏۴۲٬۳۹۰٬۳۱۱ بایت با فرمت SCE (مَجیک ‏`4f153d1d`) — نه ELF.
 - ابزار `tools/verify_engine.ts` کارگاه روی ELF واقعی اجرا شد: همه‌ی چک‌ها PASS
   (هش/هدر/۹ ‏NEEDED/‏۲۴۰ ایمپورت/۷ اکسپورت/۲۰ سکشن/۴ سگمنت/۴۶٬۶۱۱ رشته‌ی JS/۱۲ اندپوینت)؛
@@ -451,7 +458,7 @@ mod-a به زیرسیستم **APR کرنل PS5** لینک شده است: `sceKer
 `sceKernelWriteRemapIntoPrtCommand`، ‏`sceKernelBatchMap`، ‏`sceKernelMapDirectMemory`،
 AIO (`sceKernelAioSubmitReadCommandsMultiple`) و equeue. یعنی قابلیت «پک‌های LZ4/ZSTD»
 مرجع در واقع سرو فایل‌ها از طریق **page-remapping کرنل** است (ایندکس‌ها + فرمان‌نامه‌ی
-`AMPRCMD1` + volumeهای `AMPRZST1` با CRC32C سخت‌افزاری)، نه حلقه‌ی رمزگشایی userspace.
+`AMPRCMD1` + volumeهای `AMPRZDT1` با IEEE CRC-32 شتاب‌یافته با CLMUL)، نه حلقه‌ی رمزگشایی userspace.
 کانتینرهای ONIXLZP1/ONIXZSP1 ما معادل عملکردی‌اند، نه معادل فرمتی (§۱۴ با مکانیزم شناسایی‌شده
 به‌روز شد). سروِ داخل‌بازی فقط روی کنسول قابل‌آزمایش است.
 
@@ -472,9 +479,9 @@ framing کدک Onix با دیس‌اسمبلی image بازسازی‌شده‌�
 - هدر آرایه (ref `0x77d30`): نوع در bits 4-6؛ نوع ۰ خام (فرم ۲/۳ بایتی) و نوع ۲ entropy
   (جفت ۱۸بیتی + جدول Huffman) با خطاهای «bad array size»/«unsupported array type»/
   «array larger than a valid half allows»/«bad Huffman array size».
-- هدر volume زستد (ref `0x7b350`): مَجیک **«AMPRZST1»**، نسخه ۱، هدر ۰x۴۰ با CRC32C.
+- هدر volume زستد (ref `0x7b350`): مَجیک **«AMPRZDT1»** (اصلاح دور بعد: «D» نه «S»)، نسخه ۱، هدر ۰x۴۰ با IEEE CRC-32 (CLMUL).
 
-نقشه‌ی کامل توابع دیکامپرسر (طبقه‌بند، دیکامپر نیمه، خواننده آرایه، سازنده‌ی Huffman،
+نقشه‌ی کامل توابع دیکامپرسر (طبقه‌بند، دیکامپر نیمه، خواننده‌ی آرایه، سازنده‌ی Huffman،
 منطق split، استریمهای طول/آفست) در `docs/EMBEDDED_MODULES.md` §۵ ثبت شد. لایه‌ی entropy
 (جدول Huffman + بیت‌خوان «fuzzy») نقشه‌شده ولی هنوز بازتولید نشده و اعتبارسنجی‌ها
 در همان نقطه صادقانه می‌ایستند.
@@ -502,12 +509,128 @@ framing کدک Onix با دیس‌اسمبلی image بازسازی‌شده‌�
   - شاخه (کامیت `2a16f41`): [اجرا 52902413756](https://github.com/sarbazips-del/UpdatePkg/actions/runs/52902413756) — job ‏`build` ✅ success
   - `main` (کامیت مرج `7001286`): [اجرا 52903108975](https://github.com/sarbazips-del/UpdatePkg/actions/runs/52903108975) — ✅ success (run #82)
 - **ریلیز:** در این دور تگ/ریلیز منتشر **نشد** — کانکتور GitHub این محیط ابزار ساخت تگ ندارد و گردش‌کار ریلیز فقط با تگ `v*` اجرا می‌شود (بخش ۶ فایل `build.yml`). برای انتشار، تگ `v18-rebuilt.3` روی کامیت `7001286` کافی است؛ گردش‌کار همان‌جا build را تکرار و در صورت موفقیت، ELF ‏+ ‏`SHA256SUMS` را منتشر می‌کند. آخرین ریلیز موجود همچنان [`v18-rebuilt.2`](https://github.com/sarbazips-del/UpdatePkg/releases/tag/v18-rebuilt.2) است.
-- **هم‌زمانی با نشست موازی:** ‏[PR #15](https://github.com/sarbazips-del/UpdatePkg/pull/15) (شاخه‌ی `arena/cf4ade29-updatepkg`، ۱۰ کامیت، ۱۸ فایل) از یک نشست موازی هم‌چنان **باز** است: یافته‌های مکمل (نقشه‌ی lift کد رسمی Oodle: جدول دیسپچ ۹۴۲ بلوکی در `0x527ae0` و دیسپچر `0x4a6c80` در `docs/oodle_rt_liftmap.txt`؛ رد خوشه‌ی `0x26fb00` به‌عنوان inflate ‏DEFLATE/zlib؛ ‏`eboot.bin` به‌عنوان SELF رمزگشایی‌شده با کد plaintext). پس از merge این دور، آن شاخه نیاز به rebase/حل تداخل دارد (وضعیت `dirty`) و ادغام آن به دور بعدی سپرده شد.
+- **هم‌زمانی با نشست موازی:** ‏[PR #15](https://github.com/sarbazips-del/UpdatePkg/pull/15) (شاخه‌ی `arena/cf4ade29-updatepkg`، ۱۰ کامیت، ۱۸ فایل) از یک نشست موازی هم‌چنان **باز** است: یافته‌های مکمل (نقشه‌ی lift کد رسمی Oodle: جدول دیسپچ ۹۴۲ بلوکی در `0x527ae0` و دیسپچر `0x4a6c80` در docs/oodle_rt_liftmap.txt؛ رد خوشه‌ی `0x26fb00` به‌عنوان inflate ‏DEFLATE/zlib؛ ‏`eboot.bin` به‌عنوان SELF رمزگشایی‌شده با کد plaintext). پس از merge این دور، آن شاخه نیاز به rebase/حل تداخل دارد (وضعیت `dirty`) و ادغام آن به دور بعدی سپرده شد.
+
+## ۲۱. دور موازی دوم (همان روز) — خانواده‌ی کامل فرمت AMPR + حل معمای excess
+
+این دور طبق تقسیم کارِ دو نشست موازی انجام شد (نشست Z یعنی همین گزارش؛ نشست Arena
+روی لایه‌ی entropy کدک Onix Kraken در mod-b کار می‌کند — بدون هم‌پوشانی). همه‌ی
+یافته‌ها اول‌شخص و با دیس‌اسمبلی **هم‌زمانِ writer و reader** در سه باینری
+(موتور بیرونی + mod-a + mod-b) تأیید شده‌اند. سند کامل: `docs/AMPR_FORMATS.md`؛
+پیاده‌سازی: `src/engine/ampr.c` (اعتبارسنج‌ها + هش مسیر) با ۴۰ تست واحد جدید.
+
+### ۲۱.۱ پنج فرمت پین‌شده (با cross-check نویسنده/خواننده)
+
+- **AMPRIDX3** (ایندکس مسیر، `ampr_emu.index`): هدر ۰x۳۰ (مَجیک، نسخه ۳،
+  recordSize=0x18، entries، pathBytes، fileSize، hashEntSize=0x10، hashSlots)؛
+  رکوردهای ۰x۱۸ (pathOff/pathLen/A/B)؛ حباب مسیرهای NUL-دار؛ پد تا تراز ۱۶؛
+  و **دمِ هش** (hashSlots×۰x۱۰: ‏hash، idx+1، flags) *بعد از* fileSize.
+  fileSize = align16(0x30+e·0x18+p)؛ کل فایل ≥ fileSize+hashSlots·0x10.
+  سه پیاده‌سازی مستقل (نویسنده‌ی موتور بیرونی `0xfb860`، خواننده‌ی آن
+  `0x118895`، نویسنده/خواننده‌ی mod-a ‏`0x9835`/`0x5da7`) همین کانتینر را
+  تأیید می‌کنند.
+- **دو گویش واقعی برای همان کانتینر**: موتور بیرونی hashSlots =
+  next_pow2(2×entries) با **درج خطی** و شرط entries≤hashSlots؛ اما mod-a
+  (تأیید در سطح بایتِ شاخه‌ی `jbe` در `0x5e25`) شرط **entries>hashSlots**
+  دارد (جدول فشرده + زنجیره) و هش مسیرش علاوه بر tolower، «\» را هم به «/»
+  تاش می‌دهد (`cmp $0x5c; cmove 0x2f` در `0x995e`). یعنی دو طرف با وجود
+  کانتینر مشترک، فایل ایندکس همدیگر را قبول نمی‌کنند — نکته‌ای که بدون
+  cross-check نویسنده/خواننده قابل کشف نبود.
+- **هش مسیر** (هر دو گویش): ‏FNV-1a-64 با seed سفارشی `0x14650FB0739D0383`
+  و prime استاندارد `0x100000001B3`، تاش tolower؛ شاخص اسلات `(h?h:1)&(slots-1)`.
+- **AMPRCMD1** (حلقه‌ی فرمان ۴MiB): هدر ۰x۶۰ (نسخه ۱/hdrsize ۰x۶۰/total)؛
+  رکوردهای ۰x۶۰ = مَجیک + ‏`0x600001` (نسخه|اندازه) + seq + مهر نانوثانیه.
+- **AMPRPAK4** (هدر بسته): تمام فیلدهای پین‌شده ثابت‌های دقیق (نسخه ۴،
+  hdrsize ۰x۸۰، ‏+0x14=0x01020304، ‏+0x3c=0x30، ‏+0x40=0xc، ‏+0x44=0x20، ‏+0x78=0).
+- **AMPRDAT3** (هدر داده): نسخه ۳، hdrsize ۰x۴۰، codec∈[0,3] منطبق با رکورد
+  ایندکس (stride ۰x۲۰، ‏codec@+0x18 — تأیید بایت‌دقیق)، هویت ۱۶بایتی XOR.
+- **AMPRZDT1** (هدر volume زستد، mod-b ‏`0x7b350`): **اصلاح مَجیک — «D» نه «S»**
+  (`movabs $0x3154445a52504d41`؛ رشته‌ی AMPRZST1 در هیچ‌کدام از سه باینری
+  وجود ندارد). فیلدها: ‏A<B، ‏B∈[1,0x1000]، حجم volume∈[1,0xFFFEFFC0]،
+  رزرو صفر، CRC در +0x3C.
+
+### ۲۱.۲ CRC هدر ZDT1 — استخراج با بیانی صادقانه از حد اطمینان
+
+زنجیره‌ی CLMUL (ثابت‌های zlib: ‏0x1DB710641 و…) بایت‌های `[0..0x30)∪[0x34..0x3C)`
+را تاش می‌کند (۴ بایتِ +0x30 با `vpslldq $4` حذف می‌شوند که به‌هرحال صفرِ
+پین‌شده‌اند) و سپس `xor 0x3c; cmp $0xffffffff`. معادل پیاده‌شده:
+`stored == crc32_ieee(hdr[0..0x30) ++ hdr[0x34..0x3C))`. **صادقانه:** چون هنوز
+هیچ volume واقعی AMPRZDT1 در مخزن نیست، این قرارداد «کاندیدِ مشتق‌شده» است،
+نه تأییدشده با fixture؛ پیام خطای متمایز validator مستقیماً به §۵ سند اشاره
+می‌کند تا یک فایل واقعی در آینده حکم نهایی را بدهد.
+
+### ۲۱.۳ حل معمای excess در کدک Onix Kraken (mod-b)
+
+دیس‌اسمبلی نواحی `0x760e6-0x763b0` و `0x77b90-0x77d30` نشان داد: استریم
+excess در **انتهای سپان** زندگی می‌کند (نه بعد از seed)؛ آرایه‌ها به
+`span_len−excess` محدودند؛ چهار خواننده‌ی آرایه؛ و پیش از موفقیت، آزمون
+نهایی «excess streams do not meet» (رشته‌ی `0xa0460`) اجرا می‌شود. مسیر
+استهلاک آرایه → «offset streams do not meet» (`0x766a5`). این مکمل §۲۰.۳ است
+و فرض «vestigial» را برای کدک Onix رد می‌کند (برای کدک رسمی Oodle همان‌طور
+که نشست Arena گزارش کرده، excess عملاً emit نمی‌شود — دو کدک، دو رفتار).
+
+### ۲۱.۴ پیاده‌سازی و نتایج این دور
+
+- `src/engine/ampr.c`: پنج اعتبارسنج + `eng_ampr_path_hash`؛ پیام‌های خطای
+  خواننده‌ی موتور بیرونی **عیناً** بازتولید شده‌اند («ampr_emu.index: not a
+  path index (bad magic)» و سه پیام دیگر)؛ بررسی رکورد/مسیر به‌عنوان بازسازی
+  خودمان برچسب‌خورده است.
+- `tests/unit_engines.c`: ‏۴۰ تست جدید (کل: **۱۰۷ PASS / ۰ FAIL**) شامل
+  بردارهای هشِ مستقل، فایل ایندکس مصنوعی کامل (هدر+رکورد+مسیر+پد+دم هش)،
+  و تستِ ردِ مَجیک «AMPRZST1» به‌عنوان نگهبانِ همان خطای خواندن قبلی.
+- اصلاح مَجیک در `docs/EMBEDDED_MODULES.md`، `docs/HANDOFF_2026-12-31.md` و
+  همین گزارش (§۲۰.۲/§۲۰.۳)؛ گزارش CRC32C باقی‌مانده در §۲۰ نیز اصلاح شد.
+
+### ۲۱.۵ مرزهای صادقانه‌ی این دور
+
+معنای فیلدهای A/B رکورد ایندکس، چیدمان payload فرمان AMPRCMD1، قرارداد CRC
+(تا fixture)، مالکیت واقعی فایل ایندکس بین دو گویش در زمان اجرا، و جریان
+page-remap کرنل — بازتولیدنشده/تأییدنشده باقی می‌مانند و در §۷ سند
+AMPR_FORMATS فهرست شده‌اند.
+
+## ۲۲. دور سوم (همان روز) — ابزارهای کمکیِ unstripped: نصاب مرجع پین شد و کد ما با آن هم‌تراز شد
+
+شش ELF کمکی داخل بسته‌ی مرجع (updater/lapy/pkg-installer/browser-capture/relauncher/rar-extract)
+**unstripped** با نماد کامل‌اند — تنها اجزای مرجع با نام واقعی توابع. تحلیل first-person
+(readelf/nm/objdump/strings روی خود فایل‌ها) سند کامل: `docs/HELPER_ELFS.md`. خلاصه:
+
+- **runtime مشترک**: هر شش ابزار یک rtld ایستا (با مسیر جست‌وجوی ماژول‌ها)، جعبه‌ابزار
+  kernel-RW (‏kernel_get_ucred_*، kernel_dynlib_dlsym بین-فرایندی) و پروتکل خطی stdin/stdout
+  با خود دارند — به همین دلیل بدون DT_NEEDED به کتابخانه‌های سیستمی می‌رسند.
+- **pkg-installer.elf کامل پین شد**: پروتکل «PKI1»؛ اعتبارسنجی مسیر (پسوند ‎.pkg/.fpkg، رد
+  «//» و «/../»، طول < 0x400، مَجیک \x7fCNT)؛ بارگذاری runtime یعنی
+  `/system/common/lib/libSceAppInstUtil.sprx` و سه dlsym به نام‌های
+  Initialize/InstallByPackage/GetInstallStatus؛ ترتیب فراخوانی؛ arg سوم InstallByPackage =
+  بافر playgo به اندازه‌ی 0x2700 (نه NULL)؛ uri = مسیر خام با نگاشت «/data/» به «/user…»؛
+  ساختار وضعیت 0x358 با تگ «playable»/«completed»/«error» و شمارنده‌ها در +0x20/+0x30.
+- **شش اصلاح واقعی در `src/platform_ps5.c`** (جدول §۳.۴ سند): Initialize که هرگز صدا نمی‌زدیم؛
+  arg3=NULL → بافر playgo؛ ‏file:// → مسیر خام + نگاشت /user؛ ‏content_id از هدر؛ اعتبارسنجی
+  کامل مسیر با پیام‌های عین مرجع؛ حلقه‌ی نظرسنجی وضعیت تا وضعیت پایانی (انحراف صادقانه:
+  سقف ۱ ساعت به‌جای حلقه‌ی بی‌سقف مرجع؛ فیلد پین‌نشده‌ی +0x3C نادیده). PKGهای دیباگ خودمان
+  (چیدمان FIH/CNT) مَجیک ریتیل ندارند و صادقانه رد می‌شوند — همان کاری که ابزار مرجع می‌کرد.
+- **relauncher.elf**: بازراه‌اندازی عنوان با sceLncUtilGetAppId → GetForegroundUser →
+  sceLncUtilLaunchApp.
+- **updater.elf — کشف مدل اجرا**: مرجع از ایمیج shadow-mount شده اجرا می‌شود و «به‌روزرسانی»
+  یعنی تعویض ایمیج از طریق API وبِ ShadowMount+ ‏(shadow_ask/shadow_post، ‏POST /api/v1/%s،
+  درخواست apply.txt، roll_back، relaunch_if، updater.log). سرویس update ما معادل عملکردی
+  پیاده‌سازی است، نه بازتولید همین جریان (مستند شد).
+- **browser-capture.elf**: اسکرین‌شات مرورگر با پروب حافظه‌ای هدف رندر (probe_scan_region و…).
+- **lapy.elf**: «lapy-owned-root-daemon» (مَجیک LAPYOWN) — اعتبارسنج/تعمیرکننده‌ی چیدمان
+  مالکیت root و credentials در سطح کرنل؛ پشت lapy-manifest.json. فقط سطح نام‌ها/لاگ‌ها پین
+  شد؛ بازتولید نشد (پروژه‌ی مستقل).
+
+نتایج این دور: **UNIT PASS=116 FAIL=0** (‎+۹ چک مسیر نصب)، ‏**SMOKE PASS=215 FAIL=0**، بیلد
+PS5 با platform_ps5.o اصلاح‌شده (‏onix-hub.elf ‏۹٬۲۳۶٬۰۷۲ B، ‏sha256 `822a36eb…`)، و سند جدید
+`docs/HELPER_ELFS.md`. محدودیت صادقانه: توالی نصب حالا عین مرجع است ولی همچنان روی کنسول
+واقعی اجرا نشده (دستگاه در دست نیست)؛ الگوریتم‌های lapy و الگوی پروب browser-capture پین نشده‌اند.
+
+> (بخش‌های زیر از گزارش برنچ `arena/cf4ade29-updatepkg` در merge-prep ادغام شد؛
+> شماره‌ی «دور Arena» برای جلوگیری از تداخل با §۲۱ به §۲۲ تغییر کرد.)
 
 ### ۲۰.۶ یکپارچه‌سازی در PR ‏#15 (شاخه‌ی `arena/cf4ade29-updatepkg`)
 
 داده‌های این دور (PR ‏#16) به‌صورت دستی و افزایشی در شاخه‌ی PR ‏#15 ادغام شد (دو تاریخچه merge-base مشترک ندارند؛ main بازنویسی شده است): ‏`docs/EMBEDDED_MODULES.md` و `tools/extract_embedded.py` عیناً آورده شدند، سه اعتبارسنج framing کدک Onix (`eng_kraken_onix_classify/blockhdr/arrayhdr`) با پیام‌های خطای دقیق مرجع به انتهای `src/engine/kraken.c` پورت شدند (+۲۲ چک unit؛ مجموع ۷۶)، و بخش ۲۰ به این گزارش ضمیمه شد. دیکودر/انکودر رسمی Oodle در آن شاخه (Updates ‏۳–۱۱ یادداشت Kraken) بدون تغییر باقی ماند. مستخرج در همین محیط دوباره اجرا و هر دو مانیفست SHA-256 تأیید شد (هش ELF مرجع `a7d72676…` دقیقاً همان هش مستند این دور است). جزئیات و سؤال بازِ سازگاری سیم‌بندی دو کدک در Update ‏۱۲ فایل `docs/KRAKEN_FORMAT_NOTES.md` ثبت شده است.
 
-### ۲۱. دور Arena (PR ‏#15) — دیکودر رسمی کامل + تطبیق متقابل mod-b + handoff
+## ۲۲. دور Arena (PR #15) (PR ‏#15) — دیکودر رسمی کامل + تطبیق متقابل mod-b + handoff
 
 این شاخه کار نشست Arena را حمل می‌کند: دیکودر کامل Kraken رسمی (۱۲/۱۲ کرپوس ooz بایت‌به‌بایت؛ نشست Z مستقل با کرپوس تازه‌ی Silesia را بازتولید کرد)، انکودر `fmt=kraken` + CLI با پسوند `.kraken`، کمپین fuzz (‏۴۸۰۰ کیس ASan تمیز) و ادغام یافته‌های PR ‏#16 (ماژول‌های جاسازی‌شده). دور تطبیق متقابل روی ایمیج mod-b سه اصلاح روی اعتبارسنج‌های framing داد (پارامتر `flags` در classifier، پیام دقیق type0، فرم فشرده‌ی ۳بایتی نوع۲ + unpack دقیق ۱۸بیتی؛ ‏UNIT ‏۷۶←۸۳) و با اجرای واقعی اعتبارسنج‌ها روی spanهای رسمی ثابت کرد دو کدک **گویش‌های مرتبط ولی غیرقابل‌تعویض**‌اند (هدر ‎type2‎ مشترک، بقیه متفاوت). handoff نشست Z (‏`docs/HANDOFF_2026-12-31.md`) این دور جذب شد: ‏CRC ‏حجم AMPRZST1 ‏IEEE است نه CRC32C (اصلاحیه‌ی §۶ گزارش ماژول‌ها)، اطمینان checksum به ۹۷٪ رسید (جدول‌های IEEE در mod-b در همین محیط راستی‌آزمایی شدند)، و جای excess در mod-b «انتهایی» پین شد (نه بعد از هدر). جزئیات: Update ‏۱۲–۱۴ در `docs/KRAKEN_FORMAT_NOTES.md`.

@@ -1401,3 +1401,45 @@ unchanged.
   decision, not format RE). Checksum certainty stays 97%
   (consumption site still untraced). Overall Kraken ~90%.
 
+---
+
+## Update 20 — merge-prep: main unioned into PR #15 (2026-12-31)
+
+`origin/main` (`4cc0dd4`, incl. the Z.ai ZDT1 CRC-convention fix
+`ff84b20` + docs `e4a1b44`) is now merged into
+`arena/cf4ade29-updatepkg` with a merge commit (shared PR branch:
+no rebase, no force-push). PR #15 therefore contains main and is
+mergeable as-is.
+
+Union accounting (verified by building, not by counting lines):
+
+- UNIT **210 PASS / 0 FAIL** = branch 161 + AMPR-format 40 +
+  install-path 9 (main's blocks grafted verbatim; helpers
+  `ampr_tstep` file-scoped). One main test was *not* carried:
+  "onix arrayhdr: type 2 honest-stop at Huffman layer" — superseded,
+  the full builder + split are implemented (Update 16) and covered
+  by the branch type-2 vectors.
+- `engine.h`: branch decls kept (incl. the `flags` classify
+  signature from Update 15) + main's `ampr.c` section grafted
+  (`eng_ampr_cmd1/pak4/dat3/zdt1/idx3_validate`, `eng_ampr_path_hash`).
+  `Makefile` `ENG_SRCS` union: `kraken_enc.c` + `ampr.c`.
+- `kraken.c` kept from this branch (symbol superset verified: no
+  main-only `eng_kraken_*` symbols). `api_eng.c`/`cli.c`/
+  `tools/smoke_test.sh` auto-merged to the branch versions;
+  main-unique lines there were scaffold-era strings, plus the
+  `dir_exists` guard and default `.pkg` naming which merged in.
+- Naming propagation from the ZDT1 lane: `AMPRZST1` (branch-era
+  guess) -> `AMPRZDT1` and CRC32C -> IEEE CRC32 wording in
+  `docs/EMBEDDED_MODULES.md`, `docs/HANDOFF_2026-12-31.md`,
+  `REVERSE_ENGINEERING_REPORT.md` (theirs hunks; branch-unique
+  report sections appended with the Arena round renumbered §۲۱->§۲۲
+  to avoid colliding with main's §۲۱).
+- `src/onix.h` gained main's `onix_install_path_ok` declaration
+  (definition in main's `src/platform_ps5.c`, now in-tree).
+
+Percentages unchanged by the merge (no new format evidence):
+checksum certainty 97%, Onix entropy layer 97%, overall Kraken
+~90%. Remaining: on-console runtime test (SDK absent locally;
+`zig cc` compile-verified), product wiring of the Onix block
+decoder into the unpack path (API decision, not format RE).
+
