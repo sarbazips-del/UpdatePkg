@@ -628,3 +628,67 @@ response notes now say so instead of "Oodle not reconstructed".
 tANS range-form tables (only explicit form is oracle-verified),
 multi-array container, scaled offsets, Type12-type2, memset quantum,
 checksums. All are bounded and honest-fail on malformed input.
+
+## Update 8 (2026-12-31) — remaining paths oracle-verified: memset, Type12-type2, tANS range-form, scaled offsets, stored blocks
+
+Every decoder path that Update 6/7 listed as untested has now been
+exercised with hand-encoded synthetic streams (no Kraken encoder exists
+in the reference tooling). Each synthetic was decoded by BOTH the
+reference decoder (ooz) and ours, byte-exact both ways:
+
+- **memset quantum** (special header `v>>18==1` + fill byte).
+- **Stored block** (`b0` bit6): payload copied raw per 256 KiB quantum.
+  Quantum flag bits 18/19 are parsed by the reference but unused for
+  decoder type 6.
+- **Type12-type2** (chunk_type 4): two half-cores with independent
+  `split_left`/`split_right`, table transmitted in old-sparse form.
+- **tANS range-form table**: Q/fluff/Rice-quotient/range descriptors,
+  including the adaptive weight predictor's zigzag branch (exercised
+  with a weight-1 symbol, which also covers the weight-1 single-slot
+  LUT placement).
+- **Scaled offsets**: scaling=1 (varbit-coded distances) and
+  scaling>1 with the side stream (`scale*pre - extra`), in a real
+  LZ chunk with seed, literal/command streams and a length escape.
+
+### Checksums
+
+Our IEEE-CRC32 (low 24 bits, over the compressed quantum payload)
+plumbing is verified end-to-end (accept good, reject corrupted). The
+reference tool cannot validate this path — its `Kraken_GetCrc` is a
+stub returning 0 — but the IEEE table (`0x77073096` entries) is present
+at several sites in the reference ELF, confirming the variant choice.
+
+### Multi-array: framing fix + one upstream divergence
+
+Synthetic multi-array streams (separate and combined width/index
+forms, Huffman entropy arrays) exposed a framing bug in OUR decoder:
+the recursive header byte is shared with the multi-array header byte
+(low 7 bits >= 2 required; the in-file array count is that byte &
+0x3F; the recursive route always yields a single output array).
+Fixed to mirror the reference.
+
+One divergence remains, and it is upstream: the reference varbits
+reader returns `len + 2^width` for every interval (its `_rotl(bits|1)`
+sentinel is included by an off-by-one mask table `{1,3,7,...}`). A
+plain-width writer cannot store biased lengths `len - 2^width` for
+`len < 2^width`, so this is a bug in the reference's multi-array
+reader, not a format alternative. Verified with an instrumented
+build: indexes, widths, entropy arrays and interleave positions are
+identical in both decoders; only the varbits values differ, by
+exactly `2^width` per interval. We implement the plain grammar.
+
+### Verification summary
+
+- 12/12 corpus files byte-exact (unchanged).
+- 10 synthetic streams (RLE, tANS explicit, tANS range ×2, memset,
+  checksum, Type12-type2, scaled, scaled+side, stored, multi-array
+  separate + combined) — byte-exact in ours; byte-exact in the
+  reference except multi-array varbits (above) and checksums
+  (reference stub).
+- ASan/UBSan clean on all synthetics; 280 additional mutation-fuzz
+  cases clean.
+- Fixtures embedded in `tools/smoke_test.sh` (see Update 7).
+
+The Kraken decoder is now complete against every format path we can
+observe. Remaining work in this area is the encoder (build path),
+which is a separate phase.

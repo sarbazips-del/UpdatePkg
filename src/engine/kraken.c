@@ -1378,7 +1378,12 @@ static int decode_tans(kctx_t *c, const uint8_t *src, size_t src_size,
 }
 
 /* type 5 substream: header byte bit7 selects the interleaved
- * multi-array form; otherwise nfold concatenated substreams. */
+ * multi-array form; otherwise nfold concatenated substreams. The
+ * header byte is shared: for the multi form its low bits (& 0x3F)
+ * are the in-file array count, and the reference decoder passes a
+ * single output array. The reference also requires the low 7 bits
+ * to be >= 2 for both forms (its multi entry is unreachable with
+ * fewer), mirrored here. */
 static int decode_recursive(kctx_t *c, const uint8_t *src, size_t src_size,
                             uint8_t *dst, size_t dst_size)
 {
@@ -1388,19 +1393,18 @@ static int decode_recursive(kctx_t *c, const uint8_t *src, size_t src_size,
     const uint8_t *p = src, *end = src + src_size;
     if (src_size < 1) return kfail(c, "kraken: truncated recursive stream");
     nfold = src[0] & 0x7F;
-    if (nfold < 1) return kfail(c, "kraken: bad recursive stream");
+    if (nfold < 2) return kfail(c, "kraken: bad recursive stream");
     if (src[0] & 0x80) {
         uint8_t *parts[32];
         int part_lens[32];
-        int used = decode_multiarray(c, src + 1, end, dst, dst + dst_size,
-                                     parts, part_lens, nfold);
+        int used = decode_multiarray(c, src, end, dst, dst + dst_size,
+                                     parts, part_lens, 1);
         if (used < 0) return -1;
-        if (used + 1 != (int)src_size)
+        if (used != (int)src_size)
             return kfail(c, "kraken: recursive stream size mismatch");
         return 0;
     }
     if (src_size < 6) return kfail(c, "kraken: truncated recursive stream");
-    if (nfold < 2) return kfail(c, "kraken: bad recursive stream");
     p++;
     for (i = 0; i < nfold; i++) {
         size_t dec = 0;

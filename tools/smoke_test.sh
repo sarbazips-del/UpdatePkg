@@ -142,6 +142,27 @@ check "استخراج KRAKEN نوع tANS (unpack)" '"engine":"kraken"' -X POST "
 if cmp -s "$TMPD/tans.expected" "$TMPD/tansout/tans"; then
   echo "PASS  KRAKEN tANS رفت‌وبرگشت byte-exact"; PASS=$((PASS+1))
 else echo "FAIL  KRAKEN tANS roundtrip"; FAIL=$((FAIL+1)); fi
+# --- Kraken: مسیرهای باقی‌مانده (memset quantum، Type12-type2، tANS range-form، scaled offsets، stored، multi-array) ---
+printf '%s' '6AMAAAwGB///Wg==' | base64 -d > "$TMPD/memset.kraken"
+printf 'Z%.0s' $(seq 1000) > "$TMPD/memset.expected"
+printf '%s' 'IAAAAAwGAAAVQAB8ABEAggoQBQAAAQA+EA8BADgDHw==' | base64 -d > "$TMPD/type2.kraken"
+printf '%s' 'QUJBQkJBQkJBQkJBQkFCQkFCQkFCQkFCQUJCQUJCQUI=' | base64 -d > "$TMPD/type2.expected"
+printf '%s' 'yAAAAAwGAAAwEAMcACwQBICBIIQD8N95wIUQQDyUQmKMQQwRSAkhqAECEJGMUKAMIyAlKQMIQMDAwA==' | base64 -d > "$TMPD/tansr2.kraken"
+printf '%s' 'QUFCQUFDQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQ0FBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUNBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFDQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQ0FBQUJBQUFBQkFBQUFCQUFBQUJBQUFBQkFBQUFCQUFBQUJBQUNBQkFBQUFCQUE=' | base64 -d > "$TMPD/tansr2.expected"
+printf '%s' 'QAAAAAwGAAAoiAAmQUJDREVGR0gAAAZJSktMTU4AAATa4P7qgAAABAgMEAgAAAEDgIA=' | base64 -d > "$TMPD/scaled.kraken"
+printf '%s' 'QAAAAAwGAAAviAAtQUJDREVGR0gAAAZJSktMTU4AAATa4P7qgQAABAQICgQAAAQBAAAAAAABAwCA' | base64 -d > "$TMPD/scaled2.kraken"
+printf '%s' 'ABCDEFGHIJBCDEFGHICDEFGHIJBCKLGHIJBCDEFGHICDEFGHIJMNEFGHIJMNEFGH' > "$TMPD/scaled.expected"
+cp "$TMPD/scaled.expected" "$TMPD/scaled2.expected"
+printf '%s' 'ZAAAAEwGCzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYar0PUaP2SJrtP4HUJnjLHW+yBFao+02f4jSG2St9wBJktwlbrfBClOc5i94gcsUXabwOUKL1R5nsPoDTJXfKHG6xA1Wg==' | base64 -d > "$TMPD/stored.kraken"
+printf '%s' 'CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYar0PUaP2SJrtP4HUJnjLHW+yBFao+02f4jSG2St9wBJktwlbrfBClOc5i94gcsUXabwOUKL1R5nsPoDTJXfKHG6xA1Wg==' | base64 -d > "$TMPD/stored.expected"
+printf '%s' 'kAEAAAwGAACkUAY8AKCCIAL0ADkBCg0Kh0SAEAARw5x8xiCAoeYqCy4Wj3b444IBlvsjcmKeezQeIAlVOAwqZEN1SCDFMmR79LxqLAIgA0QAPwEKDQqHRIASAE03XDefkkxWapk7t4j7am71AOHEPfquCsdSPo2Bj9c54LtEBgBx+JdOfrLeFymIb941uIR0twYAAAAIAQIBAgECAQAAAAcGBwYHBgYGyjt8wEON' | base64 -d > "$TMPD/multi.kraken"
+printf '%s' 'Q0JEQUFBQ0FCQUFEREFCQURBQUJBREFCQUJDREJBQ0JBQkNBQUFCRERDRERDQ0JCQkFDRENEQ0FBREJDQkREQUFDQ0NEREFBQ0RBQUNEQ0RDQURDQkFEQUJDQkJERERBQkREQ0JEQ0RDREJCQUJCQkJBREJDQ0FCRENDQkFEREREREFEREFCQUJEQkFDQUFBQkFDQUFCREJDQ0NEQUFEREREQ0FCQUNDREJBQkNCQUNBQ0NCQ0JDQkJCREJCRENBQUNEQ0JDRENDQUJBQkRCQ0JEQURDQUFEQkRCRENBREREQUJCQkFCREJEQ0JCQUFBQkRCQkFDQkNCQ0NEQkFDRERCQkFEQkFCQkJEQUFDREFBQkJDQUFEQUFEQ0JDRERCQ0JEQkRBRERDQUJEQUJDQUJDQkNCREJBRERCQkJERENEQkNDQUNBQ0REQURDQ0FBQkFBQ0NBQkNCRENEQkRDQUNBQkRBQ0FBQ0FCQUNBREFDRENCQUJBQkNBQkJDQ0JDREJDQ0FDQUFBQkRCREFERA==' | base64 -d > "$TMPD/multi.expected"
+for fx in memset type2 tansr2 scaled scaled2 stored multi; do
+  check "استخراج KRAKEN $fx" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/$fx.kraken&dst=$TMPD/$fx.out&verify=1"
+  if cmp -s "$TMPD/$fx.expected" "$TMPD/$fx.out/$fx"; then
+    echo "PASS  KRAKEN $fx byte-exact"; PASS=$((PASS+1))
+  else echo "FAIL  KRAKEN $fx roundtrip"; FAIL=$((FAIL+1)); fi
+done
 check "lz4runtime واقعی" '"ready":true' "$BASE/api/lz4runtime"
 check "ورودی ناموجود → خطای تمیز" 'source folder not found' -X POST "$BASE/api/build" -d "src=/nonexistent&format=pkg"
 
