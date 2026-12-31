@@ -491,3 +491,13 @@ framing کدک Onix با دیس‌اسمبلی image بازسازی‌شده‌�
 | بیلد PS5 (Zig fallback مثل قبل) | ✅ ‏`onix-hub.elf` ‏۹٬۲۲۰٬۶۷۲ B، ‏OSABI=FreeBSD، ‏sha256 `708b44b5f6e050dab45a617e73284a0315c2c8a484dcdad3e3e2d9f6efd9b15a` |
 | دیکامپرسر کامل Kraken (هر دو کدک) | ⏳ باز — لایه‌ی entropy، هدف دقیق‌شده در EMBEDDED_MODULES §۵ |
 | تست روی سخت‌افزار PS5 | ⏳ همچنان انجام نشده |
+
+### ۲۰.۵ لینک‌های این دور (کامیت، گردش‌کار، هم‌زمانی)
+
+- **PR #16 (این دور):** https://github.com/sarbazips-del/UpdatePkg/pull/16 — ‏۹ کامیت، ‏۹ فایل، ‎+973/−50.
+- **کامیت مرج روی `main`:** [`7001286`](https://github.com/sarbazips-del/UpdatePkg/commit/7001286275d1a62cbda515ad48b5bc1b05059a5b)
+- **گردش‌کارهای موفق:**
+  - شاخه (کامیت `2a16f41`): [اجرا 52902413756](https://github.com/sarbazips-del/UpdatePkg/actions/runs/52902413756) — job ‏`build` ✅ success
+  - `main` (کامیت مرج `7001286`): [اجرا 52903108975](https://github.com/sarbazips-del/UpdatePkg/actions/runs/52903108975) — ✅ success (run #82)
+- **ریلیز:** در این دور تگ/ریلیز منتشر **نشد** — کانکتور GitHub این محیط ابزار ساخت تگ ندارد و گردش‌کار ریلیز فقط با تگ `v*` اجرا می‌شود (بخش ۶ فایل `build.yml`). برای انتشار، تگ `v18-rebuilt.3` روی کامیت `7001286` کافی است؛ گردش‌کار همان‌جا build را تکرار و در صورت موفقیت، ELF ‏+ ‏`SHA256SUMS` را منتشر می‌کند. آخرین ریلیز موجود همچنان [`v18-rebuilt.2`](https://github.com/sarbazips-del/UpdatePkg/releases/tag/v18-rebuilt.2) است.
+- **هم‌زمانی با نشست موازی:** ‏[PR #15](https://github.com/sarbazips-del/UpdatePkg/pull/15) (شاخه‌ی `arena/cf4ade29-updatepkg`، ۱۰ کامیت، ۱۸ فایل) از یک نشست موازی هم‌چنان **باز** است: یافته‌های مکمل (نقشه‌ی lift کد رسمی Oodle: جدول دیسپچ ۹۴۲ بلوکی در `0x527ae0` و دیسپچر `0x4a6c80` در `docs/oodle_rt_liftmap.txt`؛ رد خوشه‌ی `0x26fb00` به‌عنوان inflate ‏DEFLATE/zlib؛ ‏`eboot.bin` به‌عنوان SELF رمزگشایی‌شده با کد plaintext). پس از merge این دور، آن شاخه نیاز به rebase/حل تداخل دارد (وضعیت `dirty`) و ادغام آن به دور بعدی سپرده شد.
