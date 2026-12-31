@@ -349,6 +349,44 @@ int main(void)
                 CHK("onix arrayhdr: type2 compact pv>=half -> bad Huffman array size",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x400, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
                     strcmp(kerr, "kraken: bad Huffman array size") == 0);
+                CHK("onix huffbuild: len 0 -> empty table",
+                    eng_kraken_onix_huffbuild(arr, 0, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: empty Huffman table") == 0);
+                arr[0] = 0x80; arr[1] = 0x41;
+                CHK("onix huffbuild: form bit7 -> unsupported form",
+                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: unsupported Huffman table form") == 0);
+                arr[0] = 0x00;
+                CHK("onix huffbuild: form 0 -> empty table",
+                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: empty Huffman table") == 0);
+                arr[0] = 0x01;
+                CHK("onix huffbuild: single-symbol len 1 -> wrong size",
+                    eng_kraken_onix_huffbuild(arr, 1, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: single-symbol Huffman table has the wrong size") == 0);
+                CHK("onix huffbuild: single-symbol len 3 -> wrong size",
+                    eng_kraken_onix_huffbuild(arr, 3, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: single-symbol Huffman table has the wrong size") == 0);
+                {
+                    uint8_t hdst[8]; int hall = 1, hi;
+                    arr[0] = 0x01; arr[1] = 0x41; memset(hdst, 0, sizeof hdst);
+                    CHK("onix huffbuild: single-symbol fills dst",
+                        eng_kraken_onix_huffbuild(arr, 2, 8, hdst, kerr, sizeof kerr) == 1);
+                    for (hi = 0; hi < 8; hi++) if (hdst[hi] != 0x41) hall = 0;
+                    CHK("onix huffbuild: single-symbol bytes filled", hall == 1);
+                }
+                arr[0] = 0x02; arr[1] = 0x20;
+                CHK("onix huffbuild: general form f3<=4 -> honest stop at body",
+                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strstr(kerr, "body not yet reconstructed") != NULL);
+                arr[1] = 0xA0;
+                CHK("onix huffbuild: general form f3>4 -> bad Huffman table",
+                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: bad Huffman table") == 0);
+                arr[0] = 0x7F; arr[1] = 0xFF;
+                CHK("onix huffbuild: form 0x7f f3=7 -> bad Huffman table",
+                    eng_kraken_onix_huffbuild(arr, 2, 8, NULL, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: bad Huffman table") == 0);
             }
         }
         {   /* kraken encoder: compress -> decompress byte-exact roundtrips */

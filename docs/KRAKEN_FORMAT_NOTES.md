@@ -1077,3 +1077,57 @@ EMBEDDED_MODULES.md per §3.4/§5.
 - Corpus 12/12 byte-exact; UNIT 83 PASS; SMOKE 247 PASS; PS5 build OK.
 - Code change this round is comment-only (excess placement) + docs;
   validator behaviour unchanged since Update 13.
+
+## Update 15 — mod-b Huffman builder: header phase reconstructed, body mapped
+
+Disassembly campaign on the builder (ref 0x79090, ~0x1670 B), its run
+helper (0x7a700) and the split tail (0x7aa80). Sole call site: array
+reader 0x77fbf with (src=span+pos+hdr, len=v_lo, out_len=v_hi+1, dst,
+scratch); returns 0 on success or (msg,len) in rax/rdx via the shared
+epilogue at 0x79fa5. The bit-reader state lives in the builder's own
+stack frame (window 56-bit MSB-first; three refill variants — BE64
+fast path, byte tail, <8-byte entry — mechanics pinned).
+
+**Header grammar (first byte = form), pinned and implemented** in
+`eng_kraken_onix_huffbuild`:
+- bit7 set (sign of first BE64 word) → "kraken: unsupported Huffman
+  table form" (0x795db)
+- 0 → "kraken: empty Huffman table" (0x797c4)
+- 1 → single-symbol: consumed bits rounded up must equal the table
+  length (⇒ exactly 2 bytes [01, sym]) else "kraken: single-symbol
+  Huffman table has the wrong size" (0x79950); success memsets dst
+  with the symbol byte for out_len bytes (0x7986c..0x798a9) —
+  implemented as a full success path including the dst fill
+- >1 → general form: form byte is the (symbol,length) pair count
+  (loop counter saved at [rsp+0x48]); next 3 bits (byte1>>5) must be
+  <= 4 else "kraken: bad Huffman table" (0x7993f)
+
+**Body mapped (not yet reconstructed):**
+- pairs loop (0x79990): per symbol read a byte, then a (f3+1)-bit
+  length (shift 63-f3 via [rsp+0x50]=f3^0x3F); length > 10 →
+  "kraken: bad Huffman code length" (0x79f99); store (sym, len+1)
+  pairs at [rsp+0x110+2i]
+- runs loop (0x79caa, alternate entry): Exp-Golomb-0 read pairs
+  accumulating symbol count; >0x100 → "kraken: Huffman table
+  overruns" (0x79fba)
+- run helper (0x7a700) fully decoded: Exp-Golomb-0 read via lzcnt —
+  value = (1<<z)|info - 1 consuming 2z+2 window bits (incl sentinel);
+  "kraken: bad Huffman table run" (0x7a835) iff the top byte at a
+  refill boundary is zero; value/status via out struct
+- post-loop: length histogram (len byte <= 0xB), Kraft checks
+  ("incomplete Huffman code" 0x7a102/0x7a583; "oversubscribed
+  Huffman code" 0x7a63b), then the stream split (call 0x7aa80 at
+  0x7a627; its return becomes the builder's) with "truncated
+  Huffman array" (0x7aa9f), "bad Huffman split" (0x7aae0),
+  "Huffman streams do not meet" (0x7b2fa)
+
+Divergence recorded: builder(len=0) reads out of bounds in the
+reference before reaching the empty check; ours returns the same
+diagnostic cleanly.
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (official path untouched).
+- UNIT 93 PASS (+10 huffbuild vectors); SMOKE 247 PASS; PS5 build OK.
+- Open: body reconstruction (unify the two loop variants; exact
+  Kraft accumulation; split semantics) — next round.

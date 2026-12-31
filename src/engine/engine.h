@@ -147,4 +147,15 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
                              size_t half_len, size_t *consumed, size_t *size_out,
                              int *is_entropy, char *err, size_t errcap);
 
+/* Onix Kraken — Huffman table builder, header phase (mod-b ref 0x79090).
+ * Form byte: bit7 -> "unsupported Huffman table form"; 0 -> "empty
+ * Huffman table"; 1 -> single-symbol (table must be exactly 2 bytes,
+ * dst is memset with the symbol byte, out_len bytes); >1 -> general
+ * form, next 3-bit field must be <= 4 ("bad Huffman table"). The table
+ * body (symbol/length pairs + Exp-Golomb runs, Kraft checks, stream
+ * split) is mapped but not yet reconstructed — general-form tables
+ * stop honestly after the 3-bit gate. */
+int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
+                              uint8_t *dst, char *err, size_t errcap);
+
 #endif

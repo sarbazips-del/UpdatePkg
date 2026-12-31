@@ -2224,3 +2224,71 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
         return 0;
     }
 }
+
+/* Huffman table builder, header phase (ref VA 0x79090).
+ *
+ * Pinned from disassembly (Update 15): the builder opens a 56-bit
+ * MSB-first bit window over the table bytes. The first byte selects:
+ *   bit7 set   -> "kraken: unsupported Huffman table form" (0x795db;
+ *                 the sign-bit test on the first BE64 word)
+ *   0          -> "kraken: empty Huffman table" (0x797c4, after refill)
+ *   1          -> single-symbol form: consumed bits must round up to
+ *                 exactly the table length (2 bytes: form + symbol),
+ *                 else "kraken: single-symbol Huffman table has the
+ *                 wrong size" (0x79950); on success dst is memset to
+ *                 the symbol byte for out_len bytes and the builder
+ *                 returns success (0x7986c..0x798a9)
+ *   >1         -> general form: the next 3-bit field must be <= 4,
+ *                 else "kraken: bad Huffman table" (0x7993f). The
+ *                 body follows: (symbol, length) pairs with lengths
+ *                 <= 10 ("bad Huffman code length", 0x79f99), Exp-
+ *                 Golomb-0 runs via the helper at 0x7a700 ("bad
+ *                 Huffman table run"), symbol count <= 0x100
+ *                 ("Huffman table overruns", 0x79fba), Kraft checks
+ *                 ("incomplete Huffman code" 0x7a102/0x7a583,
+ *                 "oversubscribed Huffman code" 0x7a63b), then the
+ *                 stream split at 0x7aa80. None of the body is
+ *                 reconstructed yet — this validator stops after the
+ *                 3-bit gate and says so.
+ *
+ * Divergence note: with len==0 the reference byte-tail path reads
+ * past the buffer before reaching the empty check; we fail cleanly
+ * with the same diagnostic instead.
+ */
+int eng_kraken_onix_huffbuild(const uint8_t *src, size_t len, size_t out_len,
+                              uint8_t *dst, char *err, size_t errcap)
+{
+    unsigned b0, f3;
+
+    if (!src || len == 0) {
+        set_err(err, errcap, "kraken: empty Huffman table");
+        return 0;
+    }
+    b0 = src[0];
+    if (b0 & 0x80u) {
+        set_err(err, errcap, "kraken: unsupported Huffman table form");
+        return 0;
+    }
+    if (b0 == 0) {
+        set_err(err, errcap, "kraken: empty Huffman table");
+        return 0;
+    }
+    if (b0 == 1) {
+        if (len != 2) {
+            set_err(err, errcap,
+                    "kraken: single-symbol Huffman table has the wrong size");
+            return 0;
+        }
+        if (dst && out_len) memset(dst, src[1], out_len);
+        return 1;
+    }
+    f3 = len > 1 ? (unsigned)(src[1] >> 5) : 0;
+    if (f3 > 4) {
+        set_err(err, errcap, "kraken: bad Huffman table");
+        return 0;
+    }
+    set_err(err, errcap,
+            "kraken: Huffman table body not yet reconstructed "
+            "(header validated; see docs/EMBEDDED_MODULES.md)");
+    return 0;
+}
