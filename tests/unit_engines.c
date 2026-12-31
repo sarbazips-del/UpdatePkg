@@ -1826,6 +1826,30 @@ int main(void)
             onix_install_path_ok("", cid, err, sizeof err) == 0);
     }
 
+    /* ── audit دور۱۰: onix_snfmt saturation — append امن (باگ سرریز واقعی) ──
+     * الگوی قدیمی «off += snprintf(buf+off, cap-off, …)» طولِ «قصد» را جمع
+     * می‌کرد؛ off از cap رد می‌شد و نوشتن بعدی با اندازه‌ی سرریز‌شده روی
+     * هیپ می‌نوشت (PoC ASan: longnames4.zip در eng_zip_list_json).
+     * helper جدید off را همیشه ≤ cap-1 نگه می‌دارد. */
+    {
+        char b[16]; size_t o = 0;
+        o = onix_snfmt(b, sizeof(b), o, "abcdefghij");
+        CHK("snfmt basic append", o == 10 && !strcmp(b, "abcdefghij"));
+        o = onix_snfmt(b, sizeof(b), o, "0123456789ABCDEF");
+        CHK("snfmt saturates at cap-1", o == sizeof(b) - 1 && b[sizeof(b) - 1] == '\0'
+            && !strncmp(b, "abcdefghij01234", 15));
+        /* off فراتر از cap: clamp شود، چیزی بیرون از بافر نوشته نشود */
+        b[sizeof(b) - 1] = '\0';
+        o = onix_snfmt(b, sizeof(b), 9999, "XX");
+        CHK("snfmt off>cap clamped", o == sizeof(b) - 1 && b[sizeof(b) - 1] == '\0');
+        /* cap==1: فقط NUL */
+        char t[1]; t[0] = 'x';
+        CHK("snfmt cap=1 only NUL", onix_snfmt(t, 1, 0, "ab") == 0 && t[0] == '\0');
+        /* cap==0 / buf NULL: no-op ایمن */
+        CHK("snfmt cap=0 safe", onix_snfmt(b, 0, 0, "ab") == 0);
+        CHK("snfmt NULL buf safe", onix_snfmt(NULL, 16, 0, "ab") == 0);
+    }
+
     printf("UNIT PASS=%d FAIL=%d\n", PASS, FAIL);
     return FAIL ? 1 : 0;
 }

@@ -1309,6 +1309,42 @@ else
   echo "FAIL  malformed HTTP — alive check HTTP $CODE"; FAIL=$((FAIL+1))
 fi
 
+# ── audit دور۱۰: بدنه‌ی ناقص → 413 مرکزی (قبلاً فقط آپلود چک می‌شد و فرم‌های POST
+# ── بدنه‌ی بریده را «کامل» فرض و اعمال می‌کردند) ──
+echo "== incomplete-body 413 (audit10) =="
+RESP413=$(python3 - "$PORT" <<'EOF'
+import socket, sys
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+s.sendall(b"POST /api/lang HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nlang=")
+s.shutdown(socket.SHUT_WR); s.settimeout(5)
+try: print(s.recv(4096).decode(errors="replace").splitlines()[0])
+except Exception as e: print("ERR", e)
+s.close()
+EOF
+)
+if grep -q "413" <<<"$RESP413"; then
+  echo "PASS  بدنه‌ی ناقص POST به‌صورت مرکزی 413 می‌گیرد ($RESP413)"; PASS=$((PASS+1))
+else
+  echo "FAIL  incomplete-body 413 — got: $RESP413"; FAIL=$((FAIL+1))
+fi
+
+# ── audit دور۱۰: فهرست آرشیوِ بریده‌شده با truncated:true علامت می‌خورد (قبلاً ساکت کم می‌شد) ──
+echo "== archive list truncated flag (audit10) =="
+python3 - "$TMPD/longlist.zip" <<'EOF'
+import zipfile, sys
+z = zipfile.ZipFile(sys.argv[1], "w")
+for i in range(300):
+    z.writestr(("f%03d-%s" % (i, "x" * 540)), "d")
+z.close()
+EOF
+ARC_TRUNC=$(curl -s -m 10 "$BASE/api/fmls?path=$TMPD/longlist.zip")
+ALIVE2=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "$BASE/api/status")
+if grep -q '"truncated":true' <<<"$ARC_TRUNC" && [ "$ALIVE2" = 200 ]; then
+  echo "PASS  فهرست بریده‌شده truncated:true دارد و سرور زنده است"; PASS=$((PASS+1))
+else
+  echo "FAIL  truncated flag — alive=$ALIVE2 tail=${ARC_TRUNC: -60}"; FAIL=$((FAIL+1))
+fi
+
 echo "---------------------------------------------"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "SMOKE TEST OK ✓" || { echo "SMOKE TEST FAILED"; cat "$TMPD/server.log"; exit 1; }

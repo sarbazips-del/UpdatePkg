@@ -43,6 +43,7 @@ void  onix_url_decode(char *s);
 int   onix_qparam(const char *query, const char *key, char *out, size_t cap);
 int   onix_form_param(const char *body, const char *key, char *out, size_t cap);
 void  onix_json_escape(const char *in, char *out, size_t cap);
+size_t onix_snfmt(char *buf, size_t cap, size_t off, const char *fmt, ...);   /* audit دور۱۰: الحاق امن — off هرگز از cap رد نمی‌شود */
 void  onix_rand_hex(char *out, size_t nbytes);   /* 2*nbytes کاراکتر + NUL */
 const char *onix_mime(const char *path);
 long  onix_now_ms(void);

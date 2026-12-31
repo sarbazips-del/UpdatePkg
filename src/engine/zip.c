@@ -26,14 +26,15 @@ int eng_zip_list_json(const char *path, char *buf, size_t cap)
         return 0;
     }
     size_t o = 0;
-    o += (size_t)snprintf(buf + o, cap - o, "{\"ok\":true,\"entries\":[");
+    o = onix_snfmt(buf, cap, o, "{\"ok\":true,\"entries\":[");
     mz_uint n = mz_zip_reader_get_num_files(&z);
-    for (mz_uint i = 0; i < n && o + 600 < cap; i++) {
+    mz_uint i;
+    for (i = 0; i < n && o + 600 < cap; i++) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&z, i, &st)) continue;
         char ne[600];
         onix_json_escape(st.m_filename, ne, sizeof(ne));
-        o += (size_t)snprintf(buf + o, cap - o,
+        o = onix_snfmt(buf, cap, o,
             "%s{\"n\":\"%s\",\"s\":%llu,\"c\":%llu,\"dir\":%s}",
             i ? "," : "", ne,
             (unsigned long long)st.m_uncomp_size,
@@ -41,7 +42,9 @@ int eng_zip_list_json(const char *path, char *buf, size_t cap)
             mz_zip_reader_is_file_a_directory(&z, i) ? "true" : "false");
     }
     mz_zip_reader_end(&z);
-    snprintf(buf + o, cap - o, "]}");
+    /* audit دور۱۰: فهرست ناقص با نشان truncated مشخص شود (قبلاً ساکت کم می‌شد) */
+    if (i < n) snprintf(buf + o, cap - o, "],\"truncated\":true}");
+    else snprintf(buf + o, cap - o, "]}");
     return 1;
 }
 

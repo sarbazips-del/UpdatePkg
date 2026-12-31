@@ -36,22 +36,24 @@ int eng_rar_list_json(const char *path, char *buf, size_t cap)
         return 0;
     }
     size_t o = 0;
-    o += (size_t)snprintf(buf + o, cap - o, "{\"ok\":true,\"entries\":[");
+    o = onix_snfmt(buf, cap, o, "{\"ok\":true,\"entries\":[");
     dmc_unrar_size_t n = dmc_unrar_get_file_count(&a);
-    for (dmc_unrar_size_t i = 0; i < n && o + 600 < cap; i++) {
+    dmc_unrar_size_t i;
+    for (i = 0; i < n && o + 600 < cap; i++) {
         const dmc_unrar_file *f = dmc_unrar_get_file_stat(&a, i);
         if (!f) continue;
         char name[512] = "";
         dmc_unrar_get_filename(&a, i, name, sizeof(name));
         char ne[600];
         onix_json_escape(name, ne, sizeof(ne));
-        o += (size_t)snprintf(buf + o, cap - o,
+        o = onix_snfmt(buf, cap, o,
             "%s{\"n\":\"%s\",\"s\":%llu,\"dir\":%s}",
             i ? "," : "", ne, (unsigned long long)f->uncompressed_size,
             dmc_unrar_file_is_directory(&a, i) ? "true" : "false");
     }
     dmc_unrar_archive_close(&a);
-    snprintf(buf + o, cap - o, "]}");
+    if (i < n) snprintf(buf + o, cap - o, "],\"truncated\":true}");
+    else snprintf(buf + o, cap - o, "]}");
     return 1;
 }
 

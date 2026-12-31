@@ -486,14 +486,14 @@ int onix_job_status_json(char *out, size_t cap)
     onix_json_escape(J.lc_dst, lc_dst, sizeof(lc_dst));
     size_t o = 0;
     logs[0] = 0;
-    o += (size_t)snprintf(logs + o, sizeof(logs) - o, "[");
+    o = onix_snfmt(logs, sizeof(logs), o, "[");
     for (int i = 0; i < J.nlog; i++) {
         char le[JOB_LOG_LEN * 2 + 16];
         onix_json_escape(J.log_lines[i], le, sizeof(le));
-        o += (size_t)snprintf(logs + o, sizeof(logs) - o, "%s\"%s\"", i ? "," : "", le);
+        o = onix_snfmt(logs, sizeof(logs), o, "%s\"%s\"", i ? "," : "", le);
         if (o >= sizeof(logs) - 32) break;
     }
-    o += (size_t)snprintf(logs + o, sizeof(logs) - o, "]");
+    o = onix_snfmt(logs, sizeof(logs), o, "]");
     char lc[16000] = "null";
     if (J.lc_seq)
         snprintf(lc, sizeof(lc),

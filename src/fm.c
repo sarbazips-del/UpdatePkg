@@ -240,7 +240,7 @@ int onix_fs_ls_json(const char *path, int fast, char *buf, size_t cap)
     char pe[2100];
     onix_json_escape(path, pe, sizeof(pe));
     size_t o = 0;
-    o += (size_t)snprintf(buf + o, cap - o, "{\"ok\":true,\"path\":\"%s\",\"entries\":[", pe);
+    o = onix_snfmt(buf, cap, o, "{\"ok\":true,\"path\":\"%s\",\"entries\":[", pe);
     struct dirent *de;
     int first = 1;
     while ((de = readdir(d)) != NULL && o + 600 < cap) {
@@ -268,7 +268,7 @@ int onix_fs_ls_json(const char *path, int fast, char *buf, size_t cap)
         }
         char ne[600];
         onix_json_escape(de->d_name, ne, sizeof(ne));
-        o += (size_t)snprintf(buf + o, cap - o, "%s{\"n\":\"%s\",\"d\":%s,\"s\":%llu,\"t\":%ld,\"m\":%lu}",
+        o = onix_snfmt(buf, cap, o, "%s{\"n\":\"%s\",\"d\":%s,\"s\":%llu,\"t\":%ld,\"m\":%lu}",
             first ? "" : ",", ne,
             isdir ? "true" : "false",
             sz, mt, md);
@@ -801,7 +801,7 @@ int onix_fs_mounts_json(char *buf, size_t cap)
 {
     size_t o = 0;
     int first = 1;
-    o += (size_t)snprintf(buf + o, cap - o, "{\"ok\":true,\"items\":[");
+    o = onix_snfmt(buf, cap, o, "{\"ok\":true,\"items\":[");
 #ifdef HOST_BUILD
     add_mount_item(buf, cap, &o, &first, "data", onix_data_dir(), "data");
     {
@@ -842,7 +842,7 @@ int onix_fs_roots_json(char *buf, size_t cap)
 {
     size_t o = 0;
     int first = 1;
-    o += (size_t)snprintf(buf + o, cap - o, "{\"roots\":[");
+    o = onix_snfmt(buf, cap, o, "{\"roots\":[");
 #ifdef HOST_BUILD
     add_root_item(buf, cap, &o, &first, "data", "Internal data", onix_data_dir());
     {
@@ -949,7 +949,7 @@ int onix_fs_diagnostics_json(char *buf, size_t cap)
     for (int i = 0; i < 2; i++)
         snprintf(paths[count++], sizeof(paths[0]), "/mnt/ext%d", i);
 
-    o += (size_t)snprintf(buf + o, cap - o,
+    o = onix_snfmt(buf, cap, o,
         "{\"ok\":true,\"uid\":%u,\"euid\":%u,\"gid\":%u,\"egid\":%u,\"paths\":[",
         (unsigned)getuid(), (unsigned)geteuid(), (unsigned)getgid(), (unsigned)getegid());
     for (size_t i = 0; i < count; i++)

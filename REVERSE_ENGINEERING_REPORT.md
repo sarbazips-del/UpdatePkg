@@ -178,14 +178,14 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
 | هدف | نتیجه |
 |---|---|
 | هاست (`make host`) | ✅ `onix-hub-host` ساخته شد (این جلسه) |
-| PS5 (`make sdk && make ps5`) | ✅ **لینک موفق**: `onix-hub.elf` ‏9,565,024 B، FreeBSD DYN x86-64، ‏entry=0 (مسیر zig-fallback؛ prospero-clang در CI) |
+| PS5 (`make sdk && make ps5`) | ✅ **لینک موفق**: `onix-hub.elf` ‏9,666,496 B، FreeBSD DYN x86-64، ‏entry=0 (مسیر zig-fallback؛ prospero-clang در CI) |
 | CI (`.github/workflows/build.yml`) | ‏`make sdk` ← `make ps5` ← `make host` ← `make unit`؛ ران‌های موفق روی main و PRها (بخش ۱۷) |
 
 ## ۱۲) نتایج تست‌ها
 
-- **Unit (`make unit`): 274 PASS / 0 FAIL** — موتورها، رمزنگاری،
+- **Unit (`make unit`): 280 PASS / 0 FAIL** — موتورها، رمزنگاری،
   پین‌های Kraken/Onix/AMPR/install-path و سیستم دیباگ (لاگ روی دیسک/گزارش).
-- **Smoke (`tools/smoke_test.sh`): 256 PASS / 0 FAIL.**
+- **Smoke (`tools/smoke_test.sh`): 258 PASS / 0 FAIL.**
 - **Differential:** رمزگشایی Kraken روی corpus دوازده‌فایلی Silesia
   (211 MB) بایت‌به‌بایت برابر اصل — هم در این مخزن و هم به‌صورت مستقل توسط
   Z.ai بازتولید شده (`docs/HANDOFF_2026-12-31.md`).

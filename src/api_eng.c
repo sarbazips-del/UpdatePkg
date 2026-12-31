@@ -1867,11 +1867,11 @@ static void handle_arclist(onix_req_t *req)
     }
     static _Thread_local char jb[16384];
     size_t o = 0;
-    o += (size_t)snprintf(jb + o, sizeof(jb) - o, "{\"ok\":true,\"inside\":%ld,\"dirs\":[", inside);
+    o = onix_snfmt(jb, sizeof(jb), o, "{\"ok\":true,\"inside\":%ld,\"dirs\":[", inside);
     for (int k = 0; k < nseen && o < sizeof(jb) - 700; k++) {
         char ne[600];
         onix_json_escape(seen[k], ne, sizeof(ne));
-        o += (size_t)snprintf(jb + o, sizeof(jb) - o, "%s{\"n\":\"%s\",\"c\":%d}", k ? "," : "", ne, scnt[k]);
+        o = onix_snfmt(jb, sizeof(jb), o, "%s{\"n\":\"%s\",\"c\":%d}", k ? "," : "", ne, scnt[k]);
     }
     snprintf(jb + o, sizeof(jb) - o, "]}");
     onix_send_json(req, 200, jb);
@@ -1938,7 +1938,7 @@ static void handle_patchmap(onix_req_t *req)
         for (int k = 0; k < lim; k++) {
             char ne[600];
             onix_json_escape(seen[k], ne, sizeof(ne));
-            o += (size_t)snprintf(tops + o, sizeof(tops) - o, "%s{\"n\":\"%s\",\"d\":%s,\"c\":%d}",
+            o = onix_snfmt(tops, sizeof(tops), o, "%s{\"n\":\"%s\",\"d\":%s,\"c\":%d}",
                                   k ? "," : "", ne, sisdir[k] ? "true" : "false", scnt[k]);
             if (o >= sizeof(tops) - 64) break;
         }
@@ -2010,11 +2010,11 @@ int onix_patch_status_json(char *out, size_t cap)
     char logs[12000];
     size_t o = 0;
     logs[0] = 0;
-    o += (size_t)snprintf(logs + o, sizeof(logs) - o, "[");
+    o = onix_snfmt(logs, sizeof(logs), o, "[");
     for (int i = 0; i < PS.nlog; i++) {
         char le[600];
         onix_json_escape(PS.log_lines[i], le, sizeof(le));
-        o += (size_t)snprintf(logs + o, sizeof(logs) - o, "%s\"%s\"", i ? "," : "", le);
+        o = onix_snfmt(logs, sizeof(logs), o, "%s\"%s\"", i ? "," : "", le);
         if (o >= sizeof(logs) - 64) break;
     }
     snprintf(logs + o, sizeof(logs) - o, "]");

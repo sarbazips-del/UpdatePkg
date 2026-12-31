@@ -27,13 +27,16 @@ static int g_shutdown_req = 0;
 
 static void settings_json(char *buf, size_t cap)
 {
-    char pe[80], le[300];
+    /* audit دور۱۰: sdk/drm هم escape شوند — قبلاً کوتیشن داخلشان JSON را می‌شکست */
+    char pe[80], le[300], se[128], de[128];
     onix_json_escape(g_settings.passcode, pe, sizeof(pe));
     onix_json_escape(g_settings.playgo_langs, le, sizeof(le));
+    onix_json_escape(g_settings.sdk, se, sizeof(se));
+    onix_json_escape(g_settings.drm, de, sizeof(de));
     snprintf(buf, cap,
         "{\"ok\":true,\"passcode\":\"%s\",\"chunks\":%d,\"playgo_langs\":\"%s\","
         "\"sdk\":\"%s\",\"drm\":\"%s\"}",
-        pe, g_settings.chunks, le, g_settings.sdk, g_settings.drm);
+        pe, g_settings.chunks, le, se, de);
 }
 
 /* --- آپلود بدنه‌ی خام: POST /api/fs/upload?path=/full/dst --- */
@@ -454,9 +457,9 @@ void onix_api_dispatch(onix_req_t *req)
             }
             if (nids > 0) {
                 size_t o = 0;
-                o += (size_t)snprintf(buf + o, sizeof(buf) - o, "{\"ok\":true,\"queued\":%d,\"ids\":[", nids);
+                o = onix_snfmt(buf, sizeof(buf), o, "{\"ok\":true,\"queued\":%d,\"ids\":[", nids);
                 for (int i = 0; i < nids; i++)
-                    o += (size_t)snprintf(buf + o, sizeof(buf) - o, "%s%d", i ? "," : "", ids[i]);
+                    o = onix_snfmt(buf, sizeof(buf), o, "%s%d", i ? "," : "", ids[i]);
                 snprintf(buf + o, sizeof(buf) - o, "]}");
                 onix_send_json(req, 200, buf);
             } else onix_send_error(req, 500, "install queue full");

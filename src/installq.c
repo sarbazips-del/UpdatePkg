@@ -162,20 +162,20 @@ int onix_installs_json(char *out, size_t cap)
 {
     pthread_mutex_lock(&IQ.mx);
     size_t o = 0;
-    o += (size_t)snprintf(out + o, cap - o, "{\"ok\":true,\"tasks\":[");
+    o = onix_snfmt(out, cap, o, "{\"ok\":true,\"tasks\":[");
     for (int i = 0; i < IQ.n; i++) {
         iq_item *it = &IQ.items[i];
         char pe[4300], ae[600], de[1300];
         onix_json_escape(it->path, pe, sizeof(pe));
         onix_json_escape(it->error_arg, ae, sizeof(ae));
         onix_json_escape(it->detail, de, sizeof(de));
-        o += (size_t)snprintf(out + o, cap - o,
+        o = onix_snfmt(out, cap, o,
             "%s{\"id\":%d,\"state\":\"%s\",\"path\":\"%s\","
             "\"error_code\":%d,\"error_arg\":\"%s\",\"detail\":\"%s\"}",
             i ? "," : "", it->id, it->state, pe, it->error_code, ae, de);
         if (o >= cap - 256) break;
     }
-    o += (size_t)snprintf(out + o, cap - o, "]}");
+    o = onix_snfmt(out, cap, o, "]}");
     pthread_mutex_unlock(&IQ.mx);
     return 1;
 }

@@ -331,6 +331,14 @@ static int handle_request(onix_req_t *req)
         req->body_len = -1;       /* بزرگ‌تر از سقف 64MiB */
     }
 
+    /* audit دور۱۰ (باگ واقعی): بدنه‌ی ناقص/سرریز هرگز به handler نرسد —
+     * تا امروز فقط آپلود چک می‌کرد و همه‌ی فرم‌های POST بدنه‌ی بریده را
+     * «کامل» فرض و اعمال می‌کردند (مثلاً settings نیمه‌کاره ذخیره می‌شد). */
+    if (req->body_len < 0) {
+        onix_send_error(req, 413, "incomplete or oversized body");
+        return 0;
+    }
+
     /* استخراج توکن و بررسی pairing */
     if (auth[0]) extract_token(req, auth);
     if (!req->token[0] && cookie[0]) extract_token(req, cookie);
