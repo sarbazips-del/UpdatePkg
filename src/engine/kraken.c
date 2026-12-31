@@ -2674,8 +2674,13 @@ int eng_kraken_onix_lenstream(eng_kraken_onix_lenctx *ctx, size_t pos, size_t ba
 /* Offset stream (ref 0x78620): up to 64 offsets per call into the
  * ctx ring, readers alternating by entry index within the call
  * (the reference's batches start at even global indices, so this
- * equals global parity in every reachable flow). On error the
- * partial batch stays written and `done` is not advanced. */
+ * equals global parity in every reachable flow). Exit state
+ * (R14, disasm-verified): success stores done += batch then the
+ * common tail (scratch=0, last_batch=batch); the exhausted path
+ * (0x78fde) writes ring[0]=0xFFFFFFFF, finished=1, last_batch=1;
+ * error exits (0x79009 dir0 / 0x78ffb dir1) jump straight to the
+ * epilogue — done not advanced, scratch/last_batch/finished
+ * untouched, ring entries before the failing one stay written. */
 int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t errcap)
 {
     size_t rem, batch, i;

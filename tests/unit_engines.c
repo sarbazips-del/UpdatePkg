@@ -661,6 +661,66 @@ int main(void)
                     CHK("onix offstream: exhausted -> done state",
                         eng_kraken_onix_offstream(&oc, kerr, sizeof kerr) == 1 &&
                         oc.offsets[0] == 0xFFFFFFFFu && oc.finished == 1 && oc.last_batch == 1);
+                    {
+                        /* R14: multi-batch parity + mid-batch error
+                         * state. dir0, code 0x00 (n=4): rd0 all-ones
+                         * -> 248, rd1 all-zero -> 8. Batches start at
+                         * global 0/64/128 (even -> rd0), so parity is
+                         * batch-invariant. */
+                        uint8_t ones[512];
+                        uint8_t zeros[512];
+                        memset(ones, 0xFF, sizeof ones);
+                        memset(zeros, 0, sizeof zeros);
+                        uint8_t cb130[130];
+                        eng_kraken_onix_offctx oc2;
+                        memset(cb130, 0, sizeof cb130);
+                        memset(&oc2, 0, sizeof oc2);
+                        oc2.rd[0].src = ones; oc2.rd[0].len = 512;
+                        oc2.rd[1].src = zeros; oc2.rd[1].len = 512;
+                        oc2.codebuf = cb130; oc2.total = 130; oc2.dir = 0;
+                        CHK("onix offstream: mb batch1 parity values",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.done == 64 && oc2.last_batch == 64 &&
+                            oc2.offsets[0] == 248 && oc2.offsets[1] == 8 &&
+                            oc2.offsets[62] == 248 && oc2.offsets[63] == 8 && !oc2.finished);
+                        CHK("onix offstream: mb batch2 starts on rd0",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.done == 128 && oc2.last_batch == 64 &&
+                            oc2.offsets[0] == 248 && oc2.offsets[1] == 8 && !oc2.finished);
+                        CHK("onix offstream: mb partial batch 2",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.done == 130 && oc2.last_batch == 2 &&
+                            oc2.offsets[0] == 248 && oc2.offsets[1] == 8 && !oc2.finished);
+                        CHK("onix offstream: mb exhausted -> sentinel",
+                            eng_kraken_onix_offstream(&oc2, kerr, sizeof kerr) == 1 &&
+                            oc2.finished == 1 && oc2.offsets[0] == 0xFFFFFFFFu &&
+                            oc2.last_batch == 1 && oc2.done == 130);
+                    }
+                    {
+                        /* R14: error mid-batch-2: done/scratch/
+                         * last_batch/finished untouched, ring[0..5]
+                         * written, failing entry untouched. */
+                        uint8_t cb130[130];
+                        eng_kraken_onix_offctx oc3;
+                        memset(cb130, 0, sizeof cb130);
+                        cb130[70] = 0xD8; /* dir1: > 0xD7 */
+                        memset(&oc3, 0, sizeof oc3);
+                        oc3.rd[0].src = rdzero; oc3.rd[0].len = 4;
+                        oc3.rd[1].src = rdzero; oc3.rd[1].len = 4;
+                        oc3.codebuf = cb130; oc3.total = 130; oc3.dir = 1;
+                        CHK("onix offstream: err setup batch1",
+                            eng_kraken_onix_offstream(&oc3, kerr, sizeof kerr) == 1 &&
+                            oc3.done == 64 && oc3.last_batch == 64);
+                        oc3.offsets[6] = 0xDEADBEEFu;
+                        oc3.scratch = 12345;
+                        CHK("onix offstream: mid-batch error state",
+                            eng_kraken_onix_offstream(&oc3, kerr, sizeof kerr) == 0 &&
+                            strcmp(kerr, "kraken: bad offset code") == 0 &&
+                            oc3.done == 64 && oc3.last_batch == 64 &&
+                            oc3.scratch == 12345 && !oc3.finished &&
+                            oc3.offsets[0] == 0 && oc3.offsets[5] == 0 &&
+                            oc3.offsets[6] == 0xDEADBEEFu);
+                    }
 
                 }
                 {
