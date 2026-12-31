@@ -3183,3 +3183,22 @@ int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
     }
     return 1;
 }
+
+/* Chunkword entry (R6/R7): mirrors the mod-b orchestrator's
+ * pre-classifier derivation (0x535cb..0x53604): bextr bits [19..23]
+ * of the chunkword dword -> flags, low 19 bits -> half_span.
+ * chunk_span arrives as the descriptor dword at +0x08; dst_len is
+ * the caller's (ref: 0x40000 if descriptor byte+0x13 bit4 set,
+ * else descriptor dword +0x0c). Forwards to the block decoder. */
+int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
+                                     uint32_t chunkword, size_t dst_len,
+                                     uint8_t *dst,
+                                     uint8_t *scratch, size_t scratch_cap,
+                                     char *err, size_t errcap)
+{
+    size_t half_span = chunkword & 0x7FFFFu;
+    size_t flags = (chunkword >> 19) & 0x1Fu;
+    return eng_kraken_onix_blockdecode(src, chunk_span, half_span, flags,
+                                       dst, dst_len, scratch, scratch_cap,
+                                       err, errcap);
+}

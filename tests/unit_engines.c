@@ -841,6 +841,20 @@ int main(void)
                     CHK("onix blockdecode: single half",
                         eng_kraken_onix_blockdecode(bs1, sizeof bs1, sizeof bs1, 2, bdst, 16, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
                         memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    CHK("onix chunkword decode: single half",
+                        eng_kraken_onix_chunkword_decode(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
+                        memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    CHK("onix chunkword decode: odd-half propagates",
+                        eng_kraken_onix_chunkword_decode(bs1, sizeof bs1 + 1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: unexpected odd half") == 0);
+                    {
+                        static const uint8_t cw_raw[16] = {
+                            '0','1','2','3','4','5','6','7',
+                            '8','9','A','B','C','D','E','F' };
+                        CHK("onix chunkword decode: excess0 raw copy",
+                            eng_kraken_onix_chunkword_decode(cw_raw, sizeof cw_raw, (uint32_t)sizeof cw_raw, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
+                            memcmp(bdst, cw_raw, 16) == 0);
+                    }
                     memset(bdst, 0xAB, sizeof bdst);
                     ballzero = 1;
                     CHK("onix blockdecode: sparse zero-fill",

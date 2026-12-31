@@ -285,4 +285,19 @@ int eng_ampr_idx3_validate(const uint8_t *buf, size_t len,
  * به «/» تاش می‌کند (موتور بیرونی تاش نمی‌کند). */
 uint64_t eng_ampr_path_hash(const char *path, int fold_backslash);
 
+/* Onix Kraken — chunkword entry (mod-b orchestrator 0x52150 ->
+ * classifier 0x75d00 call setup, R6/R7): the reference derives
+ * half_span = chunkword & 0x7FFFF and flags = (chunkword >> 19)
+ * & 0x1F immediately before calling the classifier, with
+ * chunk_span and dst_len carried in the chunk descriptor (dst_len
+ * is 0x40000 when descriptor byte+0x13 bit4 is set, else the
+ * descriptor dword at +0x0c — that selection stays the caller's).
+ * This entry mirrors the derivation exactly and forwards to
+ * eng_kraken_onix_blockdecode. */
+int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
+                                     uint32_t chunkword, size_t dst_len,
+                                     uint8_t *dst,
+                                     uint8_t *scratch, size_t scratch_cap,
+                                     char *err, size_t errcap);
+
 #endif
