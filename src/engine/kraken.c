@@ -3232,6 +3232,16 @@ int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
  *
  * Origin (R11): the orchestrator (entry 0x52150, arg0=request ptr)
  * has NO static caller in mod-b (no E8/E9/qword refs — engine-core
+ * callback). R23-25 filler trace: onix-hub.elf contains no
+ * descriptor writer either — MAIN->mod-b E8/E9 census is empty
+ * (one byte-level false positive), no qword/lea refs to the
+ * orchestrator/classifier VAs, and the engine strings exist
+ * only inside embedded mod-b. The hub merely extracts the blob
+ * (lea sites 0x13f4d2/0x140c4b -> getter 0x13f4c0 -> extraction
+ * call 0x142080); mod-b runs in the game process (kernel AIO
+ * imports) and the descriptor arrives from Sony libSceAmpr
+ * volume streaming — outside every binary available here. The
+ * caller-retained boundary below is therefore the real one.
  * callback). Its chunkword cycles through ctx+0xbc: init -1
  * (0x53010), set from the volume layer during the chunk loop
  * (0x52689), read into the stack slot at 0x52d1c. The per-iteration

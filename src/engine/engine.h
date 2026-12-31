@@ -297,7 +297,10 @@ uint64_t eng_ampr_path_hash(const char *path, int fold_backslash);
  * & 0x1F immediately before calling the classifier, with
  * chunk_span and dst_len carried in the chunk descriptor (dst_len
  * is 0x40000 when descriptor byte+0x13 bit4 is set, else the
- * descriptor dword at +0x0c — that selection stays the caller's).
+ * descriptor dword at +0x0c — that selection stays the caller's;
+ * R23-25: the filler is game-side libSceAmpr volume code (the hub
+ * only extracts the embedded module; no descriptor writer exists
+ * in onix-hub.elf — see kraken.c chunkword entry).).
  * This entry mirrors the derivation exactly and forwards to
  * eng_kraken_onix_blockdecode. Status (R19): engine-level only,
  * no product caller yet (see blockdecode note). */
