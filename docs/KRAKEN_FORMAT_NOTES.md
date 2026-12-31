@@ -1576,3 +1576,49 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   trace (main-ELF); (4) ref CRC compare line-pin (indirect
   entry only — static hunt exhausted).
 - UNIT: 222 -> **243** PASS. SMOKE 247, zig cc clean.
+
+## Update 23 — rounds 21-30: PR landing, filler resolved, Onix wired (2026-12-31)
+
+- **R21 — PR #18 landed** (`77df23a`, merge commit; rounds 1-20
+  on main). CI green.
+- **R22 — CRC hunt closed.** Segment-aware census (PT_LOAD
+  mapping, calibrated vs R12): impl `0x258840` has only the E9
+  stub `0x258f52`; the stub itself has zero E8/E9/qword refs;
+  getter/`0x2588ac` zero. Cluster statically dead — compare
+  entry is indirect-only. Static hunt exhausted.
+- **R23-25 — descriptor filler resolved.** Main-ELF census:
+  zero MAIN->mod-b E8/E9 calls (one byte-level false positive
+  disasm-verified), zero qword/lea refs to embedded
+  orchestrator/classifier VAs; engine strings exist only
+  inside embedded mod-b. The hub merely extracts the blob
+  (lea sites `0x13f4d2`/`0x140c4b` -> getter `0x13f4c0` ->
+  extraction `0x142080`); mod-b is an in-process module
+  (kernel AIO imports) and descriptors are built by Sony
+  libSceAmpr volume code in the game process — outside every
+  binary available here. Residual (3) reclassified: the
+  filler is external by design, and the port's
+  caller-retained boundary matches the real interface.
+- **R26-28 — Onix wired.** New product entry
+  `eng_kraken_onix_unpack` (kraken.c): caller supplies
+  descriptor fields (chunk_span/chunkword/dst_len) mirroring
+  the libSceAmpr boundary; scratch allocated internally. No
+  invented container format — PKG metadata extraction stays
+  caller-side, as in the reference system. +4 tests.
+- **R29 — mutation fuzz over the wired entry.** 50k external
+  ASan/UBSan cases clean (471 still-valid); deterministic
+  2000-case subset pinned (ok=17). +1 test.
+
+### Coverage after Update 23
+
+- Onix entropy layer: **98%**. Checksum certainty: **98%**.
+  **Overall Kraken: ~92%** (unchanged — format certainty
+  unchanged; what changed is integration + closure of the
+  architectural unknowns).
+- Residuals to ~100%, final disposition: (1) on-console run —
+  blocked on hardware/SDK (environmental); (2) a real
+  Onix/checksummed sample — none exists in nature (ref
+  encoder never emits checksums); (3) PKG descriptor filler —
+  RESOLVED R23-25: game-side libSceAmpr, external by design;
+  (4) ref CRC compare line-pin — static hunt exhausted R22
+  (indirect entry); needs runtime tracing on hardware.
+- UNIT: 243 -> **248** PASS. SMOKE 247, zig cc clean.
