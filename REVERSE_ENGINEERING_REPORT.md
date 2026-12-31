@@ -183,7 +183,7 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
 
 ## ۱۲) نتایج تست‌ها
 
-- **Unit (`make unit`): 262 PASS / 0 FAIL** — موتورها، رمزنگاری،
+- **Unit (`make unit`): 265 PASS / 0 FAIL** — موتورها، رمزنگاری،
   پین‌های Kraken/Onix/AMPR/install-path و سیستم دیباگ (لاگ روی دیسک/گزارش).
 - **Smoke (`tools/smoke_test.sh`): 252 PASS / 0 FAIL.**
 - **Differential:** رمزگشایی Kraken روی corpus دوازده‌فایلی Silesia
@@ -304,3 +304,8 @@ x86_64-freebsd` (محلی). هیچ مهاجرت زبانی لازم تشخیص �
   report==logpath، probe با O_EXCL ضد symlink، fstat در دم لاگ، هوک HTTP
   فقط برای envelope خطای سطح‌بالا؛ کرش-هندلر با SIGSEGV عمدی اثبات شد.
   جزئیات: `docs/DEBUG_SYSTEM.md` بخش «بازبینی عمیق (دور دوم)». UNIT ‏۲۶۲.
+- **بازبینی سوم سیستم دیباگ + TSan:** تست‌های تجربی (init هم‌زمان، کرش زیر
+  بار، UTC در TZ مختلف) و اجرای ThreadSanitizer روی کل سرور؛ سه کلاس race
+  واقعی رفع شد (pthread_once برای job، ‏۲۸ بافر _Thread_local در هندلرها،
+  localtime_r در مینیز) و hammer موازی پس از اصلاح صفر هشدار داد. جزئیات:
+  `docs/DEBUG_SYSTEM.md` بخش «دور سوم» و `docs/SAFETY_AUDIT.md`. UNIT ‏۲۶۵.

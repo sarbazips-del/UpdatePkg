@@ -168,6 +168,18 @@ static void dbg_install_signals(void)
     sigaction(SIGFPE, &sa, NULL);
 }
 
+void onix_debug_init(void);   /* fwd */
+/* audit همزمانی: خواندن g_dbg_inited بدون قفل race بود (TSan)؛ همه‌ی
+ * مسیرهای lazy-init از اینجا رد می‌شوند — خود init دوباره زیر قفل چک می‌کند. */
+static void dbg_ensure_init(void)
+{
+    int inited;
+    pthread_mutex_lock(&g_dbg_mu);
+    inited = g_dbg_inited;
+    pthread_mutex_unlock(&g_dbg_mu);
+    if (!inited) onix_debug_init();
+}
+
 void onix_debug_init(void)
 {
     const char *dir;
@@ -260,13 +272,13 @@ long onix_debug_line_count(void)
 
 const char *onix_debug_log_path(void)
 {
-    if (!g_dbg_inited) onix_debug_init();
+    dbg_ensure_init();
     return g_dbg_log_path;
 }
 
 const char *onix_debug_report_path(void)
 {
-    if (!g_dbg_inited) onix_debug_init();
+    dbg_ensure_init();
     return g_dbg_report_path;
 }
 
@@ -286,7 +298,7 @@ int onix_debug_read_tail(char *buf, size_t cap)
     size_t want, got;
     if (!buf || cap < 2) return -1;
     buf[0] = 0;
-    if (!g_dbg_inited) onix_debug_init();
+    dbg_ensure_init();
     pthread_mutex_lock(&g_dbg_mu);
     if (g_dbg_fp) fflush(g_dbg_fp);
     f = fopen(g_dbg_log_path, "rb");
@@ -388,7 +400,7 @@ static int write_report_locked(const char *path)
     size_t elast = 65535, tgot = 0;
     long logsz = 0;
 
-    if (!g_dbg_inited) onix_debug_init();
+    dbg_ensure_init();
     if (!out || !*out) {
         snprintf(defpath, sizeof(defpath), "%s", g_dbg_report_path);
         out = defpath;

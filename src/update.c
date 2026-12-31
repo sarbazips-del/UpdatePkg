@@ -91,7 +91,7 @@ static const char *al_dir(int target)
 static const char *al_source_elf(void)
 {
     /* قرارداد GUI (alE6): /data/onixhub/onix-hub.elf — در هاست: datadir */
-    static char buf[2200];
+    static _Thread_local char buf[2200];
     onix_data_path(buf, sizeof(buf), "onix-hub.elf");
     return buf;
 }
@@ -849,7 +849,7 @@ int onix_api_update(onix_req_t *req)
     const char *path = req->path;
 
     if (!strcmp(path, "/api/update")) {
-        static char ub[65536];
+        static _Thread_local char ub[65536];
         upd_status_json(ub, sizeof(ub));
         onix_send_json(req, 200, ub);
         return 1;
@@ -884,7 +884,7 @@ int onix_api_update(onix_req_t *req)
         U.last_error[0] = 0;
         upd_save_locked();
         pthread_mutex_unlock(&U.mx);
-        static char ub[65536];
+        static _Thread_local char ub[65536];
         upd_status_json(ub, sizeof(ub));
         onix_send_json(req, 200, ub);
         return 1;

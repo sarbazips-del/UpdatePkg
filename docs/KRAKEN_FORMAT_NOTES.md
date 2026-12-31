@@ -1680,3 +1680,19 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   Crash handler proven with a deliberate SIGSEGV (rc=139,
   [CRASH] line recorded). UNIT 258 -> 262 (+4 pins: env path,
   logpath guard, symlink probe, concurrent reports).
+## Update 28 — debug system round 3: live stress + ThreadSanitizer (2026-12-31)
+
+- Empirical tests: 8-thread init race (exactly one session line),
+  crash under log-flood load (rc=139, no hang, one [CRASH] line),
+  TZ proof (Tehran local lines vs UTC crash line, second-exact).
+- Whole-server ThreadSanitizer run found three real race classes
+  (fixed): job lazy-init via pthread_once (was plain flag +
+  repeated mutex_init on a live mutex = UB); 28 shared static
+  response buffers in API handlers -> _Thread_local; miniz
+  localtime() -> localtime_r + NULL guard. Post-fix: 240-request
+  parallel hammer over the previously racing endpoints = zero
+  TSan warnings. debuglog lazy-init reads now lock-guarded.
+- New unit pins: rotation keeps every line exactly once across
+  .1+current, read_tail cap guards, 10k-char log line truncation.
+  UNIT 262 -> 265. (TSan smoke itself shows timing FAILs from
+  sanitizer slowdown only; normal smoke 252 green.)

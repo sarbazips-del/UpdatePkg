@@ -141,16 +141,16 @@ typedef struct {
 } job_t;
 
 static job_t J;
-/* راه‌اندازی تنبل (pthread_mutex/cond روی هواست پُتندشل): بار اول lock گرفتن مقداردهی می‌کند */
-#define JOB_INIT() do { \
-    static int job_inited = 0; \
-    if (!job_inited) { \
-        pthread_mutex_init(&J.mx, NULL); \
-        pthread_cond_init(&J.cv, NULL); \
-        snprintf(J.state, sizeof(J.state), "idle"); \
-        job_inited = 1; \
-    } \
-} while (0)
+/* راه‌اندازی تنبل امن (TSan: پرچم int ساده race داشت و mutex زنده
+ * دوباره-init می‌شد = UB) — pthread_once دقیقاً یک بار اجرا می‌شود. */
+static void job_init_once(void)
+{
+    pthread_mutex_init(&J.mx, NULL);
+    pthread_cond_init(&J.cv, NULL);
+    snprintf(J.state, sizeof(J.state), "idle");
+}
+static pthread_once_t job_once = PTHREAD_ONCE_INIT;
+#define JOB_INIT() pthread_once(&job_once, job_init_once)
 
 /* ---------------- ژورنال resume ---------------- */
 

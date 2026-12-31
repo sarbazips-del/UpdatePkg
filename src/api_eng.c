@@ -439,7 +439,7 @@ static void handle_build(onix_req_t *req)
                     level, lz4level, lz4lanes, lz4into, lz4profile, keeppartial, traces);
         if (kraken[0]) e.note = "kraken level applies to fmt=kraken builds";
         else if (!strcmp(comp, "oodle") || !strcmp(comp, "kraken")) {
-            static char nb[200];
+            static _Thread_local char nb[200];
             snprintf(nb, sizeof(nb), "comp=%s accepted but ignored (use fmt=kraken for Kraken compression)", comp);
             e.note = nb;
         }
@@ -610,7 +610,7 @@ static void handle_build(onix_req_t *req)
             bextra_fill(&e, comp, kraken, halffilter, legacyfast, ccache, precheck, inner,
                         level, lz4level, lz4lanes, lz4into, lz4profile, keeppartial, traces);
             {
-                static char noteb[512];
+                static _Thread_local char noteb[512];
                 noteb[0] = 0;
                 if (kraken[0]) snprintf(noteb, sizeof(noteb), "kraken level applies to fmt=kraken builds");
                 else if (!strcmp(comp, "oodle") || !strcmp(comp, "kraken"))
@@ -676,8 +676,8 @@ static void handle_dlcbuild(onix_req_t *req)
     if (!out[0]) snprintf(out, sizeof(out), "%s.dlc", source);
     onix_mkdirs(out);
 
-    static char dpaths[32][2048], dids[32][160];
-    static int ddatas[32];
+    static _Thread_local char dpaths[32][2048], dids[32][160];
+    static _Thread_local int ddatas[32];
     int n = onix_dlc_list(source, dpaths, dids, ddatas, 32);
 
     uint64_t sizes[32] = {0};
@@ -693,7 +693,7 @@ static void handle_dlcbuild(onix_req_t *req)
     char pass[64] = "";
     if (g_settings.passcode[0]) snprintf(pass, sizeof(pass), "%s", g_settings.passcode);
 
-    static char lines[16384];
+    static _Thread_local char lines[16384];
     lines[0] = 0;
     int built = 0, failed = 0, skipped = 0;
     uint64_t base = 0;
@@ -985,7 +985,7 @@ static void handle_fmls(onix_req_t *req)
     form2(req, "path", inner, sizeof(inner));
     if (!image[0]) form2(req, "path", image, sizeof(image));
     if (!image[0] || !file_exists(image)) { onix_send_error(req, 404, "image not found"); return; }
-    static char jb[131072];
+    static _Thread_local char jb[131072];
     jb[0] = 0;
     char err[256] = "";
     FILE *f = fopen(image, "rb");
@@ -1137,7 +1137,7 @@ static void handle_fmop(onix_req_t *req)
         if (ok && !eng_zip_verify(tmpout, err, sizeof(err))) ok = 0;
     } else {
         eng_pkg_info pi; char e2[256] = "";
-        const char *cid = NULL; static char cidbuf[64];
+        const char *cid = NULL; static _Thread_local char cidbuf[64];
         if (eng_pkg_inspect(image, &pi, e2, sizeof(e2)) && pi.content_id[0] == 'U') {
             snprintf(cidbuf, sizeof(cidbuf), "%s", pi.content_id); cid = cidbuf;
         }
@@ -1551,7 +1551,7 @@ static void collect_from_json(const char *json, const char *key, pset_t *s)
 static void collect_exfat_rec(const char *img, const char *dir, pset_t *s, int depth)
 {
     if (depth > 16) return;
-    static char jb[262144];
+    static _Thread_local char jb[262144];
     if (!eng_exfat_list_json(img, dir, jb, sizeof(jb))) return;
     /* پیمایش آبجکت‌ها: n و d را جفت‌جفت بخوان */
     const char *p = jb;
@@ -1592,7 +1592,7 @@ static int collect_paths(const char *path, pset_t *s)
     unsigned char m[16] = {0};
     FILE *f = fopen(path, "rb");
     if (f) { size_t n = fread(m, 1, 16, f); (void)n; fclose(f); }
-    static char jb[1048576];
+    static _Thread_local char jb[1048576];
     if (m[0] == 'P' && m[1] == 'K') {
         jb[0] = 0;
         if (eng_zip_list_json(path, jb, sizeof(jb))) { collect_from_json(jb, "n", s); return 1; }
@@ -1861,7 +1861,7 @@ static void handle_arclist(onix_req_t *req)
         }
         if (k < nseen) scnt[k]++;
     }
-    static char jb[16384];
+    static _Thread_local char jb[16384];
     size_t o = 0;
     o += (size_t)snprintf(jb + o, sizeof(jb) - o, "{\"ok\":true,\"inside\":%ld,\"dirs\":[", inside);
     for (int k = 0; k < nseen && o < sizeof(jb) - 700; k++) {
@@ -2454,7 +2454,7 @@ static void *patch_worker(void *arg)
         eng_pkg_info pi;
         char e2[128] = "";
         const char *cid = NULL;
-        static char cidbuf[64];
+        static _Thread_local char cidbuf[64];
         if (eng_pkg_inspect(a->image, &pi, e2, sizeof(e2)) && pi.content_id[0] == 'U') {
             snprintf(cidbuf, sizeof(cidbuf), "%s", pi.content_id);
             cid = cidbuf;
@@ -2796,19 +2796,19 @@ int onix_api_engine(onix_req_t *req)
         return 1;
     }
     if (!strcmp(req->path, "/api/fmgetstatus")) {
-        static char pb[4096];
+        static _Thread_local char pb[4096];
         onix_fmget_status_json(pb, sizeof(pb));
         onix_send_json(req, 200, pb);
         return 1;
     }
     if (!strcmp(req->path, "/api/patchstatus")) {
-        static char pb[4096];
+        static _Thread_local char pb[4096];
         onix_patch_status_json(pb, sizeof(pb));
         onix_send_json(req, 200, pb);
         return 1;
     }
     if (!strcmp(req->path, "/api/fs/dlstatus")) {
-        static char pb[4096];
+        static _Thread_local char pb[4096];
         onix_dl_status_json(pb, sizeof(pb));
         onix_send_json(req, 200, pb);
         return 1;

@@ -182,7 +182,7 @@ void onix_api_dispatch(onix_req_t *req)
 
     /* ---------- وضعیت موتور ---------- */
     if (!strcmp(req->path, "/api/status")) {
-        static char sbuf[65536];
+        static _Thread_local char sbuf[65536];
         onix_job_status_json(sbuf, sizeof(sbuf));
         onix_send_json(req, 200, sbuf);
         return;
@@ -332,7 +332,7 @@ void onix_api_dispatch(onix_req_t *req)
     }
     if (!strcmp(req->path, "/api/fs/job")) {
         /* وضعیت زنده: عملیات فایل‌منیجر اولویت دارد، بعد batch، بعد job موتور */
-        static char jb[65536];
+        static _Thread_local char jb[65536];
         if (onix_fsjob_running()) {
             if (onix_fsjob_json(jb, sizeof(jb))) { onix_send_json(req, 200, jb); return; }
         }
@@ -342,7 +342,7 @@ void onix_api_dispatch(onix_req_t *req)
             return;
         }
         if (onix_job_running()) {
-            static char sj[65536];
+            static _Thread_local char sj[65536];
             onix_job_status_json(sj, sizeof(sj));
             onix_send_json(req, 200, sj);
             return;
@@ -456,7 +456,7 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/fs/installs")) {
-        static char ibuf[65536];
+        static _Thread_local char ibuf[65536];
         onix_installs_json(ibuf, sizeof(ibuf));
         onix_send_json(req, 200, ibuf);
         return;
@@ -522,7 +522,7 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/resumeinfo")) {
-        static char rb[131072];
+        static _Thread_local char rb[131072];
         char source[2048] = "", kind[32] = "";
         onix_qparam(req->query, "source", source, sizeof(source));
         if (!source[0]) onix_qparam(req->query, "path", source, sizeof(source));
@@ -534,7 +534,7 @@ void onix_api_dispatch(onix_req_t *req)
         return;
     }
     if (!strcmp(req->path, "/api/resumelatest")) {
-        static char rb[131072];
+        static _Thread_local char rb[131072];
         char kind[32] = "";
         onix_qparam(req->query, "kind", kind, sizeof(kind));
         if (!kind[0]) onix_form_param(req->body, "kind", kind, sizeof(kind));

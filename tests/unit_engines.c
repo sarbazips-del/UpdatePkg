@@ -298,6 +298,70 @@ int main(void)
                 created == 4 && p1 && !strstr(p1 + 1, "DEBUG REPORT") &&
                 strstr(rb4, "--- پایان گزارش ---") != NULL);
         }
+        {
+            /* یکپارچگی چرخش: هیچ خطی گم/تکراری نشود (backup + فایل جاری) */
+            onix_debug_set_max_bytes(16 * 1024 * 1024);
+            for (int i = 0; i < 60; i++)
+                onix_debug_error("seq", "seq %d padding padding padding padding padding", i);
+            long cursz = 0;
+            FILE *sf = fopen(onix_debug_log_path(), "r");
+            if (sf) { fseek(sf, 0, SEEK_END); cursz = ftell(sf); fclose(sf); }
+            onix_debug_set_max_bytes(cursz - 10);
+            onix_debug_error("seq", "seq final-marker padding");
+            char bakp[1300];
+            snprintf(bakp, sizeof(bakp), "%s.1", onix_debug_log_path());
+            char *all = (char *)malloc(262144);
+            size_t ao = 0;
+            FILE *bf = fopen(bakp, "r");
+            if (bf && all) { size_t r = fread(all, 1, 131000, bf); ao += r; fclose(bf); }
+            FILE *mf = fopen(onix_debug_log_path(), "r");
+            if (mf && all) { size_t r = fread(all + ao, 1, 131000, mf); ao += r; fclose(mf); }
+            int seqok = (bf != NULL && all != NULL);
+            if (all) {
+                all[ao] = 0;
+                for (int i = 0; i < 60 && seqok; i++) {
+                    char pat[64];
+                    snprintf(pat, sizeof(pat), "seq %d padding", i);
+                    int cnt = 0;
+                    const char *p = all;
+                    while ((p = strstr(p, pat)) != NULL) { cnt++; p += strlen(pat); }
+                    if (cnt != 1) seqok = 0;
+                }
+            }
+            CHK("debug rotation keeps every line exactly once", seqok);
+            free(all);
+        }
+        {
+            char tiny[4] = "xyz";
+            CHK("debug read_tail cap guards",
+                onix_debug_read_tail(NULL, 100) == -1 &&
+                onix_debug_read_tail(tiny, 1) == -1 &&
+                onix_debug_read_tail(tiny, 0) == -1 &&
+                onix_debug_read_tail(tiny, sizeof(tiny)) >= 0);
+        }
+        {
+            /* خط بسیار بلند: برش امن، خط بعدی سالم */
+            char big[10001];
+            memset(big, 'A', sizeof(big) - 1);
+            big[sizeof(big) - 1] = 0;
+            onix_log("LONG %s", big);
+            onix_debug_error("afterlong", "still intact");
+            char *lb = (char *)malloc(262144);
+            size_t lr = 0;
+            FILE *lf = fopen(onix_debug_log_path(), "r");
+            if (lf && lb) { lr = fread(lb, 1, 262143, lf); fclose(lf); }
+            int longok = 0;
+            if (lb) {
+                lb[lr] = 0;
+                const char *lp = strstr(lb, "LONG AAAA");
+                if (lp) {
+                    const char *le = strchr(lp, '\n');
+                    longok = le && (le - lp) < 3400 && strstr(lb, "still intact") != NULL;
+                }
+            }
+            CHK("debug long line truncated safely, next line intact", longok);
+            free(lb);
+        }
         onix_debug_set_max_bytes(512 * 1024);
     }
 
