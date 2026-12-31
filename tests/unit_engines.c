@@ -289,6 +289,32 @@ int main(void)
                     strstr(kerr, "substream type") != NULL);
             }
             }
+            {   /* deterministic mutation fuzz (R9): encoder-seeded
+                 * stream mutated in-memory (fixed xorshift seed);
+                 * contract = clean accept/reject, never a crash. */
+                static uint64_t fs = 0x2545F4914F6CDD1Dull;
+                uint8_t fsrc[4096], fenc[8192], fmut[8192], fout[4096];
+                size_t flen = 0; int fok = 0, fi;
+                for (fi = 0; fi < 4096; fi++) fsrc[fi] = (uint8_t)(fi * 7 + (fi >> 3));
+                if (eng_kraken_compress(fsrc, sizeof fsrc, fenc, sizeof fenc,
+                                        &flen, 0, kerr, sizeof kerr)) {
+                    for (fi = 0; fi < 4000; fi++) {
+                        uint64_t r = fs; size_t mlen = flen, k;
+                        r ^= r << 13; r ^= r >> 7; r ^= r << 17; fs = r;
+                        memcpy(fmut, fenc, flen);
+                        for (k = 0; k < 1 + (r % 8); k++) {
+                            uint64_t u = fs;
+                            u ^= u << 13; u ^= u >> 7; u ^= u << 17; fs = u;
+                            if (mlen) fmut[u % mlen] ^= (uint8_t)(1u << ((u >> 8) % 8));
+                            if (((u >> 16) % 4) == 0 && mlen > 1) mlen = 1 + (u % mlen);
+                        }
+                        if (eng_kraken_decompress(fmut, mlen, fout, sizeof fout,
+                                                  sizeof fsrc, kerr, sizeof kerr)) fok++;
+                    }
+                }
+                CHK("mutation fuzz: encoder seed built", flen > 0);
+                CHK("mutation fuzz: 4000 cases clean, some decode", fok > 0);
+            }
         }
         {   /* Onix Kraken framing — every vector/rule transcribed from the
              * reference decoder (docs/EMBEDDED_MODULES.md, mod-b VAs) */
