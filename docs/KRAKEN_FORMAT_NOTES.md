@@ -1758,3 +1758,21 @@ reference disassembly → minimal fix (or exactness proof) → pin test
 - Report fsync before close; onix_log truncation marker;
   crash-handler install failures now WARN into the log.
   UNIT 271 -> 273, SMOKE 254 -> 255, PS5 ELF links.
+## Update 33 — debug system round 8: very large logs, no problems (2026-12-31)
+
+- Multi-generation rotation: 2 MiB per generation, keeps .1/.2/.3
+  (bounded total ~8 MiB + one line) instead of a single 512 KiB
+  backup — far more error history retained, disk use still capped.
+  Report and scanner cover all four files; per-generation sizes
+  are printed (one locked snapshot).
+- Hard bound on rotation failure: if generation renames fail
+  (e.g. all three slots are non-empty directories), the current
+  log is truncated and restarted with a WARN marker instead of
+  growing forever (unit-pinned).
+- Chunked 64 KiB scan replaces byte-wise fgetc: a 50 MiB log is
+  counted in ~200-400 ms while the server keeps answering
+  (status in 0.5 ms live). Tail reads are seek-based O(1);
+  report/API buffers remain fixed-size regardless of log size.
+- Live 50 MiB test caught (and fixed) a shift-loop bug (.1->.2
+  was skipped, deleting the newest backup). UNIT 273 -> 274,
+  SMOKE 255 (CLI check now also greps the .1 line), PS5 links.

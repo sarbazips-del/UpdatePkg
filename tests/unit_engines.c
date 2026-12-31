@@ -408,10 +408,23 @@ int main(void)
             char *all2 = (char *)malloc(262144);
             size_t ao2 = 0;
             snprintf(bakp2, sizeof(bakp2), "%s.1", onix_debug_log_path());
-            FILE *bf2 = fopen(bakp2, "r");
-            if (bf2 && all2) { ao2 += fread(all2, 1, 131000, bf2); fclose(bf2); }
+            {
+                /* دور۸: انتظار تست هم همه‌ی نسل‌ها (.1/.2/.3) را می‌شمارد */
+                int gen2;
+                for (gen2 = 1; gen2 <= 3 && all2; gen2++) {
+                    char gp2[1300];
+                    FILE *gf2;
+                    snprintf(gp2, sizeof(gp2), "%s.%d", onix_debug_log_path(), gen2);
+                    gf2 = fopen(gp2, "r");
+                    if (gf2) {
+                        size_t room = 262143 - ao2;
+                        if (room) ao2 += fread(all2 + ao2, 1, room, gf2);
+                        fclose(gf2);
+                    }
+                }
+            }
             FILE *mf2 = fopen(onix_debug_log_path(), "r");
-            if (mf2 && all2) { ao2 += fread(all2 + ao2, 1, 131000, mf2); fclose(mf2); }
+            if (mf2 && all2) { size_t room = 262143 - ao2; if (room) ao2 += fread(all2 + ao2, 1, room, mf2); fclose(mf2); }
             long expect_err = -1;
             if (all2) {
                 const char *p;
@@ -471,6 +484,41 @@ int main(void)
                        !strncmp(le2 - 11, "[truncated]", 11);
             }
             CHK("debug onix_log truncation marker", tok2);
+        }
+        {
+            /* دور۸: اگر rename چرخش شکست بخورد (هر سه نسل دایرکتوریِ پر)، لاگ
+             * بی‌نهایت رشد نمی‌کند — truncate با خط نشان و ادامه‌ی سالم */
+            char bakp8[1300], inner8[1400], rb10[65536] = "";
+            struct stat st8;
+            int gen8;
+            for (gen8 = 1; gen8 <= 3; gen8++) {
+                char gp8[1300], ip8[1400];
+                snprintf(gp8, sizeof(gp8), "%s.%d", onix_debug_log_path(), gen8);
+                unlink(gp8);
+                mkdir(gp8, 0755);
+                snprintf(ip8, sizeof(ip8), "%s/blocker", gp8);
+                { FILE *bf8 = fopen(ip8, "w"); if (bf8) { fputs("x", bf8); fclose(bf8); } }
+            }
+            snprintf(bakp8, sizeof(bakp8), "%s.1", onix_debug_log_path());
+            snprintf(inner8, sizeof(inner8), "%s/blocker", bakp8);
+            onix_debug_set_max_bytes(2048);
+            for (int i = 0; i < 40; i++)
+                onix_debug_error("rotfail", "fill line %d padding padding padding padding", i);
+            onix_debug_error("rotfail", "after-truncate-marker-check");
+            f = fopen(onix_debug_log_path(), "r");
+            if (f) { r = fread(rb10, 1, sizeof(rb10) - 1, f); rb10[r] = 0; fclose(f); }
+            int tok8 = stat(onix_debug_log_path(), &st8) == 0 && st8.st_size < 65536 &&
+                       strstr(rb10, "log truncated: rotation failed") != NULL &&
+                       strstr(rb10, "after-truncate-marker-check") != NULL;
+            CHK("debug rotation failure truncates instead of growing forever", tok8);
+            for (gen8 = 1; gen8 <= 3; gen8++) {
+                char gp8[1300], ip8[1400];
+                snprintf(gp8, sizeof(gp8), "%s.%d", onix_debug_log_path(), gen8);
+                snprintf(ip8, sizeof(ip8), "%s/blocker", gp8);
+                unlink(ip8);
+                rmdir(gp8);
+            }
+            onix_debug_set_max_bytes(512 * 1024);
         }
         CHK("debug dropped-lines counter = 0 on healthy disk",
             onix_debug_dropped_count() == 0);

@@ -671,7 +671,7 @@ else
   echo "FAIL  debug log session marker"; FAIL=$((FAIL+1))
 fi
 ONIX_DATA_DIR="$TMPD/data" ./onix-hub-host --debug-report="$TMPD/cli-report.txt" > "$TMPD/cli_dbg.out" 2>&1
-if grep -q 'DEBUG REPORT' "$TMPD/cli-report.txt" 2>/dev/null && grep -q 'dropped log lines' "$TMPD/cli-report.txt"; then
+if grep -q 'DEBUG REPORT' "$TMPD/cli-report.txt" 2>/dev/null && grep -q 'dropped log lines' "$TMPD/cli-report.txt" && grep -q 'onix-debug.txt.1' "$TMPD/cli-report.txt"; then
   echo "PASS  CLI --debug-report=path گزارش می‌سازد"; PASS=$((PASS+1))
 else
   echo "FAIL  CLI debug-report"; FAIL=$((FAIL+1))

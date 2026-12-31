@@ -35,7 +35,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
-#define DBG_DEFAULT_MAX_BYTES (512L * 1024L)   /* سقف onix-debug.txt پیش از چرخش */
+#define DBG_DEFAULT_MAX_BYTES (2L * 1024L * 1024L)   /* audit دور۸: سقف هر نسل — با DBG_GENS نسل چرخش، ماندگاری کل ≈ ۸MB: برای لاگ تشخیصی بسیار بزرگ اما همیشه محدود */   /* سقف onix-debug.txt پیش از چرخش */
 
 static pthread_mutex_t g_dbg_mu = PTHREAD_MUTEX_INITIALIZER;
 static FILE   *g_dbg_fp = NULL;
@@ -91,18 +91,52 @@ static void dbg_stamp(char *out, size_t cap)
              tmv.tm_hour, tmv.tm_min, tmv.tm_sec, ms);
 }
 
+#define DBG_GENS 3   /* audit دور۸: نسل‌های چرخش .1 (جدیدترین بک‌آپ) تا .3 — سقف دیسک ≈ (DBG_GENS+1)×سقف هر نسل */
+
+static void dbg_gen_path(char *out, size_t cap, int gen)
+{
+    if (gen <= 0) snprintf(out, cap, "%s", g_dbg_log_path);
+    else snprintf(out, cap, "%s.%d", g_dbg_log_path, gen);
+}
+
+/* audit دور۸ (لاگ هرقدر بزرگ شود بی‌مشکل): چرخش هرگز نباید به رشد بی‌نهایت
+ * ختم شود — اگر rename شکست خورد (مثلاً .1 دایرکتوریِ پر باشد یا دیسک مانع
+ * شود)، فایل جاری truncate و از نو ساخته می‌شود (با خط نشان) تا مصرف دیسک
+ * همیشه محدود بماند. */
 static void dbg_rotate_locked(void)
 {
-    char bak[1300];
+    char bak[1300], curp[1300];
     struct stat st;
+    int gen, truncated = 0;
     if (!g_dbg_fp) return;
     if (stat(g_dbg_log_path, &st) != 0 || st.st_size <= g_dbg_max_bytes) return;
     fclose(g_dbg_fp);
     g_dbg_fp = NULL;
-    snprintf(bak, sizeof(bak), "%s.1", g_dbg_log_path);
+    dbg_gen_path(bak, sizeof(bak), DBG_GENS);
+    remove(bak);                       /* قدیمی‌ترین نسل دور ریخته می‌شود */
+    for (gen = DBG_GENS - 1; gen >= 1; gen--) {   /* .2->.3 ، .1->.2 (دور۸: جاافتادگی .1->.2 در تست زنده پیدا شد) */
+        char srcp[1300], dstp[1300];
+        dbg_gen_path(srcp, sizeof(srcp), gen);
+        dbg_gen_path(dstp, sizeof(dstp), gen + 1);
+        rename(srcp, dstp);            /* شکست جابه‌جایی میانی کشنده نیست */
+    }
+    dbg_gen_path(bak, sizeof(bak), 1);
+    dbg_gen_path(curp, sizeof(curp), 0);
     remove(bak);
-    rename(g_dbg_log_path, bak);
-    g_dbg_fp = fopen(g_dbg_log_path, "ab");
+    if (rename(curp, bak) != 0) {
+        truncated = 1;
+        g_dbg_fp = fopen(g_dbg_log_path, "wb");   /* fallback سخت: سقف حفظ شود */
+    } else {
+        g_dbg_fp = fopen(g_dbg_log_path, "ab");
+    }
+    if (g_dbg_fp && truncated) {
+        char ts[32];
+        dbg_stamp(ts, sizeof(ts));
+        if (fprintf(g_dbg_fp, "%s [WARN] [debuglog] log truncated: rotation failed (rename error)\n", ts) >= 0) {
+            fflush(g_dbg_fp);
+            g_dbg_lines++;
+        }
+    }
 }
 
 static void dbg_open_locked(void)
@@ -403,20 +437,28 @@ static void dbg_scan_eval(const char *pfx, int len, long *err, long *crash, long
 
 static int dbg_scan_file(const char *path, long *lines, long *err, long *crash, long *sess)
 {
+    /* audit دور۸: اسکن قطعه‌ای (64KB) به‌جای fgetc بایت‌به‌بایت — فایل ده‌ها
+     * مگابایتی هم در چند میلی‌ثانیه/ده‌ها میلی‌ثانیه شمرده می‌شود و قفل لاگ
+     * روی سرور طولانی نگه داشته نمی‌شود. معنای شمارش دقیقاً همان قبلی است. */
     FILE *f = fopen(path, "rb");
+    unsigned char buf[65536];
     char pfx[48];
-    int plen = 0, collecting = 1, any = 0, c;
+    int plen = 0, collecting = 1, any = 0;
+    size_t r, i;
     *lines = *err = *crash = *sess = 0;
     if (!f) return 0;
-    while ((c = fgetc(f)) != EOF) {
-        any = 1;
-        if (collecting && plen < 48) pfx[plen++] = (char)c;
-        if (c == '\n') {
-            dbg_scan_eval(pfx, plen, err, crash, sess);
-            (*lines)++;
-            plen = 0;
-            collecting = 1;
-        } else if (plen >= 48) collecting = 0;
+    while ((r = fread(buf, 1, sizeof(buf), f)) > 0) {
+        for (i = 0; i < r; i++) {
+            unsigned char c = buf[i];
+            any = 1;
+            if (collecting && plen < 48) pfx[plen++] = (char)c;
+            if (c == '\n') {
+                dbg_scan_eval(pfx, plen, err, crash, sess);
+                (*lines)++;
+                plen = 0;
+                collecting = 1;
+            } else if (plen >= 48) collecting = 0;
+        }
     }
     fclose(f);
     if (any && plen > 0) {   /* خط آخرِ بدون newline (قطع وسط نوشتن) هم یک خط است */
@@ -437,9 +479,14 @@ static void dbg_scan_totals(long *cur_lines, long *errors, long *crashes, long *
     if (dbg_scan_file(g_dbg_log_path, &l1, &e1, &c1, &s1)) {
         *cur_lines = l1; *errors = e1; *crashes = c1; *sessions = s1;
     }
-    snprintf(bak, sizeof(bak), "%s.1", g_dbg_log_path);
-    if (dbg_scan_file(bak, &l1, &e1, &c1, &s1)) {
-        *errors += e1; *crashes += c1; *sessions += s1;
+    {
+        int gen;
+        for (gen = 1; gen <= DBG_GENS; gen++) {
+            dbg_gen_path(bak, sizeof(bak), gen);
+            if (dbg_scan_file(bak, &l1, &e1, &c1, &s1)) {
+                *errors += e1; *crashes += c1; *sessions += s1;
+            }
+        }
     }
     pthread_mutex_unlock(&g_dbg_mu);
 }
@@ -526,15 +573,17 @@ static int dbg_file_size(const char *path, long *size_out)
 
 /* audit دور۷: اندازه‌های فایل لاگ+چرخش با همان قفل چرخش خوانده می‌شوند تا
  * عدد «بایت» گزارش با شمارش‌های همان گزارش روی یک نسل از فایل باشد. */
-static void dbg_log_sizes(long *cur, long *bak)
+static void dbg_log_sizes(long sizes[DBG_GENS + 1])
 {
     struct stat st;
-    char bakp[1300];
-    *cur = -1; *bak = -1;
+    char p[1300];
+    int gen;
+    for (gen = 0; gen <= DBG_GENS; gen++) sizes[gen] = -1;
     pthread_mutex_lock(&g_dbg_mu);
-    if (stat(g_dbg_log_path, &st) == 0 && S_ISREG(st.st_mode)) *cur = (long)st.st_size;
-    snprintf(bakp, sizeof(bakp), "%s.1", g_dbg_log_path);
-    if (stat(bakp, &st) == 0 && S_ISREG(st.st_mode)) *bak = (long)st.st_size;
+    for (gen = 0; gen <= DBG_GENS; gen++) {
+        dbg_gen_path(p, sizeof(p), gen);
+        if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) sizes[gen] = (long)st.st_size;
+    }
     pthread_mutex_unlock(&g_dbg_mu);
 }
 
@@ -605,7 +654,6 @@ static int write_report_locked(const char *path)
     FILE *tail;
     char *tbuf = NULL;   /* audit ایمنی: بافر 64KB روی استک بود — روی PS5 خطر استک نخ است؛ malloc می‌شود */
     size_t elast = 65535, tgot = 0;
-    long logsz = 0;
 
     dbg_ensure_init();
     if (!out || !*out) {
@@ -661,16 +709,21 @@ static int write_report_locked(const char *path)
     rp(&r, "--- ذخیره‌سازی (probe واقعی) ---");
     rp(&r, "data dir writable : %s", wr_ok ? "OK" : ebuf);
     {
-        long baksz = -1;
-        dbg_log_sizes(&logsz, &baksz);
-        if (logsz >= 0)
-            rp(&r, "onix-debug.txt    : %ld bytes", logsz);
+        long lsizes[DBG_GENS + 1];
+        int gen;
+        dbg_log_sizes(lsizes);
+        if (lsizes[0] >= 0)
+            rp(&r, "onix-debug.txt    : %ld bytes", lsizes[0]);
         else
             rp(&r, "onix-debug.txt    : MISSING (هنوز نوشته نشده)");
-        if (baksz >= 0)
-            rp(&r, "onix-debug.txt.1  : %ld bytes", baksz);
-        else
-            rp(&r, "onix-debug.txt.1  : none (چرخش رخ نداده)");
+        for (gen = 1; gen <= DBG_GENS; gen++) {
+            char glab[32];
+            snprintf(glab, sizeof(glab), "onix-debug.txt.%d", gen);
+            if (lsizes[gen] >= 0)
+                rp(&r, "%-18s: %ld bytes", glab, lsizes[gen]);
+            else
+                rp(&r, "%-18s: none (وجود ندارد)", glab);
+        }
     }
     snprintf(pbuf, sizeof(pbuf), "%s/settings.json", g_dbg_dir);
     if (dbg_file_size(pbuf, &sz)) rp(&r, "settings.json     : exists (%ld bytes)", sz);
