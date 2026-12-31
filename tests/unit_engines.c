@@ -1140,6 +1140,34 @@ int main(void)
                     eng_kraken_compress(srcb, 29, compb, 320000, &clen, 99, kerr, sizeof kerr) == 1 &&
                     eng_kraken_decompress(compb, clen, decb, 29, 29, kerr, sizeof kerr) == 1 &&
                     !memcmp(srcb, decb, 29));
+                /* R18: level sweep over window tiers (<0, <3, <6,
+                 * >=6) round-trips; out-of-range clamps byte-equal
+                 * to the boundary levels. */
+                {
+                    static const int lvls[] = { -4, -1, 0, 2, 3, 5, 6, 9 };
+                    size_t li;
+                    uint8_t saved[128];
+                    size_t saved_len = 0;
+                    for (i = 0; i < 300000; i++) srcb[i] = (uint8_t)pat[i % pn];
+                    for (li = 0; li < sizeof lvls / sizeof lvls[0]; li++) {
+                        kerr[0] = 0;
+                        CHK("kraken level sweep roundtrip",
+                            eng_kraken_compress(srcb, 300000, compb, 320000, &clen, lvls[li], kerr, sizeof kerr) == 1 &&
+                            eng_kraken_decompress(compb, clen, decb, 300000, 300000, kerr, sizeof kerr) == 1 &&
+                            !memcmp(srcb, decb, 300000));
+                    }
+                    memcpy(srcb, "hello hello hello hello hello", 29);
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, -100, kerr, sizeof kerr);
+                    saved_len = clen; memcpy(saved, compb, clen);
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, -4, kerr, sizeof kerr);
+                    CHK("kraken level -100 == -4 (clamp)",
+                        clen == saved_len && !memcmp(saved, compb, clen));
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, 100, kerr, sizeof kerr);
+                    saved_len = clen; memcpy(saved, compb, clen);
+                    eng_kraken_compress(srcb, 29, compb, 320000, &clen, 9, kerr, sizeof kerr);
+                    CHK("kraken level 100 == 9 (clamp)",
+                        clen == saved_len && !memcmp(saved, compb, clen));
+                }
             }
             free(srcb); free(compb); free(decb);
         }
