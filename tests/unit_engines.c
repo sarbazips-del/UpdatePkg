@@ -1014,6 +1014,25 @@ int main(void)
                     CHK("onix chunkword decode: single half",
                         eng_kraken_onix_chunkword_decode(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 1 &&
                         memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    /* R26-28: product-level unpack wrapper. */
+                    CHK("onix unpack: bs1 via chunkword",
+                        eng_kraken_onix_unpack(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, 16, kerr, sizeof kerr) == 1 &&
+                        memcmp(bdst, "SEEDSEEDabEDcdED", 16) == 0);
+                    {
+                        size_t zi;
+                        int uok;
+                        memset(bdst, 0xAB, 100);
+                        uok = eng_kraken_onix_unpack(NULL, 0, 0, 100, bdst, 100, kerr, sizeof kerr);
+                        ballzero = (uok == 1);
+                        for (zi = 0; zi < 100; zi++) if (bdst[zi]) ballzero = 0;
+                        CHK("onix unpack: sparse zero-fill", ballzero);
+                    }
+                    CHK("onix unpack: dst_len 0 rejected by classifier",
+                        eng_kraken_onix_unpack(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 0, bdst, 0, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "a block of this length is not a Kraken block") == 0);
+                    CHK("onix unpack: small dst_cap rejected by wrapper",
+                        eng_kraken_onix_unpack(bs1, sizeof bs1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, 8, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: output buffer too small") == 0);
                     CHK("onix chunkword decode: odd-half propagates",
                         eng_kraken_onix_chunkword_decode(bs1, sizeof bs1 + 1, (2u << 19) | (uint32_t)sizeof bs1, 16, bdst, bscr, sizeof bscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: unexpected odd half") == 0);

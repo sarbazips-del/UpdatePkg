@@ -3260,3 +3260,43 @@ int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
                                        dst, dst_len, scratch, scratch_cap,
                                        err, errcap);
 }
+
+/* Product-level Onix block unpack (R26-28 wiring): the entry the
+ * rest of the program calls. Mirrors the reference engine
+ * boundary — the caller supplies the descriptor fields
+ * (chunk_span == src_len, chunkword, dst_len) exactly as
+ * game-side libSceAmpr volume code hands them to the embedded
+ * engine (R23-25: no descriptor writer exists in onix-hub.elf).
+ * Scratch window 0x38000 matches the ref half-decoder layout.
+ * PKG/volume metadata parsing stays the caller's job — this
+ * entry does not invent a container format. Wrapper-level
+ * errors (small dst_cap, null src, OOM) carry this layer's own
+ * strings; format errors pass through unchanged. */
+int eng_kraken_onix_unpack(const uint8_t *src, size_t src_len,
+                           uint32_t chunkword, size_t dst_len,
+                           uint8_t *dst, size_t dst_cap,
+                           char *err, size_t errcap)
+{
+    uint8_t *scratch;
+    int ok;
+    if (!dst || dst_cap < dst_len) {
+        if (err && errcap)
+            snprintf(err, errcap, "kraken: output buffer too small");
+        return 0;
+    }
+    if (!src && src_len) {
+        if (err && errcap)
+            snprintf(err, errcap, "kraken: null source");
+        return 0;
+    }
+    scratch = (uint8_t *)malloc(0x38000);
+    if (!scratch) {
+        if (err && errcap) snprintf(err, errcap, "out of memory");
+        return 0;
+    }
+    ok = eng_kraken_onix_chunkword_decode(src, src_len, chunkword, dst_len,
+                                          dst, scratch, 0x38000,
+                                          err, errcap);
+    free(scratch);
+    return ok;
+}
