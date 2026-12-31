@@ -968,9 +968,23 @@ int main(void)
                         eng_kraken_onix_halfdecode(hs_raw, sizeof hs_raw, hdst, 16, 0, 16, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
                         memcmp(hdst, "0123456789ABCDEF", 16) == 0);
                     memset(hdst, 0, sizeof hdst);
-                    CHK("onix halfdecode: excess0 entropy single array",
-                        eng_kraken_onix_halfdecode(hs_ent, sizeof hs_ent, hdst, 8, 0, 8, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
-                        memcmp(hdst, "AAAAAAAA", 8) == 0);
+                    /* R17: hs_ent has a trailing byte (span 9,
+                     * consumed 8): ref compares consumed vs
+                     * span_len (0x75fdf) -> rejects. (Pre-fix port
+                     * compared vs half_len and accepted.) */
+                    CHK("onix halfdecode: excess0 entropy trailing byte rejected",
+                        eng_kraken_onix_halfdecode(hs_ent, sizeof hs_ent, hdst, 8, 0, 8, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
+                        strcmp(kerr, "kraken: entropy half has the wrong length or trailing bytes") == 0);
+                    {
+                        /* R17: raw type0, span 11 != half 8,
+                         * consumed 11 == span -> accept. */
+                        static const uint8_t hs_rawx[] = {
+                            0x00,0x00,0x08,'1','2','3','4','5','6','7','8' };
+                        memset(hdst, 0, sizeof hdst);
+                        CHK("onix halfdecode: excess0 raw span>half accepted",
+                            eng_kraken_onix_halfdecode(hs_rawx, sizeof hs_rawx, hdst, 8, 0, 8, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 1 &&
+                            memcmp(hdst, "12345678", 8) == 0);
+                    }
                     CHK("onix halfdecode: excess0 wrong length",
                         eng_kraken_onix_halfdecode(hs_ent, sizeof hs_ent, hdst, 16, 0, 16, 0, 0, hscr, sizeof hscr, kerr, sizeof kerr) == 0 &&
                         strcmp(kerr, "kraken: entropy half has the wrong length or trailing bytes") == 0);

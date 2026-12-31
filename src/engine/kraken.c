@@ -2892,8 +2892,12 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
 
     if (!excess_mode) {
         /* ref 0x75f13 / 0x75f66: raw copy, or a single array whose
-         * consumed length must equal half_len (entropy decodes
-         * straight into dst; raw must have len == half_len). */
+         * consumed length must equal span_len (0x75fdf cmp desc+0x18
+         * vs rbp=span_len) and whose decoded/raw size must equal
+         * half_len (r14; 0x75ff6 type1 / 0x760ab type0). R17: the
+         * consumed bound was half_len here — a raw span>half half
+         * was wrongly rejected and a trailing-byte entropy half
+         * wrongly accepted. */
         onix_arr_t a;
         if (span_len == half_len) {
             memcpy(dst + dst_off, src, half_len);
@@ -2902,7 +2906,7 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
         if (!onix_half_array(src, 0, span_len, half_len,
                              dst + dst_off, half_len, &a, err, errcap))
             return 0;
-        if (a.consumed != half_len || a.len != half_len) {
+        if (a.consumed != span_len || a.len != half_len) {
             set_err(err, errcap,
                     "kraken: entropy half has the wrong length or trailing bytes");
             return 0;
