@@ -225,8 +225,10 @@ int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t err
  * selects delta literals (each byte added to the output byte
  * prev_offset back; prev_offset starts at 8 and tracks the last
  * match offset). excess_mode==0: span==half_len is a raw copy;
- * otherwise a single array (entropy decodes straight into dst and
- * consumed must equal half_len). scratch layout (excess mode):
+ * otherwise a single array (entropy decodes straight into dst;
+ * consumed must equal span_len and decoded size half_len — R17).
+ * Status (R19 audit): engine-level only; no caller in the
+ * unpack/install path yet. scratch layout (excess mode):
  * [0,0x20000) literals+commands, [0x20000,0x38000) offset codes +
  * lengths; the Huffman builder's work buffers are internal.
  * Divergences: the reference asserts (0x7b738/0x7b746) on dst
@@ -251,7 +253,11 @@ int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
  * dst_off=0x20000 when dst_len>0x20000 (excess=(flags>=0x10),
  * flagB=(flags>>3)&1); for single-half blocks chunk_span must
  * equal half_span, checked after half#1 ("kraken: unexpected odd
- * half"). scratch is forwarded to the half decoder. */
+ * half"). scratch is forwarded to the half decoder.
+ * Status (R19 audit): engine-level only — grep-verified zero
+ * callers outside kraken.c/tests; wiring needs the PKG
+ * descriptor filler (main-ELF AMPR volume code, untraced) to
+ * supply chunk_span/half_span/flags/dst_len per block. */
 int eng_kraken_onix_blockdecode(const uint8_t *src, size_t chunk_span,
                                 size_t half_span, size_t flags,
                                 uint8_t *dst, size_t dst_len,
@@ -293,7 +299,8 @@ uint64_t eng_ampr_path_hash(const char *path, int fold_backslash);
  * is 0x40000 when descriptor byte+0x13 bit4 is set, else the
  * descriptor dword at +0x0c — that selection stays the caller's).
  * This entry mirrors the derivation exactly and forwards to
- * eng_kraken_onix_blockdecode. */
+ * eng_kraken_onix_blockdecode. Status (R19): engine-level only,
+ * no product caller yet (see blockdecode note). */
 int eng_kraken_onix_chunkword_decode(const uint8_t *src, size_t chunk_span,
                                      uint32_t chunkword, size_t dst_len,
                                      uint8_t *dst,
