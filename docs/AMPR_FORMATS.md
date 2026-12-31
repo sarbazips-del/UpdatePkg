@@ -15,7 +15,9 @@ All multi-byte fields are little-endian. "outer" = the reference engine
 The AMPR family is the on-disk backbone of the reference's LZ4/ZSTD pack
 feature: an index of paths (`AMPRIDX3`) maps each file to a data volume
 (`AMPRDAT3` inside an `AMPRPAK4` pack, or `AMPRZDT1` for zstd), with a
-command ring (`AMPRCMD1`) driving the kernel page-remap runtime (mod-a).
+command ring (`AMPRCMD1`) driving the kernel page-remap runtime (mod-a),
+and a config header (`AMPRCFG1`, §7 — discovered in the latest round)
+completing the family at **six magics**.
 
 ---
 
@@ -60,6 +62,12 @@ checks @0x14241):
 
 The remaining fields are volume parameters (chunk counts/sizes) whose
 value ranges are context-dependent — not pinned, not validated.
+
+*Update (latest round, mod-b disassembly):* the header also carries a
+**u32 checksum at +0x74**, verified by mod-b's NAPS layer
+(`0x5e705`/`0x5e8cb`) as `crc32_hole(hdr, 0x80, 0x74)` — see §8 for the
+convention. mod-a's validator does not check it, which is why it is not
+in `eng_ampr_pak4_validate`; the field completes the 0x80-byte layout.
 
 ## 3. AMPRDAT3 — the pack data-file header (mod-a)
 
@@ -249,7 +257,88 @@ Implemented as `eng_ampr_path_hash(path, fold_backslash)`; the unit
 tests pin four independently computed vectors (including the
 dialect-difference pair `Data\File.bin`).
 
-## 7. What is deliberately NOT claimed here
+## 7. AMPRCFG1 — the sixth magic (mod-b, config header) — pinned layout
+
+Discovered in the latest round at mod-b `0x5f746`
+(`movabs $0x3147464352504d41` — LE bytes `41 4d 50 52 43 46 47 31` =
+**`AMPRCFG1`**). A 0x40-byte configuration header validated by the same
+NAPS/pack layer that opens `AMPRPAK4` volumes:
+
+| off | size | field | rule (site) |
+|---|---|---|---|
+| +0x00 | u64 | magic | `"AMPRCFG1"` (0x5f746) |
+| +0x08 | u32 | version | == 1 (0x5f75e) |
+| +0x0C | u32 | hdrsize | == 0x40 (0x5f76c) |
+| +0x10 | 16 B | identity | == 16 bytes at ctx+0x18, context-matched via `vpxor`+`vptest` (0x5f78d-0x5f7a7) |
+| +0x20 | u64 | param A | `(A \| B) & 0x3FFF == 0` (0x5f815-0x5f82f) |
+| +0x28 | u64 | param B | (same combined mask check) |
+| +0x30 | u32 | count | ∈ [1,16] (0x5f7f3-0x5f800) |
+| +0x34 | u32 | index | < count@+0x30 (0x5f806-0x5f80f) |
+| +0x38 | u32 | CRC | slot — see §8 (loaded at 0x5f724, zeroed inline at 0x5f72b) |
+| +0x3C | u32 | — | == 0 (0x5f77a) |
+
+The inline verification at `0x5f7bd-0x5f7ed` is the clearest expression
+of the family checksum convention in the whole module: load the u32 at
++0x38, **zero those 4 bytes in the header buffer**, run a byte-wise IEEE
+CRC-32 over all 0x40 bytes, compare. Not yet reconstructed as a validator
+(`eng_ampr_cfg1_validate` is offered to the shared lane — see
+[issue #17](https://github.com/sarbazips-del/UpdatePkg/issues/17)).
+
+## 8. The unified checksum convention & the two CRC helpers (mod-b)
+
+Two reusable CRC primitives live just below the Kraken decoder map:
+
+### 8.1 `crc32_hole(data, end, hole_off)` — mod-b `0x73dd0`
+
+zlib-style IEEE CRC-32 over `data[0..hole_off)` **++ 4 implicit zero
+bytes** `++ data[hole_off+4..end)` — i.e. a CRC over the range with a
+4-byte hole, the hole being exactly where the checksum itself is stored.
+Guards return the odd error codes `1` / `0x101` (callers test
+`test $1,%al`); on success the CRC is returned **in the HIGH 32 bits of
+rax** (callers extract it with `shr $0x20`).
+
+### 8.2 `crc32_scatter(iovec3)` — mod-b `0x73e70`
+
+CRC over up to three `{ptr,len}` segments read from a struct with stride
+0x10 per segment (`+0x00/+0x08`, `+0x10/+0x18`, `+0x20/+0x28` — an
+iovec-style scatter). Plain u32 return.
+
+### 8.3 The consumption sites (all first-person disassembly)
+
+| site | what is verified | rule |
+|---|---|---|
+| `0x75c56` | **the 0x40-byte block/NAPS span header** (the layer above the Kraken seed) | 16-byte identity at +0x18 byte-matched against the pack context (`0x75bd0-0x75c27`); +0x3C u32 == 0 (`0x75c27`); **stored u32@+0x38** == `crc32_hole(hdr, 0x40, 0x38)` |
+| `0x5e705`/`0x5e8cb` | the `AMPRPAK4` 0x80-byte header | magic + +0x78==0, then **stored u32@+0x74** == `crc32_hole(hdr, 0x80, 0x74)` |
+| `0x5e19d` | a 0x70-byte pack record + two u64 fields | `crc32_scatter({ptr,0x70},{ptr,8},{ptr,8})` == stored u32 |
+| `0x5f7c4` | the `AMPRCFG1` 0x40-byte header | inline: slot@+0x38 zeroed, CRC over all 0x40 bytes, compare |
+
+**Unified rule:** every 0x40-byte header (block span, CFG1) carries its
+checksum at **end−8 (+0x38)** and satisfies
+`crc32_ieee(header with the slot zeroed) == stored`; `AMPRPAK4` (0x80
+bytes) is the same with the slot at **+0x74**. `AMPRZDT1` remains the
+documented exception (slot at +0x3C, coverage `[0..0x30) ++ [0x34..0x3C)`,
+see §5.1 and its fixture caveat). This resolves the Arena session's
+open checksum-integration question for the half-decode lane — recorded
+in [issue #17](https://github.com/sarbazips-del/UpdatePkg/issues/17).
+
+## 9. The trap stubs `0x7b738`–`0x7b768` (mod-b) — not validators
+
+The addresses `0x7b738`/`0x7b740`/`0x7b746`/`0x7b750`/`0x7b760` are
+**cold trap stubs**: each is `push %rax; call 0x7b768`, and `0x7b768` is
+`push %rax; ud2; ud2` surrounded by `int3` padding — the classic
+compiler-generated `__builtin_trap`/unreachable partition. They have
+**309 call sites module-wide** (38 inside the Kraken decoder region
+`0x75d00-0x7b350`), all on "impossible" branches.
+
+The load-bearing example for the decoder: the bit-reader cursor helper
+`0x78050` traps (via `0x7b738`) when `cur > limit` (`0x7808c`) or when
+`cur > end || end > cap` (`0x78096`) — i.e. **the reference crashes with
+SIGILL on a bit-reader over-read**; it neither zero-fills nor returns an
+error. The reconstruction's zero-fill divergence on this path is
+therefore the correct safe choice (confirmed and kept — see the Arena
+session's scanner notes).
+
+## 10. What is deliberately NOT claimed here
 
 * The semantics of the index record's `A`/`B` u64 fields (file offset /
   size / asset id — not yet pinned; the entry-add caller at 0xfb700
@@ -257,18 +346,23 @@ dialect-difference pair `Data\File.bin`).
 * The AMPRZDT1 CRC convention is a *derived candidate* (§5.1) until a
   real volume fixture exists.
 * The AMPRCMD1 command payload layout (0x48 bytes per record).
+* The semantics of `AMPRCFG1`'s param A/B (+0x20/+0x28 — the
+  `|0x3FFF` mask check is pinned, the field meanings are not), and what
+  its count/index (+0x30/+0x34) index into.
 * The runtime kernel page-remap flow (mod-a's APR command submission) —
   identified at the API level in EMBEDDED_MODULES.md §4, only verifiable
   on console hardware.
 
-## 8. Reproduction
+## 11. Reproduction
 
 ```bash
 python3 tools/extract_embedded.py <onix-hub.elf> work/embedded   # mod-a/mod-b
 make unit                              # 116 asserts (40 AMPR-format + 9 install-path, tests/unit_engines.c)
-# reference sites (objdump -d on the extracted .img files):
+# reference sites (objdump -D -b binary -m i386:x86-64 on the extracted .img files):
 #   mod-a:  0x1f8c (cmd1) 0x14241 (pak4) 0x2a28f (dat3) 0x9835 (idx3 writer)
 #           0x5da7 (idx3 reader) 0x3191 (cmd1 record writer)
-#   mod-b:  0x7b350 (zdt1)
+#   mod-b:  0x7b350 (zdt1)  0x73dd0 (crc32_hole)  0x73e70 (crc32_scatter)
+#           0x75c56 (block-span checksum) 0x5e705/0x5e8cb (pak4 checksum)
+#           0x5e19d (scatter site) 0x5f746 (cfg1) 0x7b738-0x7b768 (trap stubs)
 #   outer:  0xfb860 (idx3 writer) 0xfca60 (slots+FNV) 0x1186a7 (idx3 reader)
 ```
