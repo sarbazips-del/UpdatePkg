@@ -320,6 +320,10 @@ int main(void)
                 CHK("onix arrayhdr: b0=5 -> bad array size",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
                     strcmp(kerr, "kraken: bad array size") == 0);
+                arr[0] = 0x05;
+                CHK("onix arrayhdr: type0 avail=2 b0=5 -> truncated (precedence)",
+                    eng_kraken_onix_arrayhdr(arr, 2, 0, 0x20000, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&
+                    strcmp(kerr, "kraken: truncated array") == 0);
                 arr[0] = 0x00; arr[1] = 0x00; arr[2] = 0x10;
                 CHK("onix arrayhdr: type0 size>half rejected",
                     eng_kraken_onix_arrayhdr(arr, 32, 0, 0x8, &used, &sz, &ent, kerr, sizeof kerr) == 0 &&

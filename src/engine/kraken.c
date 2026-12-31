@@ -2106,13 +2106,16 @@ int eng_kraken_onix_blockhdr(const uint8_t *span, size_t span_len, int has_seed,
  *   type = (b0 >> 4) & 7, bit7 = b0 & 0x80
  *
  *   avail < 2                            -> "kraken: truncated array"
+ *                                           (ref 0x77d41, string 0xa05d0, len 0x17)
  *   type not in {0, 2}                   -> "kraken: unsupported array type"
+ *                                           (ref 0x77e78, string 0xa0632, len 0x1e)
  *
  *   TYPE 0 — raw byte array (stored verbatim):
  *     bit7 set:   2-byte form, size = ((b0 & 0xF) << 8) | b1, consumed 2
  *     b0 < 4:     3-byte form, size = (b0 << 16) | (b1 << 8) | b2, consumed 3
  *     otherwise (b0 in 4..0xF, bit7 clear)
  *                                        -> "kraken: bad array size"
+ *                                           (ref 0x77f60, string 0xa05ba, len 0x16)
  *     size > half_len, or raw bytes overrun the span
  *                                        -> "kraken: array overruns its chunk"
  *                                           (ref 0x77f41, string at 0x9cd00)
@@ -2161,16 +2164,19 @@ int eng_kraken_onix_arrayhdr(const uint8_t *span, size_t span_len, size_t pos,
         if (b0 & 0x80u) {
             size = (size_t)((b0 & 0xFu) << 8) | p[1];
             hdr = 2;
-        } else if (b0 < 4) {
+        } else {
+            /* ref order (0x77e24..0x77e4a): the 3-byte-form truncated
+             * test fires BEFORE the b0>=4 bad-size band test. */
             if (avail < 3) {
                 set_err(err, errcap, "kraken: truncated array");
                 return 0;
             }
+            if (b0 >= 4) {
+                set_err(err, errcap, "kraken: bad array size");
+                return 0;
+            }
             size = ((size_t)b0 << 16) | ((size_t)p[1] << 8) | p[2];
             hdr = 3;
-        } else {
-            set_err(err, errcap, "kraken: bad array size");
-            return 0;
         }
         if (size > half_len || size > avail - hdr) {
             set_err(err, errcap, "kraken: array overruns its chunk");
