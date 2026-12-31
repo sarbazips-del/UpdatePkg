@@ -177,7 +177,8 @@ typedef struct {
 /* Onix Kraken — length stream (mod-b ref 0x780b0), one length per
  * call: byte b<0xFF -> b+3+base; b==0xFF escapes to an
  * Exp-Golomb-style read on alternating embedded readers (selected
- * by escape-call parity): z leading zeros (z>=13 -> "kraken: bad
+ * by the old escape-counter parity: even -> rd[0], odd -> rd[1]):
+ * z leading zeros (z>=13 -> "kraken: bad
  * length code"), value = (1<<(z+6))+info(z+6 bits)+0xC2+base.
  * pos past the array -> "kraken: length missing". Callers pass
  * base 0 (literal lengths) or 14 (match lengths). */
@@ -211,5 +212,33 @@ typedef struct {
     uint8_t finished;  /* ctx+0x1b9 */
 } eng_kraken_onix_offctx;
 int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t errcap);
+
+/* Onix Kraken — half decoder (mod-b ref 0x75ed0): decodes one half
+ * (<=128KiB) of a block into dst[dst_off .. dst_off+half_len).
+ * dst_end is the absolute end offset (bounds checks compare
+ * against it). excess_mode!=0: 8-byte seed on the first half
+ * (dst_off==0), 1/2-byte excess header, then four arrays —
+ * literals, commands, offset codes, lengths — bounded by
+ * span_len-excess (the excess bitstream trailer is consumed from
+ * both ends by the length-stream escape readers; offset-stream
+ * readers partition the gap after the last array header). flagB
+ * selects delta literals (each byte added to the output byte
+ * prev_offset back; prev_offset starts at 8 and tracks the last
+ * match offset). excess_mode==0: span==half_len is a raw copy;
+ * otherwise a single array (entropy decodes straight into dst and
+ * consumed must equal half_len). scratch layout (excess mode):
+ * [0,0x20000) literals+commands, [0x20000,0x38000) offset codes +
+ * lengths; the Huffman builder's work buffers are internal.
+ * Divergences: the reference asserts (0x7b738/0x7b746) on dst
+ * overrun / resolve bounds in the excess_mode==0 path; the port
+ * returns "kraken: half overruns the block" instead. Delta reads
+ * before the half start yield 0 (the reference reads the previous
+ * half's tail when dst_off>0 — matched via the signed index when
+ * the caller's buffer covers it, 0 only below byte 0). */
+int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
+                               uint8_t *dst, size_t dst_end, size_t dst_off,
+                               size_t half_len, int excess_mode, int flagB,
+                               uint8_t *scratch, size_t scratch_cap,
+                               char *err, size_t errcap);
 
 #endif

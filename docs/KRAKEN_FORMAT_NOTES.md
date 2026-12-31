@@ -1271,3 +1271,93 @@ half-decode integration).
   half-decode integration (the 0x75ed0 main loop), the seed/excess
   wiring around it, and on-console runtime testing.
 
+---
+
+## Update 18 — full Onix half-decoder (ref 0x75ed0) + lenstream parity fix
+
+The half-decoder is now fully reconstructed and implemented as
+`eng_kraken_onix_halfdecode`, completing the Onix entropy layer
+piecewise (classifier + builder/split + lenstream + offstream +
+half-decode). Also decoded this round: the array-resolve helper
+0x78050 and the classifier's return convention.
+
+**Classifier convention (0x75d00, re-read):** returns an
+(errstr, errlen) pair — (0, dst_len) on success. Half#1:
+excess_mode=(flags&2)>>1, flagB=flags&1, dst_off=0. Half#2
+(dst_len>0x20000): excess_mode=(flags>=0x10), flagB=(flags>>3)&1,
+dst_off=0x20000, span=chunk_span-half_span. This also explains the
+arrayhdr desc0==2 case: an error descriptor carrying its own
+(errstr, errlen) in desc[8]/desc[0x10], propagated verbatim.
+
+**Resolve helper 0x78050:** descriptor {type@0, a@8, b@0x10,
+consumed@0x18}; type1 (entropy) -> (scratch_ptr, a); else ->
+(src+a, b-a) with assert guards. The port folds parse+resolve into
+one internal step (`onix_half_array`): type0 -> ptr into src;
+type2 -> Huffman-decoded into the caller's dst region.
+
+**Excess-mode framing:** dst_off==0 copies an 8-byte seed first
+(span>=8 && half>=8 else "truncated seed"); span >= pos+13 else
+"chunk too short"; H0>=0xC0 -> "expected the excess framing";
+excess=H0&0x3F (+src[pos+1]<<5 when >0x1F); excess>span-pos ->
+"excess overruns the chunk". Arrays are bounded by
+limit=span_len-excess; the excess trailer is consumed from both
+ends by the lenstream escape readers. After slot1 a toggle byte
+is peeked: 0x80 selects offstream variant B and is skipped.
+
+**Array slots and caps** (arg6 cap / scratch region):
+literals (half_len / [0,0x20000)), commands (half_len, sequential
+after literals), offset codes (arr1_len / [0x20000,0x38000)),
+lengths (half_len>>2, sequential after offset codes). Post-slot1
+pos>=limit -> "truncated offsets".
+
+**Main loop:** command byte from the commands array: bits0-1 =
+literal length (3 -> arr3 byte+3, 0xFF -> lenstream base 0);
+bits2-5 = match length-2 (0xF -> arr3 byte+0x11, 0xFF ->
+lenstream base 14); bits6-7 = offset mode. Offset selection
+collapses (traced exactly): modes 0/1 use the saved A/B offsets —
+invariantly 8, since B snapshots A each iteration and A only
+updates to B — modes 2/3 use ring[counter&63], only mode 3
+advances the counter. Refill when counter==threshold (ctx+0x120).
+Bounds: offset<8 or >dstpos or match overrunning the half ->
+"offset missing" iff mode==3 and the offset stream is finished,
+else "match out of bounds". flagB!=0 selects delta literals
+(byte += dst byte last_off back; last_off starts at 8, tracks the
+last chosen match offset; signed-index reads match the reference
+including previous-half tails). Loop ends when the command cursor
+reaches the array end; trailing literals must exactly fill the
+half ("trailing literals do not fill the half"), then: finished
+-> lenpos must equal arr3 len; else ring counter must equal the
+offset-code count and lenpos the arr3 len ("unused offsets or
+lengths"); finally the offset-stream readers must meet over
+[hdr_end, limit] and the excess readers over [limit, span_len]
+("offset streams do not meet" / "excess streams do not meet") —
+checked in that order.
+
+**excess_mode==0:** span==half_len -> raw memcpy; else a single
+array with consumed==half_len required (raw: len==half_len then
+memcpy; entropy: decoded straight into dst, len==half_len, else
+"entropy half has the wrong length or trailing bytes").
+
+**Correction (affects Update 17):** the lenstream escape-reader
+selection takes the OLD counter parity — even -> rd[0] (forward),
+odd -> rd[1] (backward) — the port had it inverted (increment
+first). Fixed in code and tests; ref return convention also
+pinned: lenstream returns 0/1 with status mirrored in out+0 and
+(errstr, errlen) in out+8/+0x10 on error (the port's 1/0 success
+convention is internal). Half-decoder dst-overrun asserts in the
+excess_mode==0 path (0x7b738) are ported as
+"kraken: half overruns the block" (recorded divergence).
+
+### Verification summary
+
+- Corpus 12/12 byte-exact (official path untouched).
+- UNIT 149 PASS (+26 halfdecode vectors: plain/delta/trailing,
+  arr3 plain lengths, ring+toggle, seedless second half, 0xFF
+  escape length 258 end-to-end, every framing/array/meet
+  diagnostic, excess0 raw+entropy); SMOKE 247 PASS; PS5 zig cc
+  OK; 20k-case ASan/UBSan fuzz over halfdecode clean.
+- Entropy-layer coverage: 85% -> 95%. Remaining: wiring
+  classifier+halfdecode into a full Onix block entry point and
+  the on-console runtime test; checksum certainty stays 97%
+  (consumption site still untraced). Overall Kraken ~88%.
+

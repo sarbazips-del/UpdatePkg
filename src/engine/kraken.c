@@ -2596,8 +2596,11 @@ static unsigned onix_br_z(const eng_kraken_onix_br *br)
 
 /* Length stream (ref 0x780b0): one length per call. See the
  * declaration comment in engine.h for the grammar. The escape
- * reader alternates by escape-call parity (counter incremented
- * only on 0xFF bytes): odd escapes use rd[1], even rd[0]. */
+ * reader alternates by the OLD escape counter value (the counter
+ * is incremented only on 0xFF bytes, after selection): counter
+ * even -> rd[0] (forward), odd -> rd[1] (backward). (Ref returns
+ * 0 on success / 1 on error with status mirrored in out+0; the
+ * port convention here is the inverse — 1 on success.) */
 int eng_kraken_onix_lenstream(eng_kraken_onix_lenctx *ctx, size_t pos, size_t base,
                               size_t *out_len, size_t *out_pos, char *err, size_t errcap)
 {
@@ -2621,8 +2624,8 @@ int eng_kraken_onix_lenstream(eng_kraken_onix_lenctx *ctx, size_t pos, size_t ba
         if (out_pos) *out_pos = pos + 1;
         return 1;
     }
+    rd = &ctx->rd[ctx->escapes & 1];
     ctx->escapes++;
-    rd = &ctx->rd[(ctx->escapes & 1) ? 1 : 0];
     z = onix_br_z(rd);
     if (z >= 13) {
         set_err(err, errcap, "kraken: bad length code");
@@ -2686,5 +2689,392 @@ int eng_kraken_onix_offstream(eng_kraken_onix_offctx *ctx, char *err, size_t err
     ctx->done += batch;
     ctx->scratch = 0;
     ctx->last_batch = batch;
+    return 1;
+}
+
+/* ---- Onix half decoder (ref 0x75ed0) ---- */
+
+typedef struct {
+    const uint8_t *ptr;
+    size_t len;
+    size_t consumed;
+    int is_entropy;
+} onix_arr_t;
+
+/* One array of the excess-mode framing, mirroring refs 0x77d30
+ * (parse) + 0x78050 (resolve) observable behavior: type0 raw ->
+ * ptr into src; type2 -> Huffman-decoded into dst by the builder
+ * (dst_cap bounds the decoded size). cap is ref arg6 (r9), which
+ * bounds both raw size and decoded size. */
+static int onix_half_array(const uint8_t *src, size_t pos, size_t limit,
+                           size_t cap, uint8_t *dst, size_t dst_cap,
+                           onix_arr_t *out, char *err, size_t errcap)
+{
+    unsigned b0, type;
+    size_t avail;
+
+    if (pos > limit || limit - pos < 2) {
+        set_err(err, errcap, "kraken: truncated array");
+        return 0;
+    }
+    avail = limit - pos;
+    b0 = src[pos];
+    type = (b0 >> 4) & 7;
+    if (type == 0) {
+        size_t size, hdr;
+        if (b0 & 0x80) {
+            size = ((b0 & 0xF) << 8) | src[pos + 1];
+            hdr = 2;
+        } else {
+            if (avail < 3) {
+                set_err(err, errcap, "kraken: truncated array");
+                return 0;
+            }
+            if (b0 >= 4) {
+                set_err(err, errcap, "kraken: bad array size");
+                return 0;
+            }
+            size = ((size_t)b0 << 16) | ((size_t)src[pos + 1] << 8) |
+                   src[pos + 2];
+            hdr = 3;
+        }
+        if (size > cap || size > avail - hdr) {
+            set_err(err, errcap, "kraken: array overruns its chunk");
+            return 0;
+        }
+        out->ptr = src + pos + hdr;
+        out->len = size;
+        out->consumed = hdr + size;
+        out->is_entropy = 0;
+        return 1;
+    }
+    if (type != 2) {
+        set_err(err, errcap, "kraken: unsupported array type");
+        return 0;
+    }
+    {
+        size_t table_len, decoded, hdr, v_hi;
+        if (!(b0 & 0x80)) {
+            uint32_t w;
+            if (avail < 5) {
+                set_err(err, errcap, "kraken: truncated array");
+                return 0;
+            }
+            w = ((uint32_t)src[pos + 1] << 24) | ((uint32_t)src[pos + 2] << 16) |
+                ((uint32_t)src[pos + 3] << 8) | (uint32_t)src[pos + 4];
+            table_len = w & 0x3FFFFu;
+            v_hi = (((size_t)b0 << 14) | (w >> 18)) & 0x3FFFFu;
+            hdr = 5;
+        } else {
+            size_t q, pv;
+            if (avail < 3) {
+                set_err(err, errcap, "kraken: truncated array");
+                return 0;
+            }
+            q = (((size_t)src[pos + 1] & 3) << 8) | src[pos + 2];
+            pv = q + (((size_t)(b0 & 0xF) << 6) | (src[pos + 1] >> 2));
+            table_len = q;
+            v_hi = pv;
+            hdr = 3;
+        }
+        decoded = v_hi + 1;
+        if (table_len > v_hi || v_hi >= cap || table_len > avail - hdr) {
+            set_err(err, errcap, "kraken: bad Huffman array size");
+            return 0;
+        }
+        if (v_hi >= dst_cap) {
+            set_err(err, errcap, "kraken: array larger than a valid half allows");
+            return 0;
+        }
+        if (!eng_kraken_onix_huffbuild(src + pos + hdr, table_len, decoded,
+                                       dst, err, errcap))
+            return 0;
+        out->ptr = dst;
+        out->len = decoded;
+        out->consumed = hdr + table_len;
+        out->is_entropy = 1;
+        return 1;
+    }
+}
+
+static uint8_t onix_delta_byte(const uint8_t *dst, size_t dst_off,
+                               size_t pos, size_t back)
+{
+    long idx = (long)dst_off + (long)pos - (long)back;
+    return idx >= 0 ? dst[idx] : 0;
+}
+
+int eng_kraken_onix_halfdecode(const uint8_t *src, size_t span_len,
+                               uint8_t *dst, size_t dst_end, size_t dst_off,
+                               size_t half_len, int excess_mode, int flagB,
+                               uint8_t *scratch, size_t scratch_cap,
+                               char *err, size_t errcap)
+{
+    size_t pos = 0, limit = span_len, excess = 0;
+    onix_arr_t arr[4];
+    size_t used01 = 0, used23 = 0, hdr_end;
+    eng_kraken_onix_lenctx lc;
+    eng_kraken_onix_offctx oc;
+    size_t litpos = 0, cmdpos = 0, lenpos = 0, dstpos = 0;
+    size_t ringctr = 0, threshold = 0;
+    size_t offA = 8, offC = 8, last_off = 8;
+    int off_variant = 0;
+    size_t i;
+
+    if (!src || !dst) {
+        set_err(err, errcap, "kraken: chunk too short");
+        return 0;
+    }
+    if (dst_off > dst_end || half_len > dst_end - dst_off) {
+        set_err(err, errcap, "kraken: half overruns the block");
+        return 0;
+    }
+
+    if (!excess_mode) {
+        /* ref 0x75f13 / 0x75f66: raw copy, or a single array whose
+         * consumed length must equal half_len (entropy decodes
+         * straight into dst; raw must have len == half_len). */
+        onix_arr_t a;
+        if (span_len == half_len) {
+            memcpy(dst + dst_off, src, half_len);
+            return 1;
+        }
+        if (!onix_half_array(src, 0, span_len, half_len,
+                             dst + dst_off, half_len, &a, err, errcap))
+            return 0;
+        if (a.consumed != half_len || a.len != half_len) {
+            set_err(err, errcap,
+                    "kraken: entropy half has the wrong length or trailing bytes");
+            return 0;
+        }
+        if (!a.is_entropy)
+            memcpy(dst + dst_off, a.ptr, half_len);
+        return 1;
+    }
+
+    /* excess framing (ref 0x75f3d / 0x76004 / 0x76046) */
+    if (dst_off == 0) {
+        if (span_len < 8 || half_len < 8) {
+            set_err(err, errcap, "kraken: truncated seed");
+            return 0;
+        }
+        memcpy(dst, src, 8);
+        dstpos = 8;
+        pos = 8;
+    }
+    if (span_len < pos + 13) {
+        set_err(err, errcap, "kraken: chunk too short");
+        return 0;
+    }
+    {
+        unsigned h0 = src[pos];
+        if (h0 >= 0xC0) {
+            set_err(err, errcap, "kraken: expected the excess framing");
+            return 0;
+        }
+        excess = h0 & 0x3F;
+        pos++;
+        if (excess > 0x1F) {
+            excess += (size_t)src[pos] << 5;
+            pos++;
+        }
+    }
+    if (excess > span_len - pos) {
+        set_err(err, errcap, "kraken: excess overruns the chunk");
+        return 0;
+    }
+    limit = span_len - excess;
+    if (!scratch || scratch_cap < 0x38000) {
+        set_err(err, errcap, "kraken: chunk too short");
+        return 0;
+    }
+
+    /* slot 0: literals */
+    if (!onix_half_array(src, pos, limit, half_len,
+                         scratch, 0x20000, &arr[0], err, errcap))
+        return 0;
+    pos += arr[0].consumed;
+    used01 = arr[0].is_entropy ? arr[0].len : 0;
+    /* slot 1: commands */
+    if (!onix_half_array(src, pos, limit, half_len,
+                         scratch + used01, 0x20000 - used01, &arr[1],
+                         err, errcap))
+        return 0;
+    pos += arr[1].consumed;
+    if (pos >= limit) {
+        set_err(err, errcap, "kraken: truncated offsets");
+        return 0;
+    }
+    /* toggle byte: 0x80 selects offstream variant B and is skipped */
+    if (src[pos] == 0x80) {
+        off_variant = 1;
+        pos++;
+    }
+    /* slot 2: offset codes (cap = command count) */
+    if (!onix_half_array(src, pos, limit, arr[1].len,
+                         scratch + 0x20000, 0x18000, &arr[2], err, errcap))
+        return 0;
+    pos += arr[2].consumed;
+    used23 = arr[2].is_entropy ? arr[2].len : 0;
+    /* slot 3: lengths (cap = half_len/4) */
+    if (!onix_half_array(src, pos, limit, half_len >> 2,
+                         scratch + 0x20000 + used23, 0x18000 - used23,
+                         &arr[3], err, errcap))
+        return 0;
+    pos += arr[3].consumed;
+    hdr_end = pos;
+
+    memset(&lc, 0, sizeof lc);
+    lc.src = arr[3].ptr;
+    lc.len = arr[3].len;
+    lc.rd[0].src = src; lc.rd[0].len = span_len;
+    lc.rd[0].start = limit; lc.rd[0].dir = 0;
+    lc.rd[1].src = src; lc.rd[1].len = span_len;
+    lc.rd[1].start = span_len; lc.rd[1].dir = 1;
+
+    memset(&oc, 0, sizeof oc);
+    oc.codebuf = arr[2].ptr;
+    oc.total = arr[2].len;
+    oc.dir = (uint8_t)off_variant;
+    oc.rd[0].src = src; oc.rd[0].len = span_len;
+    oc.rd[0].start = hdr_end; oc.rd[0].dir = 0;
+    oc.rd[1].src = src; oc.rd[1].len = span_len;
+    oc.rd[1].start = limit; oc.rd[1].dir = 1;
+
+    if (arr[1].len > 0) {
+        for (;;) {
+            unsigned cmd, mode;
+            size_t litlen, mlen, off, offB;
+
+            offB = offA;
+            if (lenpos < arr[3].len)
+                litlen = (size_t)arr[3].ptr[lenpos] + 3;
+            else
+                litlen = 0x102;
+            cmd = arr[1].ptr[cmdpos];
+            if ((cmd & 3) == 3) {
+                lenpos++;
+                if (litlen == 0x102) {
+                    size_t v;
+                    lenpos--;
+                    if (!eng_kraken_onix_lenstream(&lc, lenpos, 0, &v,
+                                                   &lenpos, err, errcap))
+                        return 0;
+                    litlen = v;
+                }
+            } else {
+                litlen = cmd & 3;
+            }
+            if (litlen > arr[0].len - litpos ||
+                litlen > half_len - dstpos) {
+                set_err(err, errcap, "kraken: literal run overruns");
+                return 0;
+            }
+            for (i = 0; i < litlen; i++) {
+                uint8_t v = arr[0].ptr[litpos + i];
+                if (flagB)
+                    v = (uint8_t)(v + onix_delta_byte(dst, dst_off,
+                                                      dstpos + i, last_off));
+                dst[dst_off + dstpos + i] = v;
+            }
+            litpos += litlen;
+            dstpos += litlen;
+
+            if (ringctr == threshold) {
+                if (!eng_kraken_onix_offstream(&oc, err, errcap))
+                    return 0;
+                threshold = oc.done;
+            }
+            mode = cmd >> 6;
+            /* offset select (ref 0x76872 block): modes 0/1 use the
+             * saved A/B offsets (8 in every reachable flow), modes
+             * 2/3 use the ring; only mode 3 advances the counter. */
+            if (mode == 0) {
+                off = offA;
+                offA = offB;
+            } else if (mode == 1) {
+                off = offB;
+            } else {
+                off = oc.offsets[ringctr & 63];
+                offC = offB;
+            }
+            (void)offC;
+
+            mlen = (cmd >> 2) & 0xF;
+            if (mlen == 0xF) {
+                size_t peek;
+                if (lenpos < arr[3].len)
+                    peek = (size_t)arr[3].ptr[lenpos] + 0x11;
+                else
+                    peek = 0x110;
+                lenpos++;
+                if (peek == 0x110) {
+                    size_t v;
+                    lenpos--;
+                    if (!eng_kraken_onix_lenstream(&lc, lenpos, 14, &v,
+                                                   &lenpos, err, errcap))
+                        return 0;
+                    mlen = v;
+                } else {
+                    mlen = peek;
+                }
+            } else {
+                mlen += 2;
+            }
+            if (off < 8 || off > dstpos || mlen > half_len - dstpos) {
+                if (mode == 3 && oc.finished)
+                    set_err(err, errcap, "kraken: offset missing");
+                else
+                    set_err(err, errcap, "kraken: match out of bounds");
+                return 0;
+            }
+            last_off = off;
+            for (i = 0; i < mlen; i++)
+                dst[dst_off + dstpos + i] = dst[dst_off + dstpos + i - off];
+            dstpos += mlen;
+
+            cmdpos++;
+            if (mode == 3)
+                ringctr++;
+            if (cmdpos == arr[1].len)
+                break;
+        }
+    }
+
+    /* trailing literals must exactly fill the half */
+    if (arr[0].len - litpos != half_len - dstpos) {
+        set_err(err, errcap, "kraken: trailing literals do not fill the half");
+        return 0;
+    }
+    for (i = 0; i < arr[0].len - litpos; i++) {
+        uint8_t v = arr[0].ptr[litpos + i];
+        if (flagB)
+            v = (uint8_t)(v + onix_delta_byte(dst, dst_off,
+                                              dstpos + i, last_off));
+        dst[dst_off + dstpos + i] = v;
+    }
+    dstpos += arr[0].len - litpos;
+
+    if (oc.finished) {
+        if (lenpos != arr[3].len) {
+            set_err(err, errcap, "kraken: unused offsets or lengths");
+            return 0;
+        }
+    } else {
+        if (ringctr != arr[2].len || lenpos != arr[3].len) {
+            set_err(err, errcap, "kraken: unused offsets or lengths");
+            return 0;
+        }
+    }
+    if (hdr_end + (oc.rd[0].bits + 7) / 8 !=
+        limit - (oc.rd[1].bits + 7) / 8) {
+        set_err(err, errcap, "kraken: offset streams do not meet");
+        return 0;
+    }
+    if (limit + (lc.rd[0].bits + 7) / 8 !=
+        span_len - (lc.rd[1].bits + 7) / 8) {
+        set_err(err, errcap, "kraken: excess streams do not meet");
+        return 0;
+    }
     return 1;
 }
