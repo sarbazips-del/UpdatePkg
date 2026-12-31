@@ -362,6 +362,16 @@ int main(void)
             CHK("debug long line truncated safely, next line intact", longok);
             free(lb);
         }
+        {
+            /* حذف خارجی فایل لاگ وسط اجرا: خط بعدی باید فایل را بازسازی کند */
+            char rb5[8192] = "";
+            unlink(onix_debug_log_path());
+            onix_debug_error("recreate", "back again after unlink");
+            FILE *f4 = fopen(onix_debug_log_path(), "r");
+            if (f4) { size_t r = fread(rb5, 1, sizeof(rb5) - 1, f4); rb5[r] = 0; fclose(f4); }
+            CHK("debug log recreated after external unlink",
+                strstr(rb5, "back again after unlink") != NULL);
+        }
         CHK("debug dropped-lines counter = 0 on healthy disk",
             onix_debug_dropped_count() == 0);
         onix_debug_set_max_bytes(512 * 1024);

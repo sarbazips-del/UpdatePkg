@@ -112,6 +112,17 @@ static void dbg_write_locked(const char *level, const char *tag, const char *msg
     if (!g_dbg_inited) return;
     dbg_open_locked();
     if (!g_dbg_fp) { g_dbg_dropped++; return; }
+    {
+        /* audit دور۵: اگر فایل لاگ بیرون از برنامه حذف شده باشد، fp روی inode
+         * بی‌نام می‌نویسد و خطوط برای همیشه گم می‌شوند — تشخیص و بازگشایی. */
+        struct stat fst;
+        if (fstat(fileno(g_dbg_fp), &fst) == 0 && fst.st_nlink == 0) {
+            fclose(g_dbg_fp);
+            g_dbg_fp = NULL;
+            dbg_open_locked();
+            if (!g_dbg_fp) { g_dbg_dropped++; return; }
+        }
+    }
     dbg_rotate_locked();
     if (!g_dbg_fp) { g_dbg_dropped++; return; }
     dbg_stamp(ts, sizeof(ts));

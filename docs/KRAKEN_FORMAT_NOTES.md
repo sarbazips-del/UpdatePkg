@@ -1708,3 +1708,14 @@ reference disassembly → minimal fix (or exactness proof) → pin test
   error; localtime_r failure falls back to manual UTC;
   file-size probes require regular files.
   UNIT 265 -> 266, SMOKE 252 -> 253 (CLI --debug-report check).
+## Update 30 — debug system round 5 (2026-12-31)
+
+- Real bug found by live fault injection: externally deleting
+  onix-debug.txt mid-run sent all later lines to an unlinked
+  inode (silently lost; /api/debug/log empty). Fix: st_nlink
+  check before each write; reopen recreates the file. Verified
+  live (file recreated with the next error line) + unit pin.
+- Documented residuals: two processes on one data dir can race
+  rotation/report; tiny rotation caps keep only the last chunk;
+  per-line fflush but no fsync (by design for a diagnostic log).
+  UNIT 266 -> 267.
