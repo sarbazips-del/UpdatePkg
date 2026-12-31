@@ -12,6 +12,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <unistd.h>
+#include <pthread.h>
 
 static int PASS, FAIL;
 #define CHK(name, cond) do { \
@@ -25,6 +27,8 @@ static void tohex(const uint8_t *p, size_t n, char *out)
     for (size_t i = 0; i < n; i++) { out[i*2] = h[p[i] >> 4]; out[i*2+1] = h[p[i] & 15]; }
     out[n*2] = 0;
 }
+
+static void *dbg_rep_thread(void *arg) { (void)arg; onix_debug_write_report(NULL); return NULL; }
 
 static int file_eq(const char *a, const char *b)
 {
@@ -257,6 +261,42 @@ int main(void)
             CHK("debug log rotated (.1 backup)", f != NULL);
             if (f) fclose(f);
             CHK("debug tail read", tn > 100 && strstr(tb, "[rot]") != NULL);
+        }
+        CHK("debug log path uses env data dir",
+            strstr(onix_debug_log_path(), "/tmp/ut-debugdir") != NULL);
+        CHK("debug report onto log path rejected",
+            onix_debug_write_report(onix_debug_log_path()) == -1);
+        {
+            /* probe نباید symlink کاشته‌شده در مسیر probe را دنبال کند */
+            char pl[1300], victim[64] = "", rb3[65536] = "";
+            const char *vpath = "/tmp/ut-debugdir/victim.txt";
+            snprintf(pl, sizeof(pl), "/tmp/ut-debugdir/.debug_probe_%ld_0", (long)getpid());
+            system("printf 'VICTIM-DATA' > /tmp/ut-debugdir/victim.txt");
+            unlink(pl);
+            int sr = symlink(vpath, pl);
+            int rn2 = onix_debug_write_report(NULL);
+            FILE *vf = fopen(vpath, "r");
+            if (vf) { size_t r = fread(victim, 1, sizeof(victim) - 1, vf); victim[r] = 0; fclose(vf); }
+            FILE *f2 = fopen(onix_debug_report_path(), "r");
+            if (f2) { size_t r = fread(rb3, 1, sizeof(rb3) - 1, f2); rb3[r] = 0; fclose(f2); }
+            CHK("debug probe never follows planted symlink",
+                sr == 0 && rn2 > 1000 && !strcmp(victim, "VICTIM-DATA") &&
+                strstr(rb3, "data dir writable : OK") != NULL);
+        }
+        {
+            /* تولید هم‌زمان گزارش: خروجی واحد و بدون اینترلیو */
+            pthread_t th[4];
+            int created = 0, i;
+            for (i = 0; i < 4; i++)
+                if (pthread_create(&th[i], NULL, dbg_rep_thread, NULL) == 0) created++;
+            for (i = 0; i < created; i++) pthread_join(th[i], NULL);
+            char rb4[65536] = "";
+            FILE *f3 = fopen(onix_debug_report_path(), "r");
+            if (f3) { size_t r = fread(rb4, 1, sizeof(rb4) - 1, f3); rb4[r] = 0; fclose(f3); }
+            const char *p1 = strstr(rb4, "DEBUG REPORT");
+            CHK("concurrent debug reports serialized",
+                created == 4 && p1 && !strstr(p1 + 1, "DEBUG REPORT") &&
+                strstr(rb4, "--- پایان گزارش ---") != NULL);
         }
         onix_debug_set_max_bytes(512 * 1024);
     }

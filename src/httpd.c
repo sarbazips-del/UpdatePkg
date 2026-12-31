@@ -62,9 +62,19 @@ int onix_send_bytes(onix_req_t *req, int code, const char *ctype,
  * API از قلم نیفتد. گارد thread-local از ثبت مضاعف send_error جلوگیری می‌کند. */
 static _Thread_local int g_send_error_active = 0;
 
+/* audit دیباگ: فقط envelope خطای سطح‌بالا (شروع JSON) یا پاسخ ≥400 با
+ * ok:false ثبت می‌شود — داده‌ی تو‌در‌تو با فیلد ok:false خطا محسوب نیست. */
+static int json_is_error_envelope(const char *json)
+{
+    const char *p = json;
+    while (*p == ' ' || *p == '\t') p++;
+    return !strncmp(p, "{\"ok\":false", 11);
+}
+
 int onix_send_json(onix_req_t *req, int code, const char *json)
 {
-    if (json && !g_send_error_active && strstr(json, "\"ok\":false"))
+    if (json && !g_send_error_active &&
+        (json_is_error_envelope(json) || (code >= 400 && strstr(json, "\"ok\":false"))))
         onix_debug_error("http", "%s %s -> %d %.280s",
                          req->method, req->path, code, json);
     return onix_send_bytes(req, code, "application/json; charset=utf-8",

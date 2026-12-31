@@ -47,6 +47,7 @@ static long    g_dbg_max_bytes = DBG_DEFAULT_MAX_BYTES;
 static long    g_dbg_errors = 0;        /* ERRORهای این اجرا */
 static long    g_dbg_lines = 0;         /* کل خط‌های این اجرا */
 static volatile sig_atomic_t g_dbg_crashes = 0;
+static pthread_mutex_t g_dbg_report_mu = PTHREAD_MUTEX_INITIALIZER;  /* سریال‌سازی تولید گزارش */
 
 /* httpd.c در unit-test لینک نمی‌شود؛ weak تا لینک تست نشکند. */
 extern int onix_httpd_port(void) __attribute__((weak));
@@ -99,18 +100,38 @@ static void dbg_write_locked(const char *level, const char *tag, const char *msg
     g_dbg_lines++;
 }
 
+/* تبدیل time_t به تاریخ UTC بدون هیچ فراخوانی libc حساس به قفل (tzset) —
+ * در signal handler ممنوع است به localtime دست بزنیم چون همان نخ ممکن است
+ * وسط localtime_r کرش کرده باشد و قفل tz دوباره گرفته شود (deadlock).
+ * الگوریتم civil_from_days (Hinnant)، فقط حساب صحیح. */
+static void dbg_stamp_utc_unsafe(time_t t, char *out, size_t cap)
+{
+    long long days = (long long)(t / 86400);
+    long long secs = (long long)(t % 86400);
+    long long z, era, y;
+    unsigned long long doe, yoe, doy, mp, d, m;
+    if (secs < 0) { secs += 86400; days -= 1; }
+    z = days + 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned long long)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = (long long)yoe + era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp < 10 ? mp + 3 : mp - 9;
+    y += (m <= 2);
+    snprintf(out, cap, "%04lld-%02u-%02u %02lld:%02lld:%02lld",
+             y, (unsigned)m, (unsigned)d, secs / 3600, (secs % 3600) / 60, secs % 60);
+}
+
 /* ---------- signal handler کرش (async-signal-safe-ish: open/write/close) ---------- */
 static void dbg_crash_handler(int sig, siginfo_t *info, void *uctx)
 {
     (void)uctx;
     char buf[512];
     char ts[32];
-    time_t t = time(NULL);
-    struct tm tmv;
-    localtime_r(&t, &tmv);
-    snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d",
-             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-             tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    dbg_stamp_utc_unsafe(time(NULL), ts, sizeof(ts));
     g_dbg_crashes++;
     int n = snprintf(buf, sizeof(buf),
                      "%s [CRASH] signal %d (%s) fault_addr=%p pid=%ld\n",
@@ -301,25 +322,36 @@ static int dbg_file_size(const char *path, long *size_out)
 /* تلاش واقعی نوشتن در data dir — نتیجه‌ی واقعی، نه ادعای فرضی */
 static int dbg_probe_writable(char *errbuf, size_t cap)
 {
-    char probe[1200];
-    FILE *f;
-    int e;
-    snprintf(probe, sizeof(probe), "%s/.debug_probe_%ld", g_dbg_dir, (long)getpid());
-    f = fopen(probe, "wb");
-    if (!f) {
-        e = errno;
-        snprintf(errbuf, cap, "%s (errno %d)", strerror(e), e);
-        return 0;
-    }
-    fputs("onix-debug-probe\n", f);
-    if (fclose(f) != 0) {
-        e = errno;
+    /* audit: فقط با O_EXCL — اگر مسیر probe از قبل symlink باشد هرگز دنبال
+     * نمی‌شود (truncate هدف ممنوع)؛ نام بعدی امتحان می‌شود. */
+    int i;
+    for (i = 0; i < 4; i++) {
+        char probe[1200];
+        int fd;
+        snprintf(probe, sizeof(probe), "%s/.debug_probe_%ld_%d",
+                 g_dbg_dir, (long)getpid(), i);
+        fd = open(probe, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0) {
+            if (errno == EEXIST) continue;
+            snprintf(errbuf, cap, "%s (errno %d)", strerror(errno), errno);
+            return 0;
+        }
+        {
+            const char *txt = "onix-debug-probe\n";
+            ssize_t w = write(fd, txt, strlen(txt));
+            (void)w;
+        }
+        if (close(fd) != 0) {
+            int e = errno;
+            remove(probe);
+            snprintf(errbuf, cap, "%s (errno %d)", strerror(e), e);
+            return 0;
+        }
         remove(probe);
-        snprintf(errbuf, cap, "%s (errno %d)", strerror(e), e);
-        return 0;
+        return 1;
     }
-    remove(probe);
-    return 1;
+    snprintf(errbuf, cap, "probe path occupied (errno %d)", EEXIST);
+    return 0;
 }
 
 struct dbg_rp { FILE *f; };
@@ -343,7 +375,7 @@ static const char *const DBG_ENGINES[] = {
     "lz4/lz4hc", "zstd", "miniz",
 };
 
-int onix_debug_write_report(const char *path)
+static int write_report_locked(const char *path)
 {
     char defpath[1200];
     const char *out = path;
@@ -360,6 +392,11 @@ int onix_debug_write_report(const char *path)
     if (!out || !*out) {
         snprintf(defpath, sizeof(defpath), "%s", g_dbg_report_path);
         out = defpath;
+    }
+    /* audit: گزارش هرگز نباید روی خود فایل لاگ نوشته شود (truncate لاگ) */
+    if (!strcmp(out, g_dbg_log_path)) {
+        onix_debug_error("debuglog", "report path equals log path: %s", out);
+        return -1;
     }
     r.f = fopen(out, "wb");
     if (!r.f) {
@@ -480,7 +517,7 @@ int onix_debug_write_report(const char *path)
     tail = fopen(g_dbg_log_path, "rb");
     if (tail) {
         struct stat tst;
-        if (stat(g_dbg_log_path, &tst) == 0 && tst.st_size > (off_t)elast) {
+        if (fstat(fileno(tail), &tst) == 0 && tst.st_size > (off_t)elast) {   /* audit: روی همان fd بازشده */
             fseek(tail, tst.st_size - (off_t)elast, SEEK_SET);
             int c = fgetc(tail);
             while (c != EOF && c != '\n') c = fgetc(tail);
@@ -514,6 +551,17 @@ int onix_debug_write_report(const char *path)
         }
     }
     return 0;
+}
+
+/* audit: تولید هم‌زمان دو گزارش روی یک فایل (API+CLI) اینترلیو می‌شد؛
+ * سریال‌سازی با mutex جدا (ترتیب قفل همیشه report_mu ← dbg_mu). */
+int onix_debug_write_report(const char *path)
+{
+    int rc;
+    pthread_mutex_lock(&g_dbg_report_mu);
+    rc = write_report_locked(path);
+    pthread_mutex_unlock(&g_dbg_report_mu);
+    return rc;
 }
 
 long onix_debug_crash_count(void)

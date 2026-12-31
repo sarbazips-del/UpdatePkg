@@ -1667,3 +1667,16 @@ reference disassembly → minimal fix (or exactness proof) → pin test
 - Evidence: ASan+UBSan unit (258) and smoke (252) clean with
   zero leaks; 20k-iteration parser fuzz clean. UNIT 257 -> 258,
   SMOKE 250 -> 252.
+## Update 27 — debug system deep review, round 2 (2026-12-31)
+
+- Ten consecutive review passes over debuglog + integration
+  points. Fixes: crash handler no longer calls localtime_r
+  (manual UTC civil conversion — a crash inside localtime_r
+  would have deadlocked on the tz lock instead of recording);
+  report generation serialized with its own mutex; report
+  path == log path rejected; writable-probe uses O_EXCL only
+  (planted symlinks never followed); report tail uses fstat;
+  HTTP hook only records top-level error envelopes or >=400.
+  Crash handler proven with a deliberate SIGSEGV (rc=139,
+  [CRASH] line recorded). UNIT 258 -> 262 (+4 pins: env path,
+  logpath guard, symlink probe, concurrent reports).
