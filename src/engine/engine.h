@@ -103,7 +103,7 @@ void aes_xts_encrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t se
 void aes_xts_decrypt(const uint8_t key1[16], const uint8_t key2[16], uint64_t sector,
                      uint8_t *data, size_t len);
 
-/* ---------- kraken.c (Phase 1 decoder — see docs/KRAKEN_FORMAT_NOTES.md Update 6) ---------- */
+/* ---------- kraken.c (decoder; see docs/KRAKEN_FORMAT_NOTES.md Updates 6-7) ---------- */
 int eng_kraken_decompress(const uint8_t *src, size_t src_len,
                           uint8_t *dst, size_t dst_cap, size_t dst_len,
                           char *err, size_t errcap);

@@ -551,3 +551,80 @@ grammar, verified byte-exact end-to-end).
   scaled offsets, Type12-type2, substream types 1/3/5-multi,
   excess framing, memset quantum, checksums (CRC variant assumed
   IEEE CRC32 — no corpus file uses checksums).
+
+## Update 7 (2026-12-31) — substream completion, synthetic oracle checks, API wiring
+
+Remaining substreams implemented in `src/engine/kraken.c`, transliterated
+from the reference grammar:
+
+- **Type 3 (RLE)**: single repeated byte fills runs; literal data is
+  consumed from the front of the command buffer while commands are read
+  from its end (1-byte copy/run opcodes, 2-byte extended forms, opcode
+  `1` sets the run byte). When the first payload byte is nonzero, the
+  command buffer starts with an embedded substream decoded into scratch
+  followed by the raw tail.
+- **Type 1 (tANS)**: reserved bit + `L_bits` (2 bits + 8), then a table
+  in explicit-list form (cumulative-delta weights, final symbol takes
+  the remainder) or range form (shares `convert_ranges` with the "new"
+  Huffman form — factored out and reused). The `2^L_bits` decode table
+  is built by the reference distribution procedure (weight-1 symbols
+  singly in the top slots; heavier symbols spread over four sub-streams
+  with the `(weights_sum-j-1)&3` interleave). Decoding runs five states:
+  initial states are read alternately from the forward (LSB-first) and
+  backward lanes, transitions alternate lanes every five output bytes,
+  and the last five output bytes are the terminal states themselves.
+- **Type 5 multi-array**: entropy substreams decoded to scratch, then an
+  index stream + optional width stream (combined nibble form when the
+  `0x8000` flag is set) and a two-ended varbits section supply interval
+  lengths; intervals are interleaved into the output arrays and exact
+  consumption of every stream is enforced.
+- **Excess framing**: the reference decoder rejects it too
+  (`"excess bytes not supported"`, after a reserved-bits check) and
+  always calls the offset unpacker with `excess_flag=0` — a vestigial
+  format feature with no encoder. We mirror both failure stages.
+- **Recursion guard**: RLE-prefix and recursive substreams can nest one
+  level per header byte on crafted input; `decode_substream` now caps
+  nesting depth at 16 (legitimate nesting is ≤4; the reference bounds
+  this implicitly via scratch exhaustion).
+
+### Verification
+
+- 12/12 corpus files re-verified byte-exact (fresh outputs, exit codes
+  checked). This caught a real regression: an intermediate dispatch
+  returned `hdr_len + n` for Huffman substreams whose decoder returns
+  0 on success — desynchronizing the LZ table and failing every LZ
+  file. Fixed to consume exactly `hdr_len + src_size`, with exact
+  consumption also enforced for recursive substreams.
+- **Synthetic oracle streams** (hand-encoded, no Kraken encoder exists
+  in the reference tooling): a 19-byte RLE stream (16×`A`) and a 40-byte
+  tANS stream (200-byte A/B pattern, explicit-form table) decode
+  byte-exact in **both** the reference decoder and ours. The tANS
+  synthetic validates the explicit table form, LUT construction
+  (including the weight>4 four-way spread), dual-lane five-state
+  decoding and terminal states. Both fixtures are embedded (base64)
+  in `tools/smoke_test.sh`.
+- ASan/UBSan: 300 truncated/bit-flipped/header-corrupted inputs across
+  corpus + synthetic files — all honest-fail, no crash/hang/sanitizer
+  hit.
+- Live API: `POST /api/unpack` on a corpus `.kraken` returns
+  `{"engine":"kraken","verified":true,...}` with byte-exact output;
+  junk input gets the honest unknown-type error (now listing KRAKEN);
+  a bare 4-byte empty wrapper yields an empty output file.
+- UNIT 45 PASS; SMOKE 219 PASS (2 new Kraken fixture checks).
+
+### API wiring
+
+`handle_unpack` detects `.kraken` structurally (bytes 4–5 are a valid
+block header, or a 4-byte file with `raw_len=0`). The decompressed file
+lands in the destination directory under the source basename minus a
+`.kraken` suffix, so `dst` stays a directory exactly like the archive
+engines (the existing `walk_files` verify path works unchanged). The
+build path still accepts the `kraken` level (-4..9, as in the
+reference) but only validates it — there is no Kraken encoder yet; the
+response notes now say so instead of "Oodle not reconstructed".
+
+### Still untested (implemented from grammar)
+
+tANS range-form tables (only explicit form is oracle-verified),
+multi-array container, scaled offsets, Type12-type2, memset quantum,
+checksums. All are bounded and honest-fail on malformed input.

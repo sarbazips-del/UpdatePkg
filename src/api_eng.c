@@ -243,7 +243,9 @@ static void handle_build(onix_req_t *req)
     if (!fmt[0]) snprintf(fmt, sizeof(fmt), "pkg");
     char err[512] = "";
     /* kraken: محدوده‌ی اصلی از دیس‌اسمبلی (0x11a9a-0x11a9f: ecx=-4, r8d=9) →
-     * «kraken must be between -4 and 9». Oodle بازتولید نشده؛ پذیرش + یادداشت صادقانه. */
+     * «kraken must be between -4 and 9». دیکودر Kraken پیاده‌سازی شده
+     * (unpack فایل‌های .kraken)؛ انکودر هنوز ساخته نشده، پس سطح دریافتی
+     * فقط اعتبارسنجی + یادداشت صادقانه می‌شود. */
     char kraken[16] = "";
     form2(req, "kraken", kraken, sizeof(kraken));
     if (kraken[0]) {
@@ -350,10 +352,10 @@ static void handle_build(onix_req_t *req)
         }
         bextra_fill(&e, comp, kraken, halffilter, legacyfast, ccache, precheck, inner,
                     level, lz4level, lz4lanes, lz4into, lz4profile, keeppartial, traces);
-        if (kraken[0]) e.note = "kraken level accepted but ignored (Oodle not reconstructed)";
+        if (kraken[0]) e.note = "kraken level accepted but ignored (no Kraken encoder; .kraken unpack supported)";
         else if (!strcmp(comp, "oodle") || !strcmp(comp, "kraken")) {
             static char nb[200];
-            snprintf(nb, sizeof(nb), "comp=%s accepted but ignored (Oodle not reconstructed)", comp);
+            snprintf(nb, sizeof(nb), "comp=%s accepted but ignored (no Oodle/Kraken encoder; .kraken unpack supported)", comp);
             e.note = nb;
         }
         char extra[3072];
@@ -493,9 +495,9 @@ static void handle_build(onix_req_t *req)
             {
                 static char noteb[512];
                 noteb[0] = 0;
-                if (kraken[0]) snprintf(noteb, sizeof(noteb), "kraken level accepted but ignored (Oodle not reconstructed)");
+                if (kraken[0]) snprintf(noteb, sizeof(noteb), "kraken level accepted but ignored (no Kraken encoder; .kraken unpack supported)");
                 else if (!strcmp(comp, "oodle") || !strcmp(comp, "kraken"))
-                    snprintf(noteb, sizeof(noteb), "comp=%s accepted but ignored (Oodle not reconstructed)", comp);
+                    snprintf(noteb, sizeof(noteb), "comp=%s accepted but ignored (no Oodle/Kraken encoder; .kraken unpack supported)", comp);
                 if (dlcemu[0]) {
                     char nb2[384];
                     snprintf(nb2, sizeof(nb2), "%sdlcemu=%s accepted; DLC-emulator stripping from the game PKG is not reproduced in this build",
@@ -645,6 +647,75 @@ static void handle_dlcbuild(onix_req_t *req)
 }
 
 /* /api/unpack : تشخیص خودکار و استخراج + verify/sync/lz4 (قرارداد GUI) */
+/* .kraken تک‌فایل: wrapper یعنی [u32 LE raw_len][blocks]. خروجی داخل
+ * dst_dir با نام فایل مبدأ (بدون پسوند .kraken) نوشته می‌شود تا dst
+ * مثل بقیه‌ی موتورها پوشه بماند (verify با walk_files کار می‌کند). */
+static int unpack_kraken(const char *src, const char *dst_dir, char *err, size_t errcap)
+{
+    FILE *f = fopen(src, "rb");
+    long fsz_l;
+    size_t fsz, raw_len, bl;
+    uint8_t *inb, *outb = NULL;
+    char base[512], outpath[2600];
+    const char *slash;
+    int ok = 1;
+
+    if (!f) { snprintf(err, errcap, "kraken: cannot open source"); return 0; }
+    if (fseek(f, 0, SEEK_END) != 0 || (fsz_l = ftell(f)) < 4 ||
+        fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        snprintf(err, errcap, "kraken: truncated wrapper");
+        return 0;
+    }
+    fsz = (size_t)fsz_l;
+    inb = (uint8_t *)malloc(fsz);
+    if (!inb) { fclose(f); snprintf(err, errcap, "out of memory"); return 0; }
+    if (fread(inb, 1, fsz, f) != fsz) {
+        free(inb); fclose(f);
+        snprintf(err, errcap, "kraken: cannot read source");
+        return 0;
+    }
+    fclose(f);
+
+    raw_len = (size_t)inb[0] | ((size_t)inb[1] << 8) |
+              ((size_t)inb[2] << 16) | ((size_t)inb[3] << 24);
+    if (raw_len == 0 && fsz != 4) {
+        free(inb);
+        snprintf(err, errcap, "kraken: trailing garbage after stream");
+        return 0;
+    }
+    if (raw_len) {
+        outb = (uint8_t *)malloc(raw_len);
+        if (!outb) { free(inb); snprintf(err, errcap, "out of memory"); return 0; }
+        ok = eng_kraken_decompress(inb + 4, fsz - 4, outb, raw_len, raw_len, err, errcap);
+    }
+    free(inb);
+    if (!ok) { free(outb); return 0; }
+
+    if (onix_mkdirs(dst_dir) != 0) {
+        free(outb);
+        snprintf(err, errcap, "cannot create destination directory");
+        return 0;
+    }
+    slash = strrchr(src, '/');
+    snprintf(base, sizeof(base), "%s", slash ? slash + 1 : src);
+    bl = strlen(base);
+    if (bl > 7 && !strcasecmp(base + bl - 7, ".kraken")) base[bl - 7] = 0;
+    if (!base[0] || !strcmp(base, ".") || !strcmp(base, ".."))
+        snprintf(base, sizeof(base), "decompressed");
+    snprintf(outpath, sizeof(outpath), "%s/%s", dst_dir, base);
+    f = fopen(outpath, "wb");
+    if (!f) { free(outb); snprintf(err, errcap, "cannot create output file"); return 0; }
+    if (raw_len && fwrite(outb, 1, raw_len, f) != raw_len) {
+        fclose(f); free(outb);
+        snprintf(err, errcap, "write failed");
+        return 0;
+    }
+    fclose(f);
+    free(outb);
+    return 1;
+}
+
 static void handle_unpack(onix_req_t *req)
 {
     char src[2048], dst[2048], pass[64], name[512];
@@ -724,7 +795,8 @@ static void handle_unpack(onix_req_t *req)
     } else {
         FILE *f = fopen(src, "rb");
         unsigned char m[16] = {0};
-        if (f) { size_t n = fread(m, 1, 16, f); (void)n; fclose(f); }
+        size_t mn = 0;
+        if (f) { mn = fread(m, 1, 16, f); fclose(f); }
         if (m[0]=='P' && m[1]=='K') {
             ok = eng_zip_extract_cb(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "zip");
@@ -738,9 +810,16 @@ static void handle_unpack(onix_req_t *req)
         } else if (eng_exfat_probe(src)) {
             ok = eng_exfat_extract_tree(src, dst, job_started ? job_cb : NULL, NULL, err, sizeof(err));
             snprintf(engine, sizeof(engine), "exfat");
+        } else if ((mn >= 6 && (m[4] & 0xF) == 0xC && ((m[4] >> 4) & 3) == 0 &&
+                    (m[5] & 0x7F) == 6) ||
+                   (mn == 4 && !(m[0] | m[1] | m[2] | m[3]))) {
+            /* .kraken: [u32 LE raw_len][block header 0x0C/0x06...]; فرم
+             * خالی فقط wrapper چهاربایتی با raw_len=0 است */
+            ok = unpack_kraken(src, dst, err, sizeof(err));
+            snprintf(engine, sizeof(engine), "kraken");
         } else {
             if (job_started) onix_job_finish(0, "unknown archive/image type", "", 22);
-            onix_send_error(req, 400, "unknown archive/image type (supported: ZIP, RAR, PKG, PFS, exFAT, ONIX pack)");
+            onix_send_error(req, 400, "unknown archive/image type (supported: ZIP, RAR, PKG, PFS, exFAT, ONIX pack, KRAKEN)");
             return;
         }
     }

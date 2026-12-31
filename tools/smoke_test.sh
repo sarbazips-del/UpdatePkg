@@ -129,6 +129,19 @@ check "استخراج ZIP (unpack)" '"engine":"zip"' -X POST "$BASE/api/unpack" 
 if cmp -s "$TMPD/fsroot/game/data/big.bin" "$TMPD/zipout/data/big.bin"; then
   echo "PASS  ZIP رفت‌وبرگشت byte-exact"; PASS=$((PASS+1))
 else echo "FAIL  ZIP roundtrip"; FAIL=$((FAIL+1)); fi
+# --- Kraken (.kraken تک‌فایل): fixtureهای مصنوعی byte-exact، خروجی‌شان از قبل معلوم است ---
+printf '%s' 'EAAAAAwGAAAJMAA8AAUAQQAUAQ==' | base64 -d > "$TMPD/rle.kraken"
+printf 'A%.0s' $(seq 16) > "$TMPD/rle.expected"
+check "استخراج KRAKEN نوع RLE (unpack)" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/rle.kraken&dst=$TMPD/rleout&verify=1"
+if cmp -s "$TMPD/rle.expected" "$TMPD/rleout/rle"; then
+  echo "PASS  KRAKEN RLE رفت‌وبرگشت byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN RLE roundtrip"; FAIL=$((FAIL+1)); fi
+printf '%s' 'yAAAAAwGAAAeEAMcABoAiD6EKDtS/z+l/774i8EEAmww7kf9ET8CHw==' | base64 -d > "$TMPD/tans.kraken"
+{ for i in $(seq 0 199); do if [ $((i % 7)) -eq 3 ]; then printf 'A'; else printf 'B'; fi; done; } > "$TMPD/tans.expected"
+check "استخراج KRAKEN نوع tANS (unpack)" '"engine":"kraken"' -X POST "$BASE/api/unpack" -d "src=$TMPD/tans.kraken&dst=$TMPD/tansout&verify=1"
+if cmp -s "$TMPD/tans.expected" "$TMPD/tansout/tans"; then
+  echo "PASS  KRAKEN tANS رفت‌وبرگشت byte-exact"; PASS=$((PASS+1))
+else echo "FAIL  KRAKEN tANS roundtrip"; FAIL=$((FAIL+1)); fi
 check "lz4runtime واقعی" '"ready":true' "$BASE/api/lz4runtime"
 check "ورودی ناموجود → خطای تمیز" 'source folder not found' -X POST "$BASE/api/build" -d "src=/nonexistent&format=pkg"
 
